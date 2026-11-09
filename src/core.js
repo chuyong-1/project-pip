@@ -13,7 +13,7 @@ import { registerSelfChat } from "./whatsapp-guard.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
 import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats } from "./wa.js";
 import { mediaName, saveFile } from "./files.js";
-import { runLaptop } from "./laptop-control.js";
+import { runLaptop, interruptedJobs } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
@@ -156,6 +156,11 @@ export function start() {
         const found = forDisplay(await actions.search(`${name} xyzzy-not-a-real-word`));
         log(`Deep-search test (${Date.now() - t1} ms): ${found.split("\n")[0]}`);
       }, 25000);
+    }
+    // Jobs a restart cut off: tell you, so nothing is lost silently (/rerun N starts one again, after your yes).
+    if (interruptedJobs.length) {
+      const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
+      setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`), 4000);
     }
     backfill(); // background; never delays your messages
     docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours

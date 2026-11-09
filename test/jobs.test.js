@@ -1,29 +1,72 @@
-// Live test of laptop jobs (uses a little of your Claude plan). Run: node test/jobs.test.js
+// Job progress, checking job claims, and /resume. No AI calls.
+// Run: node test/jobs.test.js
+import assert from "assert";
 import fs from "fs";
 import os from "os";
 import path from "path";
 
 process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "assistant-jobs-"));
-delete process.env.ANTHROPIC_API_KEY;
-const core = await import("../src/core.js");
-const laptop = await import("../src/laptop.js");
+const P = await import("../src/job-progress.js");
+const store = await import("../src/store.js");
 
-const asked = [];
-const no = async (item) => (asked.push(item.title), false);
+// 1. Progress bar and plain-words steps.
+assert.equal(P.progressBar(0), "░░░░░░░░░░");
+assert.equal(P.progressBar(0.4), "▓▓▓▓░░░░░░");
+assert.equal(P.progressBar(1.5), "▓▓▓▓▓▓▓▓▓▓");
+assert.equal(P.describeCommand(`powershell -Command "Set-Content -LiteralPath snake.html -Value '<html>'"`), "writing snake.html");
+assert.equal(P.describeCommand("npm test"), "testing it");
+assert.equal(P.describeCommand("python game.py"), "running game.py to check it");
+assert.equal(P.describeCommand("Get-ChildItem C:\\Users"), "looking at the files");
+assert.equal(P.firstSentence("I'll create the [folder](C:/x) first. Then the game."), "I'll create the folder first.");
 
-// 1 + 2: does Pip pick up the models only when you name them? (answered "no", so nothing runs)
-await core.ask('open a folder on desktop called "mario", make a game similar to mario pixelated, use opus for planning sonnet for implementing the code and run it', { confirmSend: no });
-await core.ask("make a tiny to-do web app in a folder called todo on my desktop", { confirmSend: no });
-console.log("Confirmations you'd be asked:\n - " + asked.join("\n - "));
+// 2. The bar moves with steps (never 100% on guesses) and exactly with the job's own checklist.
+const t = P.tracker(["planning", "building"]);
+assert.equal(t.frac(), 0);
+t.add({ step: "looking at the files" });
+t.add({ step: "writing the plan" });
+assert.ok(t.frac() > 0 && t.frac() < 0.5, "still in the planning half");
+t.next();
+assert.ok(t.frac() >= 0.5, "building starts at half way");
+t.add({ todo: { done: 3, total: 4 }, step: "testing it" });
+assert.ok(Math.abs(t.frac() - (0.5 + 0.5 * 0.75)) < 0.01, "checklist moves the bar exactly");
+assert.match(t.line(), /^▓+░* \d+% · building: testing it · \d+ min$/);
+const guess = P.tracker(["working"]);
+for (let i = 0; i < 100; i++) guess.add({ step: `step ${i}` });
+assert.ok(guess.frac() < 0.97 && guess.line().includes("~"), "a guessed bar says ~ and never claims done");
 
-// 3: a real two-step job (Haiku plans read-only, Haiku builds) on a throwaway folder
-const dir = path.join(os.homedir(), "Desktop", "pip-job-test");
-const job = { id: 99, task: `Create a folder called pip-job-test on my Desktop (${dir}) containing hello.txt with the text: hi from Pip`, planner: "haiku", builder: "haiku", children: new Set() };
-const t0 = Date.now();
-const updates = [];
-const result = await laptop.runJob(job, (u) => updates.push(u));
-console.log(`\nUpdate: ${updates[0]?.split("\n")[0]}\n${result}\n(${Math.round((Date.now() - t0) / 1000)} s)`);
-console.log("File created:", fs.existsSync(path.join(dir, "hello.txt")) ? `yes → "${fs.readFileSync(path.join(dir, "hello.txt"), "utf8").trim()}"` : "NO");
-fs.rmSync(dir, { recursive: true, force: true });
-console.log("Test folder removed.");
-process.exit(0);
+// 3. Checking claims against real files (paths with spaces too).
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pip claims "));
+const real = path.join(dir, "Tic Tac Toe", "game.html");
+fs.mkdirSync(path.dirname(real), { recursive: true });
+fs.writeFileSync(real, "<html></html>");
+const fake = path.join(dir, "Tic Tac Toe", "missing.py");
+const ok = P.checkClaims("make a game", `Done! Your game is at ${real}. Open it to play.`);
+assert.ok(ok.ok && ok.there.length === 1 && /✅/.test(ok.text), ok.text);
+const bad = P.checkClaims("make a game", `Built \`${fake}\` and [the page](${real.replace(/\\/g, "/")}).`);
+assert.ok(!bad.ok && bad.missing[0] === fake && /Couldn't find/.test(bad.text), bad.text);
+const silent = P.checkClaims("create a folder with a game", "All done, it works great!");
+assert.ok(silent.ok && /couldn't double-check/i.test(silent.text), "no files named → says it couldn't check");
+const touched = P.checkClaims("make a game", "All done.", [real]);
+assert.match(touched.text, /changed 1 file \(game\.html\)/);
+assert.equal(P.checkClaims("what's my battery", "It's at 80%.").text, "", "nothing to check for non-making jobs");
+
+// 4. /resume: a fresh chat saves the conversation; resuming swaps it back, saving the current one first.
+store.rememberExchange("plan my trip to goa", "Sure!", "terminal", "pip", null, ["tasks"]);
+store.rememberExchange("add flights on friday", "Added.", "terminal", "pip", null, ["tasks"]);
+store.saveSession(store.recentHistory(100));
+store.trimHistory(0);
+store.rememberExchange("hi pip", "Hey!", "terminal");
+const list = store.listSessions();
+assert.equal(list.length, 1);
+assert.equal(list[0].title, "plan my trip to goa");
+assert.equal(list[0].count, 2);
+const back = store.resumeSession(list[0].id);
+assert.equal(back.title, "plan my trip to goa");
+assert.deepEqual(store.recentHistory(10).map((h) => h.you), ["plan my trip to goa", "add flights on friday"]);
+assert.deepEqual(store.recentHistory(10)[0].lanes, ["tasks"], "area tags survive, so lanes stay sealed");
+const after = store.listSessions();
+assert.equal(after.length, 1, "the 'hi pip' chat was saved, the resumed one left the list");
+assert.equal(after[0].title, "hi pip");
+assert.equal(store.resumeSession("nope"), null);
+
+console.log("All job progress, claim-check and resume tests passed.");

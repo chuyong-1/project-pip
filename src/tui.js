@@ -291,6 +291,7 @@ export function App() {
     const P = pipRef.current;
     const onUpdate = () => reload();
     const onIncoming = (text) => {
+      reload();
       pip.react(P, "alert", 1500, "Got your WhatsApp message!");
       setView("chat");
       setScroll(0);
@@ -298,6 +299,7 @@ export function App() {
     const onDraft = (d) => pip.say(P, `Draft #${d.id} for ${d.toName} is ready ✉`, 5000);
     const onNotice = () => pip.react(P, "alert", 2500, "Reminder! Check your chat ⏰");
     const onThinking = (on) => {
+      reload(); // the answer is in the history now: show it straight away
       if (!on) pip.react(P, "happy", 1600, "Done!");
     };
     const onFatal = (why) => {
@@ -319,8 +321,20 @@ export function App() {
     };
     core.on("usage", onUsage);
     // Replies to commands (from here or from your phone) go into the chat timeline.
-    const onCommand = (e) => setLocal((l) => [...l.slice(-30), e]);
+    const onCommand = (e) => {
+      reload();
+      setLocal((l) => [...l.slice(-30), e]);
+    };
     core.on("command", onCommand);
+    // /resume: the old conversation replaces this one on screen straight away.
+    const onResumed = () => {
+      stdout.write("\x1b[2J\x1b[3J\x1b[H");
+      reload();
+      setLocal([]);
+      setView("chat");
+      setScroll(0);
+    };
+    core.on("resumed", onResumed);
     // Windows doesn't always report window resizes, so ask for the real size every half second.
     // On a change, wipe the screen once so no pieces of the old, bigger layout are left behind.
     let last = { cols: stdout.columns, rows: stdout.rows };
@@ -341,7 +355,7 @@ export function App() {
       stdout.emit("resize");
     }, 500);
     const timer = setInterval(() => setTick((t) => t + 1), 200);
-    const slow = setInterval(reload, 5000);
+    const slow = setInterval(reload, 1500); // safety net: the chat never lags more than 1.5 s behind (reads are cached)
     pip.say(P, "Hi! I'm Pip, your assistant ✻", 5000);
     return () => {
       clearInterval(timer);
@@ -356,6 +370,7 @@ export function App() {
       core.off("fatal", onFatal);
       core.off("usage", onUsage);
       core.off("command", onCommand);
+      core.off("resumed", onResumed);
     };
   }, []);
 
@@ -410,7 +425,7 @@ export function App() {
     if (lower === "/nap") return pip.react(P, "sleep", 6000, "zzz… (press any key)");
     if (lower === "/help") {
       setView("chat");
-      return note("/new fresh chat · Tab: views · ? words (instant search) · /memory · /forget N · /file name · /get N · /send N · /discard N · /done N · /del N · /pet · /quit");
+      return note("/new fresh chat · /resume earlier chats · /jobs · Tab: views · ? words (instant search) · /memory · /forget N · /file name · /get N · /send N · /discard N · /done N · /del N · /pet · /quit");
     }
     const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log)$/);
     if (viewCmd) return setView(viewCmd[1]);
@@ -452,12 +467,12 @@ export function App() {
     }
 
     // Commands handled by the engine, and everything else → Claude.
-    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs|stop)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat)\b/i.test(text);
+    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs|stop|rerun)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
@@ -621,6 +636,12 @@ export function App() {
     h(Text, { color: planPct >= 50 ? "#f59e0b" : undefined, dimColor: planPct < 50 }, `plan ~${planPct}% (est.)`),
   );
 
+  // Running jobs: one live line each, with the progress bar ("🛠️ #5 ▓▓▓▓░░░░░░ ~40% · writing snake.html · 3 min").
+  const jobRows = (status.jobs || []).slice(0, 2).map((j) =>
+    h(Text, { key: `job${j.id}`, wrap: "truncate" },
+      h(Text, { color: "#fbbf24", bold: true }, ` 🛠️ #${j.id} `),
+      h(Text, { color: "#e5e7eb" }, j.progress || `${j.state} · ${Math.round((Date.now() - j.started) / 60000)} min`)));
+
   // Tabs
   const badge = { tasks: openTasks, drafts: pendingDrafts };
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
@@ -632,7 +653,7 @@ export function App() {
   // Main content
   // Rows: stage + status + tabs + content + prompt (3) + footer, plus one spare row. Filling the very last row makes
   // the terminal scroll, which leaves bits of old frames on screen.
-  const contentH = Math.max(3, size.rows - stage.length - 1 - 1 - 3 - 1 - 1);
+  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1);
   let lines;
   if (status.qr) lines = qrLines();
   else if (view === "chat") lines = chatLines(data, width, local, status.inflight);
@@ -666,10 +687,10 @@ export function App() {
           ...promptParts(edit, placeholder, Math.max(10, cols - 8))));
 
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
-    flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · ↑↓ history · PgUp/PgDn scroll · /pet · Ctrl+C quit`);
+    flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · /resume · ↑↓ history · PgUp/PgDn scroll · /pet · Ctrl+C quit`);
 
   return h(Box, { flexDirection: "column", width: cols },
-    ...stage, statusBar, tabs, content, promptBox, footer);
+    ...stage, statusBar, ...jobRows, tabs, content, promptBox, footer);
 }
 
 export function runTui() {

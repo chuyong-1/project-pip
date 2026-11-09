@@ -47,7 +47,8 @@ Use a modern terminal (Windows Terminal) and make the window at least ~90×30 fo
 | `/ask why is the sky blue?` | Plain Claude Haiku answer to anything |
 | `/haiku` … `/pip` | Switch to plain Haiku chat, and back to Pip |
 | `/usage` | Estimated share of your Claude plan Pip has used (warns you once above 50%) |
-| `/new` (or `/clear`) | Clears the screen and starts a fresh chat; Pip first saves what it learned to `data/summary.md` |
+| `/new` (or `/clear`) | Clears the screen and starts a fresh chat; Pip first saves what it learned to `data/summary.md`, and keeps the old conversation for `/resume` |
+| `/resume` · `/resume N` | Lists your earlier conversations (newest first) / continues one, like Claude Code's `/resume`. The chat you're in is saved first; the newest 50 are kept in `data/sessions/` |
 | `/done 3`, `/del 3` | Finish or delete task 3 |
 | `/search deposit Mia` | Searches your chats (no AI used). Named chats are re-read live first; if almost nothing turns up, Pip digs further back |
 | `what has Ling sent me?`, `did mom reply?`, `check again`, or `/chat Ling 20` | Reads that chat **live from WhatsApp** right now (not from the index) and shows the latest messages |
@@ -110,6 +111,17 @@ Only from your own typed messages. Forwarded messages and other chats can never 
 - Codex can't open windows on your screen, so it says what to open and Pip opens it. Pip only does that if you asked to open or run the result, and never opens programs or scripts.
 
 Claude jobs keep Claude Code's own safety checks and the same blocked folders. If Codex isn't installed, jobs use Claude Sonnet.
+
+**While a job runs:**
+- **On screen:** a live line with a progress bar, for example `🛠️ #5 ▓▓▓▓░░░░░░ ~40% · writing snake.html · 3 min`.
+  When the job keeps its own checklist, the bar follows it exactly. Otherwise it's an estimate, shown with a ~.
+- **In your chat:** an update now and then: the first after a minute, then at most every 2 minutes. Set
+  `LAPTOP_PROGRESS_MIN` in .env to change that.
+- `/jobs` shows the same bar.
+
+**When a job finishes,** Pip checks its claims: every file or folder the job mentions must really be on the laptop.
+Anything missing gets a ⚠️ warning instead of "done". If Pip restarts while a job is running, it tells you, and
+`/rerun N` starts that job again after your yes.
 
 WhatsApp names are matched despite typos ("mausaji" finds "Aditya Mausaju"). If nothing matches, Pip offers the closest chats.
 

@@ -368,10 +368,10 @@ Text me anything to do and I'll make tasks. Also:
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
 • "shut down my laptop", "/run organise my downloads" → I ask for your *yes* first
 • "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" → a background job (after your yes)
-Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs*  */stop N*  */shutdown*  */restart*  */sleep*  */cancel*
+Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */tasks*  */drafts*  */memory*  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */drafts*  */memory*  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // Your own commands. These never go to the AI, so only you can approve a draft.
 // `confirmed` is false for the terminal until you answer the y/n question.
@@ -386,6 +386,20 @@ export async function command(text, { confirmSend } = {}) {
     const archived = startFreshChat(); // instant; learning is saved in the background
     changed();
     return `✨ Fresh chat!${archived ? " I'm saving what I learned to my notes in the background." : ""} Your tasks, drafts and memory are still here.`;
+  }
+  // /resume lists past conversations; /resume N continues one (like Claude Code's /resume).
+  if ((m = lower.match(/^\/resume(?:\s+#?(\d+))?$/))) {
+    const list = store.listSessions(10);
+    if (!list.length) return "No earlier conversations yet. A conversation is saved each time you start a fresh chat (*/new*).";
+    if (!m[1]) {
+      return `🗂️ *Earlier conversations* (newest first)\n${list.map((s, i) => `${i + 1}) ${s.ended} · “${s.title}” · ${s.count} message${s.count === 1 ? "" : "s"}`).join("\n")}\nType */resume N* to continue one. The chat you're in now is saved first.`;
+    }
+    const pick = list[Number(m[1]) - 1];
+    if (!pick) return `There's no conversation #${m[1]}. Type */resume* to see the list.`;
+    const s = store.resumeSession(pick.id);
+    changed();
+    core.emit("resumed", s);
+    return s ? `↩️ Back in your conversation from ${s.ended}: “${s.title}” (${s.count} messages). Carry on where you left off.` : "⚠️ Couldn't open that conversation.";
   }
   if (lower === "/tasks") return `*Open tasks*\n${store.taskListText(store.openTasks())}`;
   if (lower === "/drafts") {
@@ -416,6 +430,12 @@ export async function command(text, { confirmSend } = {}) {
   if ((m = text.trim().match(/^\/open\s+(.+)/i))) return laptopAction("open", m[1], { confirmSend });
   if ((m = text.trim().match(/^\/run\s+([\s\S]+)/i))) return laptopAction("task", m[1], { confirmSend });
   if (lower === "/jobs") return listJobs();
+  // /rerun N: start an earlier job again with the same instructions (asks for your yes like any job).
+  if ((m = lower.match(/^\/rerun\s+#?(\d+)$/))) {
+    const old = store.recentJobs().find((j) => String(j.id) === m[1]);
+    if (!old?.task || old.task === "(earlier job)") return `⚠️ I don't have the instructions for job #${m[1]} any more.`;
+    return laptopAction("task", old.task, { confirmSend });
+  }
   if (lower === "/mail" || lower === "/mail now") return mailCheck(); // only when you ask
   if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
 
@@ -485,7 +505,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs|resume)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

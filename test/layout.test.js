@@ -69,6 +69,25 @@ for (const [cols, rows] of sizes) {
   app.unmount();
 }
 
+// Two running jobs with progress bars: their lines must fit too (and show the bar).
+{
+  const { status } = await import("../src/ctx.js");
+  status.jobs = [
+    { id: 5, task: "x", state: "building", started: Date.now(), progress: "▓▓▓▓░░░░░░ ~40% · writing a-file-with-a-very-long-name-for-the-snake-game.html · 3 min" },
+    { id: 6, task: "y", state: "starting", started: Date.now(), progress: null },
+  ];
+  for (const [cols, rows] of [[80, 24], [45, 14], [120, 32]]) {
+    const o = new FakeStdout(cols, rows);
+    const a = render(React.createElement(App), { stdout: o, stdin: new FakeStdin(), debug: true, patchConsole: false, exitOnCtrlC: false });
+    await wait(400);
+    const { lines } = check(o, cols, rows, `${cols}x${rows} with jobs`);
+    assert.ok(lines.some((l) => l.includes("#5") && l.includes("▓")), `${cols}x${rows}: job progress line shown`);
+    a.unmount();
+  }
+  status.jobs = [];
+  console.log("Job progress lines: ok");
+}
+
 // Window shrinks without a resize event (Windows Terminal does this): the app must notice and redraw smaller.
 const out = new FakeStdout(140, 40);
 const app = render(React.createElement(App), { stdout: out, stdin: new FakeStdin(), debug: true, patchConsole: false, exitOnCtrlC: false });

@@ -197,6 +197,65 @@ export function trimHistory(keep) {
   saveState(state);
 }
 
+// ---- past conversations (/resume, like Claude Code's) ----
+// Starting a fresh chat saves the old conversation in data/sessions/; /resume lists them and /resume N continues one
+// (the current conversation is saved first, so nothing is lost). Exchanges keep their area tags and redacted copies,
+// so a resumed conversation is exactly as private as it was. The newest 50 are kept.
+const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
+const MAX_SESSIONS = 50;
+
+export function saveSession(history) {
+  const own = (history || []).filter((h) => h && h.you);
+  if (!own.length) return null;
+  fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+  const first = own.find((h) => !String(h.you).startsWith("/") && !/^\(/.test(h.you)) || own[0];
+  const id = `${own[own.length - 1].ts || Date.now()}`;
+  const session = { id, started: own[0].at, ended: own[own.length - 1].at, title: String(first.you).replace(/\s+/g, " ").slice(0, 60), count: own.length, history: own };
+  fs.writeFileSync(path.join(SESSIONS_DIR, `${id}.json`), JSON.stringify(session));
+  const all = listSessions(1000);
+  for (const old of all.slice(MAX_SESSIONS)) fs.rmSync(path.join(SESSIONS_DIR, `${old.id}.json`), { force: true });
+  return session;
+}
+
+// Newest first: [{ id, started, ended, title, count }]
+export function listSessions(n = 10) {
+  let files = [];
+  try {
+    files = fs.readdirSync(SESSIONS_DIR).filter((f) => /^\d+\.json$/.test(f));
+  } catch {}
+  return files
+    .map((f) => {
+      try {
+        const { id, started, ended, title, count } = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, f), "utf8"));
+        return { id, started, ended, title, count };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .slice(0, n);
+}
+
+// Continue an old conversation: the current one is saved as a session, the chosen one becomes the current one.
+export function resumeSession(id) {
+  const file = path.join(SESSIONS_DIR, `${id}.json`);
+  let session;
+  try {
+    session = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  const state = loadState();
+  saveSession(state.history);
+  fs.rmSync(file, { force: true });
+  state.history = session.history;
+  state.lastLanes = [];
+  saveState(state);
+  setPending(null);
+  return session;
+}
+
 // ---- running summary (data/summary.md): what Pip has learned, appended as context fills up ----
 
 const SUMMARY = () => path.join(DATA_DIR, "summary.md");
@@ -266,11 +325,14 @@ export function recentJobs() {
 }
 
 // After a restart nothing is running any more: anything still marked running was cut off.
+// Returns the jobs that were cut off, so Pip can tell you (and you can /rerun them).
 export function markJobsInterrupted() {
   const state = loadState();
-  if (!(state.jobs || []).some((j) => j.state === "running")) return;
+  const cut = (state.jobs || []).filter((j) => j.state === "running");
+  if (!cut.length) return [];
   state.jobs = state.jobs.map((j) => (j.state === "running" ? { ...j, state: "interrupted (Pip restarted)" } : j));
   saveState(state);
+  return cut;
 }
 
 export function addNotice(kind, text) {

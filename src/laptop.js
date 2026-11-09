@@ -9,6 +9,7 @@ import path from "path";
 import { DATA_DIR } from "./store.js";
 import { findClaude } from "./claude-cli.js";
 import { record } from "./usage.js";
+import { tracker, describeCommand, firstSentence, checkClaims } from "./job-progress.js";
 
 const HOME = os.homedir();
 
@@ -248,25 +249,58 @@ export const JOB_SETTINGS = JSON.stringify({
   },
 });
 
-function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job }) {
+// Claude Code's steps → live progress: files it writes, commands it runs, its to-do list.
+function claudeStep(block, onEvent) {
+  if (block.type === "text" && block.text?.trim()) return onEvent({ step: firstSentence(block.text) });
+  if (block.type !== "tool_use") return;
+  const i = block.input || {};
+  if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(block.name) && (i.file_path || i.notebook_path)) {
+    const f = i.file_path || i.notebook_path;
+    return onEvent({ file: f, step: `writing ${path.basename(String(f))}` });
+  }
+  if (/^(?:Bash|PowerShell)$/.test(block.name)) return onEvent({ step: describeCommand(i.command) });
+  if (block.name === "TodoWrite" && Array.isArray(i.todos)) {
+    const open = i.todos.find((t) => t.status !== "completed");
+    return onEvent({ todo: { done: i.todos.filter((t) => t.status === "completed").length, total: i.todos.length }, step: open ? firstSentence(open.content) : undefined });
+  }
+  if (/^(?:Read|Glob|Grep|LS)$/.test(block.name)) return onEvent({ step: "looking at the files" });
+}
+
+function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent }) {
   const exe = findClaude();
   if (!exe) throw new Error("Claude Code isn't installed");
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
-  const args = ["-p", "--output-format", "json", "--model", model, "--effort", "medium", "--no-session-persistence",
+  // stream-json: each step arrives as it happens (for live progress); the last line is the same result as before.
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--effort", "medium", "--no-session-persistence",
     "--max-budget-usd", String(budgetUsd), "--strict-mcp-config", "--settings", JOB_SETTINGS];
   if (readOnly) args.push("--tools", "Read,Glob,Grep"); // planning: look, don't touch
   else args.push("--permission-mode", "auto");
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { env, cwd: HOME, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
-    let out = "";
+    let buf = "";
     let err = "";
+    let result = null;
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
     }, timeoutMs);
-    child.stdout.on("data", (d) => (out += d));
+    child.stdout.on("data", (d) => {
+      buf += d;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        let ev;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (ev.type === "result") result = ev;
+        else if (ev.type === "assistant" && onEvent) for (const b of ev.message?.content || []) claudeStep(b, onEvent);
+      }
+    });
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -276,11 +310,12 @@ function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job }) {
       clearTimeout(timer);
       job?.children.delete(child);
       if (job?.cancelled) return reject(new Error("stopped by you"));
-      let result;
-      try {
-        result = JSON.parse(out);
-      } catch {
-        return reject(new Error(`Claude Code didn't finish: ${String(out || err).slice(0, 300)}`));
+      if (!result) {
+        try {
+          result = JSON.parse(buf);
+        } catch {
+          return reject(new Error(`Claude Code didn't finish: ${String(buf || err).slice(0, 300)}`));
+        }
       }
       record({ cost: result.total_cost_usd, usage: result.usage, kind: `laptop-${model}` });
       resolve({
@@ -316,7 +351,7 @@ export const codexSealArgs = (readOnly) => [
   "-c", `mcp_servers={}`,
 ];
 
-function codexRun({ prompt, model, readOnly, timeoutMs, job }) {
+function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent }) {
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
   const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-m", CODEX_MODELS[model], "-C", HOME, ...codexSealArgs(readOnly), "-"];
@@ -343,7 +378,18 @@ function codexRun({ prompt, model, readOnly, timeoutMs, job }) {
         } catch {
           continue;
         }
-        if (ev.type === "item.completed" && ev.item?.type === "agent_message") text = String(ev.item.text || "");
+        const it = ev.item || {};
+        if (ev.type === "item.completed" && it.type === "agent_message") {
+          text = String(it.text || "");
+          onEvent?.({ step: firstSentence(text) });
+        }
+        // Live progress (src/job-progress.js): what it's doing, files it changed, its own checklist.
+        if (ev.type === "item.started" && it.type === "command_execution") onEvent?.({ step: describeCommand(it.command) });
+        if (ev.type === "item.completed" && it.type === "file_change") for (const ch of it.changes || []) onEvent?.({ file: ch.path, step: `writing ${path.basename(String(ch.path || ""))}` });
+        if (it.type === "todo_list" && Array.isArray(it.items)) {
+          const open = it.items.find((x) => !x.completed);
+          onEvent?.({ todo: { done: it.items.filter((x) => x.completed).length, total: it.items.length }, step: open ? firstSentence(open.text) : undefined });
+        }
         if (ev.type === "turn.completed") tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
         if (ev.type === "turn.failed" || ev.type === "error") failure = String(ev.error?.message || ev.message || "error").slice(0, 200);
       }
@@ -393,8 +439,16 @@ const clipText = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
 export async function runJob(job, onUpdate = () => {}) {
   const { planner, builder } = chooseModels(job.task, job);
   const big = builder !== "haiku" || planner;
+  // Live progress: every step either engine reports moves job.progress; job.onProgress (set by laptop-control) passes
+  // it on to the screen and, now and then, to your chat.
+  const progress = tracker(planner ? ["planning", "building"] : ["working"]);
+  job.progress = progress;
+  const onEvent = (ev) => {
+    progress.add(ev);
+    job.onProgress?.(progress);
+  };
   // Same job, either engine: Codex (ChatGPT plan, no dollar cap: the time limit bounds it) or Claude Code.
-  const runModel = (model, opts) => (isCodex(model) ? codexRun({ ...opts, model }) : claudeRun({ ...opts, model }));
+  const runModel = (model, opts) => (isCodex(model) ? codexRun({ ...opts, model, onEvent }) : claudeRun({ ...opts, model, onEvent }));
   const blocker = isCodex(builder) ? "its sandbox blocks" : "Claude Code blocks";
   const OPEN_HOW = isCodex(builder)
     ? `- You can't open windows on the owner's screen yourself, and this job has no internet: use what's installed.
@@ -435,6 +489,7 @@ Task: ${job.task}`,
     onUpdate(`🧠 Job #${job.id}: plan ready (${modelLabel(planner)}${p.cost ? `, ≈${money(p.cost)}` : ""}). Now building with ${modelLabel(builder)}…\n_${clipText(plan.replace(/\s+/g, " "), 300)}_`);
   }
 
+  if (planner) progress.next();
   job.state = `building with ${modelLabel(builder)}`;
   const b = await runModel(builder, {
     job,
@@ -469,12 +524,17 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
     summary = summary.replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
     if (toOpen.length) opened = `\n📂 Opened on your laptop: ${toOpen.map((p) => path.basename(p)).join(", ")}`;
   }
+  // Don't take the job's word for it: check the files it mentions (and the ones it changed) really exist.
+  const check = checkClaims(job.task, summary, progress.files);
+  job.check = check;
+  const checked = check.text ? `\n${check.text}` : "";
   const denied = b.denied ? `\n_(${b.denied} step(s) were blocked by Claude Code's safety checks)_` : "";
   const failed = b.error ? `\n⚠️ It stopped early (${b.error === "error_max_budget_usd" ? `spending cap of ${money(buildBudget)} reached` : b.error}).` : "";
   const who = planner ? ` (planned by ${modelLabel(planner)}, built by ${modelLabel(builder)})` : ` (${modelLabel(builder)})`;
   const allCodex = isCodex(builder) && (!planner || isCodex(planner));
   const bill = allCodex ? "on your ChatGPT plan" : `cost ≈ ${money(cost)}${isCodex(builder) || isCodex(planner) ? " + ChatGPT plan" : ""}`;
-  return `🛠️ Job #${job.id} done${who}:\n${clipText(summary, 3000)}${opened}${failed}${denied}\n_${bill}_`;
+  const head = check.ok ? `🛠️ Job #${job.id} done${who}` : `🛠️ Job #${job.id} finished${who}, but something's missing`;
+  return `${head} · ${progress.minutes()} min:\n${clipText(summary, 3000)}${checked}${opened}${failed}${denied}\n_${bill}_`;
 }
 
 // Simple one-step task (same default models as any job).

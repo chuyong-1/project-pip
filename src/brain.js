@@ -189,6 +189,7 @@ async function compactIfNeeded(ask, prompt, system = SYSTEM) {
 // summary.md in the background. Returns how many exchanges were archived.
 export function startFreshChat() {
   const history = store.recentHistory(1000);
+  store.saveSession(history); // so /resume can bring it back
   store.trimHistory(0);
   store.setPending(null);
   if (history.length) summariseInBackground(history);

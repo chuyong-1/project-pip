@@ -30,7 +30,7 @@ export function describeLaptop(action, target, { planner, builder } = {}) {
 // A job runs on its own so Pip stays free; you get a "plan ready" update and a "done" message in your chat.
 
 export const jobs = new Map();
-store.markJobsInterrupted();
+export const interruptedJobs = store.markJobsInterrupted(); // core.js tells you about these once WhatsApp is ready
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
 export const MAX_JOBS = 2;
 
@@ -44,9 +44,30 @@ const jobSummary = (text) =>
     .slice(0, 400);
 
 export function jobsChanged() {
-  status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started }));
+  status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started, progress: j.progress?.line?.() || null }));
   status.jobsRunning = jobs.size;
   changed();
+}
+
+// Progress updates: the screen follows live (at most once a second); your chat gets one now and then: the first after
+// a minute, then at most every LAPTOP_PROGRESS_MIN minutes (default 2), and only when the job has moved on.
+const PROGRESS_EVERY_MS = (Number(process.env.LAPTOP_PROGRESS_MIN) || 2) * 60_000;
+function watchProgress(job) {
+  let screenAt = 0;
+  let chatAt = Date.now() - PROGRESS_EVERY_MS + 60_000;
+  let sentStep = null;
+  job.onProgress = (p) => {
+    const now = Date.now();
+    if (now - screenAt >= 1000) {
+      screenAt = now;
+      jobsChanged();
+    }
+    if (now - chatAt >= PROGRESS_EVERY_MS && p.step !== sentStep) {
+      chatAt = now;
+      sentStep = p.step;
+      tellMe(`⏳ *Job #${job.id}* · ${p.minutes()} min\n${p.line().replace(/ · \d+ min$/, "")}`);
+    }
+  };
 }
 
 export function announce(text, label) {
@@ -60,6 +81,7 @@ export function startJob(task, { planner = null, builder = null } = {}) {
   const m = laptop.chooseModels(task, { planner, builder });
   const job = { id: ++jobSeq, task, planner: m.planner, builder: m.builder, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   jobs.set(job.id, job);
+  watchProgress(job);
   jobsChanged();
   log(`Job #${job.id} started: ${task} (planner=${planner || "-"}, builder=${job.builder})`);
   store.recordJob({ id: job.id, task: task.slice(0, 300), state: "running" });
@@ -70,7 +92,7 @@ export function startJob(task, { planner = null, builder = null } = {}) {
         announce(update, `job #${job.id}`);
       });
       log(`Job #${job.id} done: ${jobSummary(result).slice(0, 200)}`);
-      store.recordJob({ id: job.id, task: task.slice(0, 300), state: "done", result: jobSummary(result) });
+      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : "done", result: jobSummary(result) });
       announce(result, `job #${job.id}`);
     } catch (e) {
       log(`Job #${job.id} failed:`, e?.stack || e);
@@ -87,7 +109,7 @@ export function startJob(task, { planner = null, builder = null } = {}) {
 
 export function listJobs() {
   if (!jobs.size) return "No jobs running.";
-  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state} · ${Math.round((Date.now() - j.started) / 60000)} min\n   ${j.task.slice(0, 120)}`).join("\n")}`;
+  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}`;
 }
 
 export function stopJob(id) {
