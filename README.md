@@ -125,6 +125,43 @@ Anything missing gets a ⚠️ warning instead of "done". If Pip restarts while 
 
 WhatsApp names are matched despite typos ("mausaji" finds "Aditya Mausaju"). If nothing matches, Pip offers the closest chats.
 
+## Your coding projects (Claude Code and Codex), from WhatsApp
+
+Pip finds your projects from the Claude Code and Codex sessions on the laptop, and picks the one closest to what you
+describe ("study planer" finds StudyPlanner).
+
+| Say / type | What happens |
+|---|---|
+| `/projects` · "what projects do I have" | Your projects, newest first |
+| "what's the status of study planner" | A copy of that project's own session checks where it stands and the best next steps. Read-only, no yes needed |
+| "carry on with pixelscrive: make the font list match" | **After your yes**, continues in a copy of its session, inside that project's folder only. Progress and the result come to your chat |
+| "start a new project called expense tracker, a web app for my spending, make a github repo" | **After your yes**: a new folder (in `~/Projects`, or say "in downloads"), git, the first version, and a private GitHub repo |
+
+**Models.** Status checks on Claude Code projects use Haiku, the cheapest. Continuing one uses Sonnet. Codex projects
+use Codex Sol. Name a model in your message to change it.
+
+**Limits.** Pip never changes its own code from WhatsApp; it can only check its own status.
+
+**GitHub, one-time setup:** run `winget install GitHub.cli`, then `gh auth login`.
+
+## Chrome for Codex jobs
+
+When your message is about something online (Gmail, a website, a sign-in), the Codex job can use your Chrome. It only
+ever uses the **Mc Argon** profile. It does exactly what you asked, and asks you on WhatsApp before doing more. Answer
+with `#N your answer`.
+
+It never goes to payment, banking, UPI or card pages, and never opens WhatsApp Web, because Pip handles WhatsApp.
+
+**One-time setup:** in Chrome, while signed in as **Mc Argon**, install the **ChatGPT** extension from the Chrome Web
+Store. Then open the Codex app and turn on its **Chrome** plugin. Don't install the extension in your other Chrome
+profiles.
+
+## Keeping your self-chat tidy
+
+`/new` saves the conversation on the laptop (for `/resume`), then deletes that conversation's texts from your WhatsApp
+self-chat. It only deletes your typed messages to Pip and Pip's text replies. Photos, files, forwarded messages,
+starred messages and anything from before Pip are kept.
+
 ## Backtick hotkey
 
 Press **`** anywhere in Windows: the assistant window comes to the front (or starts, if it isn't running).

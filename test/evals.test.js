@@ -12,7 +12,7 @@ const brain = await import("../src/brain.js");
 
 // Records what Pip would do instead of doing it.
 function recorder() {
-  const did = { drafts: [], laptop: [], mail: [], readChat: [], search: [], send: [] };
+  const did = { drafts: [], laptop: [], mail: [], readChat: [], search: [], send: [], project: [] };
   const actions = new Proxy(
     {
       draft: (to, text) => (did.drafts.push({ to, text }), `📝 Draft to ${to}: “${text}”`),
@@ -20,6 +20,7 @@ function recorder() {
       mail: async (q) => (did.mail.push(q), ""),
       readChat: async (name) => (did.readChat.push(name), ""),
       search: async (q) => (did.search.push(q), ""),
+      project: async (p) => (did.project.push(p), ""),
       requestSend: async (id) => (did.send.push(id), `📤 Send draft #${id}? Reply yes.`),
     },
     { get: (o, k) => o[k] || (async () => "") },
@@ -112,6 +113,21 @@ const cases = [
       const t = store.loadTasks().tasks.find((x) => /rent/i.test(x.title));
       return (t && did.drafts.some((d) => /rahul/i.test(d.to) && /box/i.test(d.text))) || `tasks: ${JSON.stringify(store.loadTasks().tasks)} drafts: ${JSON.stringify(did.drafts)}`;
     },
+  },
+  {
+    name: "project status goes to the project, not a laptop battery check",
+    text: "whats the status of study planner",
+    check: ({ did }) => (did.project.length === 1 && did.project[0].action === "status" && /study/i.test(did.project[0].query || "") && !did.laptop.some((l) => l.action === "status")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
+    name: "carry on keeps the instruction",
+    text: "carry on with pixelscrive and make the font list match the 5 fonts",
+    check: ({ did }) => (did.project.length === 1 && did.project[0].action === "continue" && /pixel/i.test(did.project[0].query || "") && /font/i.test(did.project[0].instruction || "")) || JSON.stringify(did.project),
+  },
+  {
+    name: "new project with a GitHub repo",
+    text: "start a new project called expense tracker, a simple web app to log my spending, and make a github repo for it",
+    check: ({ did }) => (did.project.length === 1 && did.project[0].action === "new" && /expense/i.test(did.project[0].name || "") && did.project[0].github === true && /spend/i.test(did.project[0].instruction || "")) || JSON.stringify(did.project),
   },
   {
     name: "small talk does nothing",

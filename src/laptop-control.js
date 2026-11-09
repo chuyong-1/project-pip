@@ -7,6 +7,7 @@ import * as docsearch from "./docsearch.js";
 import { core, status, changed, log } from "./ctx.js";
 import { tellMe, sendMediaToMe } from "./wa.js";
 import { privateBlock } from "./private.js";
+import * as projects from "./projects.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -14,7 +15,8 @@ import { privateBlock } from "./private.js";
 
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
-export function describeLaptop(action, target, { planner, builder, chrome } = {}) {
+export function describeLaptop(action, target, { planner, builder, chrome, project } = {}) {
+  if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""})`;
   const m = laptop.chooseModels(target, { planner, builder });
   const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
   const models = m.planner ? ` (plan: ${laptop.modelLabel(m.planner)} → build: ${laptop.modelLabel(m.builder)}${web})` : ` (${laptop.modelLabel(m.builder)}${web})`;
@@ -77,10 +79,11 @@ export function announce(text, label) {
   tellMe(text);
 }
 
-export function startJob(task, { planner = null, builder = null, chrome = false } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null } = {}) {
   if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already running. Wait for one to finish, or */stop N* one (see */jobs*).`;
-  const m = laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  // Project jobs bring their model already chosen (laptop.projectModel); other jobs pick theirs here.
+  const m = project ? { planner: null, builder } : laptop.chooseModels(task, { planner, builder });
+  const job = { id: ++jobSeq, task, project, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   jobs.set(job.id, job);
   watchProgress(job);
   jobsChanged();
@@ -98,7 +101,9 @@ export function startJob(task, { planner = null, builder = null, chrome = false 
         store.recordJob({ id: job.id, task: task.slice(0, 300), state: "waiting for your answer", question: job.question, result: jobSummary(result),
           resume: { task: task.slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome } });
       } else {
-        store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : "done", result: jobSummary(result) });
+        // A status answer comes from the project's own session: it goes to your chat, but not into Pip's prompts.
+      const kept = job.project?.mode === "status" ? `Sent the owner where ${job.project.name} stands.` : jobSummary(result);
+      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
     } catch (e) {
@@ -129,6 +134,39 @@ It asked the owner: “${waiting.question}”
 The owner answered: “${answer}”
 Carry on from where it stopped; don't redo finished steps.`;
   return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome });
+}
+
+// ---- your coding projects, from WhatsApp (remote control for Claude Code and Codex) ----
+// status: read-only, runs straight away (it changes nothing; its answer goes to your chat, not into Pip's prompts).
+// continue / new: change files, so they wait for your yes like any job. Pip's own folder is never changed from here.
+export async function projectAction(p, { confirmSend } = {}) {
+  const list = projects.listProjects();
+  if (p.action === "list") return projects.describeProjects(list);
+  if (p.action === "new") {
+    const base = p.name || String(p.instruction || "new project").split(/\s+/).slice(0, 3).join(" ");
+    const cwd = projects.newProjectFolder(base, p.where || "");
+    const project = { mode: "new", name: cwd.split(/[\\/]/).pop(), cwd, instruction: p.instruction || `Set up a project called ${base}`, github: Boolean(p.github) };
+    const builder = laptop.projectModel(project, p.model);
+    return laptopAction("project", `start the new project ${project.name} in ${cwd}${project.github ? " (+ private GitHub repo)" : ""}: ${project.instruction}`, { confirmSend, builder, project });
+  }
+  const { best, others, sure } = projects.findProject(p.query || "", list);
+  if (!best) return `🤔 I couldn't find a project like “${p.query}”.\n${projects.describeProjects(list, 6)}`;
+  if (!sure && p.query) {
+    const options = [best, ...others].slice(0, 4);
+    store.setPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}` });
+    return `🤔 Which project?\n${options.map((o, i) => `${i + 1}) ${projects.projectLabel(o)}`).join("\n")}`;
+  }
+  const s = best.sessions[0];
+  const project = { mode: p.action === "continue" ? "continue" : "status", name: best.name, cwd: best.cwd, engine: s.engine, sessionId: s.id, size: s.size, instruction: p.instruction || "" };
+  const builder = laptop.projectModel(project, p.model);
+  if (project.mode === "status") {
+    const started = startJob(`Check where the project ${best.name} stands`, { builder, project });
+    if (!/Job #\d+ started/.test(started)) return started; // e.g. too many jobs running
+    return `🔎 Checking *${best.name}* (${projects.projectLabel(best).replace(`${best.name} `, "")}) with ${laptop.modelLabel(builder)}. I'll message you where it stands.`;
+  }
+  if (best.own) return "🔒 I can check on my own project, but I don't change my own code from WhatsApp. Do that on the laptop.";
+  if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
+  return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction}`, { confirmSend, builder, project });
 }
 
 export function listJobs() {
@@ -211,6 +249,8 @@ export async function runLaptop(action, target, opts = {}) {
         return await laptop.open(target);
       case "task":
         return startJob(target, opts); // runs in the background; Pip messages you when done
+      case "project": // continue or start a project (after your yes): opts.project says which and how
+        return startJob(target, { builder: opts.builder, project: opts.project });
       default:
         return `⚠️ I don't know how to “${action}” on the laptop.`;
     }
@@ -220,8 +260,8 @@ export async function runLaptop(action, target, opts = {}) {
   }
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false } = {}) {
-  const opts = { planner, builder, chrome };
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null } = {}) {
+  const opts = { planner, builder, chrome, project };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -232,7 +272,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // Several actions in one answer ("open VS Code and make the folder"): one yes approves them all, in order.
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   const prev = store.getPending();
-  const items = [...(prev?.type === "confirm_laptop" ? prev.items || [prev] : []), { action, target, planner, builder, chrome, label }];
+  const items = [...(prev?.type === "confirm_laptop" ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, label }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   store.setPending({ question: `${question} (waiting for yes/no)`, type: "confirm_laptop", items });
   return items.length > 1

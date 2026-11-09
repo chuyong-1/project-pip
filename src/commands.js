@@ -10,7 +10,8 @@ import { sendApprovedDraft, deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
-import { listJobs, stopJob, runLaptop, laptopAction, continueJob } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
+import { describeProjects } from "./projects.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 
@@ -218,7 +219,8 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
     // Which skills the message needs is decided in code (src/skills.js); naming a WhatsApp chat brings in WhatsApp.
     const words = new Set(index.tokenize(text));
     const chatNamed = chatsNamedIn(text).some((c) => index.tokenize(c.name).some((t) => t.length > 2 && words.has(t)));
-    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob }, { forwarded, replyTo, hints: { chatNamed } });
+    const projectJob = (p) => projectAction(p, { confirmSend });
+    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed } });
     lanes = handleMessage.lastLanes || null;
     if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
   } catch (err) {
@@ -441,6 +443,14 @@ export async function command(text, { confirmSend } = {}) {
   if ((m = text.trim().match(/^\/open\s+(.+)/i))) return laptopAction("open", m[1], { confirmSend });
   if ((m = text.trim().match(/^\/run\s+([\s\S]+)/i))) return laptopAction("task", m[1], { confirmSend });
   if (lower === "/jobs") return listJobs();
+  if (lower === "/projects") return describeProjects();
+  if (lower === "/projects help") {
+    return `💻 *Projects from WhatsApp*
+• "status of study planner" → asks that project's own session where it stands and what's next (read-only, no yes needed)
+• "carry on with study planner: add a login page" → after your *yes*, continues in a copy of its session
+• "start a new project called expense tracker, a web app for my spending, make a github repo" → after your *yes*: folder, git, first version, private GitHub repo
+*GitHub, one-time setup on the laptop:* open a terminal and run *winget install GitHub.cli*, then *gh auth login* and sign in.`;
+  }
   // "#5 use the blue one": your answer to a job that stopped to ask you something. It continues with your answer.
   if ((m = text.trim().match(/^#(\d+)\s+([\s\S]{1,1000})$/))) return continueJob(Number(m[1]), m[2].trim());
   // /rerun N: start an earlier job again with the same instructions (asks for your yes like any job).
@@ -463,7 +473,7 @@ export async function command(text, { confirmSend } = {}) {
       store.setPending(null);
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project }));
       return results.join("\n\n");
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) {

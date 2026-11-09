@@ -4,6 +4,19 @@ import * as store from "./store.js";
 import { askViaCli, askPlainViaCli, prewarm } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
+import { listProjects } from "./projects.js";
+
+// For the projects skill: names, apps and dates of your projects (never what's in them).
+function projectNames() {
+  try {
+    const list = listProjects().slice(0, 15);
+    if (!list.length) return "(no projects found)";
+    const ago = (ms) => `${Math.max(0, Math.round((Date.now() - ms) / 86_400_000))} days ago`;
+    return list.map((p) => `${p.name} · ${p.sessions[0].engine === "codex" ? "Codex" : "Claude Code"} · ${ago(p.updated)}${p.own ? " · (this is Pip itself)" : ""}`).join("\n");
+  } catch {
+    return "(couldn't read the project list)";
+  }
+}
 
 // The instructions live in skills/<name>/SKILL.md (core, tasks, whatsapp, gmail, laptop). Each message gets core plus
 // only the skills it needs (src/skills.js). SYSTEM is the full set, kept for tools and tests.
@@ -65,8 +78,21 @@ export const SCHEMA = {
         obj({ query: { type: "string" }, folder: { type: "string" }, filename: nullableString }),
       ],
     },
+    project: {
+      anyOf: [
+        { type: "null" },
+        obj({
+          action: { type: "string", enum: ["list", "status", "continue", "new"] },
+          query: nullableString,
+          instruction: nullableString,
+          name: nullableString,
+          where: nullableString,
+          github: { type: ["boolean", "null"] },
+        }),
+      ],
+    },
   },
-  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "save_file"],
+  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "save_file", "project"],
   additionalProperties: false,
 };
 
@@ -136,6 +162,8 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
     pendingVisible ? data("pip_is_waiting_for_an_answer_to", pending.question) : "",
     attachment ? data("file_you_just_sent", `${attachment.name} — waiting for the user to say where to save it`) : "",
     jobs.length ? data("laptop_jobs", jobs.join("\n")) : "",
+    // Project names, apps and dates only (what a session says stays in that session).
+    want("your_projects") ? data("your_projects", projectNames()) : "",
     recent ? data("recent_conversation", recent) : "",
     // Shared only because the user asked to reply to this chat (owner's choice 2026-11-09, CLAUDE.md rule 3).
     replyTo && !forwarded && want("chat_to_reply_to")
@@ -211,7 +239,7 @@ function summariseInBackground(history) {
 
 // Forwarded content may only produce tasks and a reply (see SECURITY in the prompt). Enforced here too.
 export function limitForwarded(plan) {
-  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null };
+  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
 }
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
@@ -266,6 +294,13 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   if (plan.save_file?.query && actions.saveFile) {
     extras.push(await actions.saveFile(plan.save_file.query, plan.save_file.folder || "Downloads", plan.save_file.filename || null));
   }
+  // Projects: a model only if YOU named it, a GitHub repo only if your own message asked for one.
+  if (plan.project?.action && actions.project) {
+    const said = (m) => new RegExp(`\\b${m}\\b`, "i").test(lastUserText);
+    const model = ["astra", "terra", "sol", "opus", "sonnet", "haiku"].find(said) || (said("codex") ? "sol" : null);
+    const github = Boolean(plan.project.github) && /\b(?:git ?hub|repo|repository)\b/i.test(lastUserText);
+    extras.push(await actions.project({ ...plan.project, github, model }));
+  }
   if (plan.read_chat?.name && actions.readChat) extras.push(await actions.readChat(plan.read_chat.name, plan.read_chat.count));
   if (plan.search) extras.push(await actions.search(plan.search));
   if (plan.find_file) extras.push(await actions.findFile(plan.find_file));
@@ -278,7 +313,7 @@ export async function applyPlan(plan, actions, lastUserText = "") {
 }
 
 // The plan fields every answer has; fields of skills that weren't loaded stay empty.
-const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null };
+const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
 
 // JSON schema with only the fields these skills may produce (smaller prompt, and nothing else can come back).
 export function schemaFor(lanes) {

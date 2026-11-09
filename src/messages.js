@@ -254,6 +254,7 @@ export function findChats(name) {
 }
 
 // Is word a close to word b? One typo allowed for 4+ letters, two for 8+ (short names must match exactly).
+export const similar = (a, b) => close(a, b);
 function close(a, b) {
   if (a === b) return true;
   const max = a.length >= 8 ? 2 : a.length >= 4 ? 1 : 0;

@@ -113,6 +113,26 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   the owner asks a question ("any update from Rahul?", "any internship interviews?") or types `/mail`
   (important new emails since they last asked). Do not add polling unless the owner asks for it.
 
+## 2d. Projects from WhatsApp (owner's request on 2026-11-09: "pip can access claude and codex chats for code… if i
+## ask whats the status for this project it should tell me where it is and where can i further it from there… like
+## remote control… through whatsapp for both"; choices: continue "in a copy of the session"; "create projects… find
+## the one that is the closest to what i describe… start a folder and also make a repo for github")
+
+- Pip lists projects from the Claude Code (`~/.claude/projects`) and Codex (`~/.codex`) sessions on the laptop,
+  reading only folders, dates, sizes and titles (`src/projects.js`). Claude only ever gets project names and dates
+  (`your_projects`); what a session says stays on the laptop.
+- **Status** ("status of study planner"): read-only, runs without a yes. A copy of that project's own session is asked
+  where things stand and what's next (Claude Code: `--resume --fork-session --no-session-persistence`, read-only
+  tools; Codex: `exec fork --ephemeral`, read-only sandbox). The answer goes to the owner's chat, never into Pip's
+  prompts. Claude sessions over 8 MB aren't reopened for a status check (the project's files are read instead).
+- **Continue** ("carry on with X: …") and **new** ("start a new project…") change files, so they need the owner's yes
+  like any laptop job. They work only inside that project's folder, in a copy of its session (kept, so it shows up in
+  the app), with the same seals as other jobs. A new project gets a folder (`~/Projects`, or Downloads/Desktop/
+  Documents if asked), git, and its first version; a **private** GitHub repo only if the owner's own message asked for
+  one (`gh`, which the owner sets up once). Pip's own folder is never changed from WhatsApp (status only).
+- Models: one the owner named (if it can open that kind of session), else Codex Sol for Codex projects; Claude Code
+  projects use Haiku for status (cheapest) and Sonnet to continue; new projects follow the laptop-job default.
+
 ## 3. Cheapest model only
 
 - All AI work uses the cheapest Claude model (Claude Haiku: `haiku` in subscription mode, `claude-haiku-5-5` in API mode).
@@ -137,7 +157,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 ## laptop context in laptop")
 
 - Pip's instructions are split into skills: `skills/core`, `skills/tasks`, `skills/whatsapp`, `skills/gmail`,
-  `skills/laptop` (each a `SKILL.md`). **Code** picks the skills a message needs before Claude is called
+  `skills/laptop`, `skills/projects` (each a `SKILL.md`). **Code** picks the skills a message needs before Claude is called
   (`src/skills.js` `pickLanes`); Claude only gets core + those skills, and only their data and plan fields
   (`contextFor`, `schemaFor`, `restrictPlan` in `src/brain.js`). If Claude needs another skill it can only ask for it
   (`need_skills`); the app then loads that one skill and asks once more.

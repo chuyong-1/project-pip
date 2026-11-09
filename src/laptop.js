@@ -266,18 +266,22 @@ function claudeStep(block, onEvent) {
   if (/^(?:Read|Glob|Grep|LS)$/.test(block.name)) return onEvent({ step: "looking at the files" });
 }
 
-function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent }) {
+// cwd: the folder to work in (a project's own folder for project jobs). resume: continue from a copy of that Claude
+// Code session (--fork-session: the original is never changed). persist: keep the copy as a session you can open in
+// the app (continuing work) or not (a quick status check).
+function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false }) {
   const exe = findClaude();
   if (!exe) throw new Error("Claude Code isn't installed");
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   // stream-json: each step arrives as it happens (for live progress); the last line is the same result as before.
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--effort", "medium", "--no-session-persistence",
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--effort", "medium",
+    ...(persist ? [] : ["--no-session-persistence"]), ...(resume ? ["--resume", resume, "--fork-session"] : []),
     "--max-budget-usd", String(budgetUsd), "--strict-mcp-config", "--settings", JOB_SETTINGS];
   if (readOnly) args.push("--tools", "Read,Glob,Grep"); // planning: look, don't touch
   else args.push("--permission-mode", "auto");
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { env, cwd: HOME, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(exe, args, { env, cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
     let buf = "";
     let err = "";
@@ -381,12 +385,16 @@ export const codexSealArgs = (readOnly, { chrome = false } = {}) => [
   ...(chrome ? [] : ["-c", `mcp_servers.node_repl={command="cmd.exe", enabled=false}`]),
 ];
 
-function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent }) {
+// cwd / resume / persist: as for claudeRun ("codex exec fork": continues from a copy of that Codex session). The
+// folder it may change is cwd (its workspace); the seal stays the same.
+function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false }) {
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
-  const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-m", CODEX_MODELS[model], "-C", HOME, ...codexSealArgs(readOnly, { chrome: job?.chrome }), "-"];
+  // "fork" has no folder option of its own: the folder (-C) goes before it, on "exec".
+  const args = ["exec", "-C", cwd, ...(resume ? ["fork"] : []), "--json", "--skip-git-repo-check", ...(persist ? [] : ["--ephemeral"]),
+    "-m", CODEX_MODELS[model], ...codexSealArgs(readOnly, { chrome: job?.chrome }), ...(resume ? [resume] : []), "-"];
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd: HOME, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
     let buf = "";
     let err = "";
@@ -466,7 +474,107 @@ const clipText = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
 
 // A whole job: optional planning step (e.g. Opus), then the building step (e.g. Sonnet), which also runs/launches
 // the result when asked. `onUpdate(text)` is called with progress messages for your WhatsApp chat.
+// ---- project jobs (remote control for your Claude Code and Codex projects, from WhatsApp) ----
+// job.project = { mode: "status" | "continue" | "new", name, cwd, engine: "claude" | "codex", sessionId, size,
+// github }. A status check is read-only and keeps nothing; continuing works in a copy of the project's session, in
+// that project's folder only. Models: what you named, else Codex Sol for Codex projects; for Claude Code projects
+// Haiku for a status check (cheapest) and Sonnet to continue. Very long Claude sessions (over 8 MB) aren't reopened
+// for a status check (slow and costly); the project's files are read instead.
+const BIG_SESSION = 8 * 1024 * 1024;
+export function projectModel(project, named = null) {
+  if (project.mode === "new") return chooseModels(project.instruction || "build", { builder: named }).builder;
+  const codexProject = project.engine === "codex";
+  if (named && (isCodex(named) === codexProject)) return named; // a model that can open this kind of session
+  if (codexProject) return findCodex() ? "sol" : "sonnet";
+  return project.mode === "status" ? "haiku" : "sonnet";
+}
+
+const sh = (cmd, args, cwd) =>
+  new Promise((resolve) => {
+    const c = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.stderr.on("data", (d) => (out += d));
+    c.on("error", (e) => resolve({ code: -1, out: String(e.message) }));
+    c.on("close", (code) => resolve({ code, out: out.trim() }));
+  });
+const hasGh = async () => (await sh("gh", ["--version"], HOME)).code === 0;
+
+async function runProjectJob(job, onUpdate) {
+  const pj = job.project;
+  const model = job.builder;
+  const status = pj.mode === "status";
+  const progress = tracker([status ? "checking" : "working"]);
+  job.progress = progress;
+  const onEvent = (ev) => {
+    progress.add(ev);
+    job.onProgress?.(progress);
+  };
+  if (pj.mode === "new") {
+    // The folder and git are set up by Pip itself (after your yes); then the job does the first work in it.
+    fs.mkdirSync(pj.cwd, { recursive: true });
+    await sh("git", ["init", "-q"], pj.cwd);
+    onEvent({ step: `made the folder ${path.basename(pj.cwd)}` });
+  }
+  // Reopen the session only if this kind of model can (Claude ↔ Claude, Codex ↔ Codex) and it isn't huge.
+  const canResume = pj.sessionId && isCodex(model) === (pj.engine === "codex") && !(status && pj.engine === "claude" && pj.size > BIG_SESSION);
+  const plain = "Answer for a WhatsApp message on a phone, in plain everyday words with no jargon (explain a technical word in a few words if you need one).";
+  const sealed = "This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.";
+  const prompt = status
+    ? `The owner is asking from their phone (WhatsApp) about the project "${pj.name}" in ${pj.cwd}.
+${canResume ? "You're looking at your own earlier work on it (this conversation)." : "Look at its files (and git history if there is one) to work out where it stands."}
+Don't change anything. ${plain}
+Reply with: what the project is (one line); what's done and working; what's half-done or broken; and the 2–4 best
+next steps, each written as something the owner could say to carry on (e.g. "carry on with ${pj.name}: add a login page").
+${sealed}`
+    : `The owner asked for this from their own WhatsApp chat and confirmed it. ${pj.mode === "new" ? `This is a NEW project in ${pj.cwd} (the folder is empty, with git started).` : `Carry on with the project "${pj.name}" in ${pj.cwd}${canResume ? ", continuing your earlier work on it (this conversation)" : ""}.`}
+Work only inside ${pj.cwd}. Do ALL of the work yourself: nobody can answer questions while you work, so pick what most
+people would want and say what you picked. Check your work (run it, test it, fix errors) before you finish.
+- If you can't finish without the owner (a choice only they can make, a login, a payment), stop and end with one
+  line: QUESTION: <one short question>.
+- When you're done, commit your work to git with a short message saying what changed.
+${ORIGINALITY}
+${sealed}
+Finish with a short summary. ${plain} Say what you did, whether it works, and the best next step.
+
+Owner's instruction: ${pj.instruction}`;
+  job.state = `${status ? "checking" : "working on"} ${pj.name} with ${modelLabel(model)}`;
+  const opts = { prompt, model, readOnly: status, job, onEvent, cwd: pj.cwd, resume: canResume ? pj.sessionId : null, persist: !status && canResume };
+  const timeoutMs = (status ? 10 : 30) * 60_000;
+  const b = isCodex(model)
+    ? await codexRun({ ...opts, timeoutMs })
+    : await claudeRun({ ...opts, timeoutMs, budgetUsd: status ? 0.5 : Number(process.env.LAPTOP_BUILD_BUDGET_USD) || 3 });
+  let summary = b.text || "(no summary)";
+  const q = summary.match(/^\s*QUESTION:\s*(.+)$/im);
+  job.question = q ? q[1].trim().slice(0, 400) : null;
+  summary = summary.replace(/^\s*QUESTION:.*$/gim, "").replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
+  const bill = isCodex(model) ? "on your ChatGPT plan" : `cost ≈ ${money(b.cost)}`;
+  const who = `${modelLabel(model)}${canResume ? `, from its ${pj.engine === "codex" ? "Codex" : "Claude Code"} session` : ""}`;
+  if (status) {
+    const note = !canResume && pj.sessionId ? `\n_(Read from the project's files${pj.size > BIG_SESSION ? ": its session is too long to reopen for a quick check" : ""}.)_` : "";
+    return `💻 *${pj.name}* — where it stands (${who}):\n${clipText(summary, 3000)}${note}\n_${bill}_`;
+  }
+  if (job.question) {
+    return `❓ *Job #${job.id} (${pj.name}) needs you* · ${progress.minutes()} min:\n${clipText(summary, 1500)}\n\n*${job.question}*\nReply *#${job.id} your answer* to continue, or */stop ${job.id}*.\n_${bill}_`;
+  }
+  // GitHub: only for a new project you asked a repo for. Private; Pip runs it after the job (your yes covered it).
+  let gh = "";
+  if (pj.mode === "new" && pj.github) {
+    if (!(await hasGh())) gh = "\n⚠️ I couldn't make the GitHub repo: GitHub's tool isn't set up on the laptop yet (see */projects help*).";
+    else {
+      await sh("git", ["add", "-A"], pj.cwd);
+      await sh("git", ["commit", "-q", "-m", "First version"], pj.cwd);
+      const r = await sh("gh", ["repo", "create", path.basename(pj.cwd), "--private", "--source", pj.cwd, "--push"], pj.cwd);
+      gh = r.code === 0 ? `\n🐙 Private GitHub repo made and pushed: ${(r.out.match(/https:\/\/github\.com\/\S+/) || [""])[0]}` : `\n⚠️ The GitHub repo didn't work: ${r.out.split("\n").pop().slice(0, 200)}`;
+    }
+  }
+  const check = checkClaims(pj.instruction || "", summary, progress.files);
+  job.check = check;
+  return `🛠️ *${pj.name}*: job #${job.id} ${check.ok ? "done" : "finished, but something's missing"} (${who}) · ${progress.minutes()} min:\n${clipText(summary, 3000)}${check.text ? `\n${check.text}` : ""}${gh}\n📁 ${pj.cwd}\n_${bill}_`;
+}
+
 export async function runJob(job, onUpdate = () => {}) {
+  if (job.project) return runProjectJob(job, onUpdate);
   const { planner, builder } = chooseModels(job.task, job);
   const big = builder !== "haiku" || planner;
   // Live progress: every step either engine reports moves job.progress; job.onProgress (set by laptop-control) passes

@@ -69,4 +69,25 @@ assert.equal(after.length, 1, "the 'hi pip' chat was saved, the resumed one left
 assert.equal(after[0].title, "hi pip");
 assert.equal(store.resumeSession("nope"), null);
 
-console.log("All job progress, claim-check and resume tests passed.");
+// 5. Projects: the closest one to what you describe; the right model for each kind of session.
+{
+  const Pr = await import("../src/projects.js");
+  const L = await import("../src/laptop.js");
+  const proj = (name, engine, daysAgo = 1, extra = {}) => ({ name, cwd: `C:\\x\\${name}`, updated: Date.now() - daysAgo * 86_400_000, sessions: [{ engine, id: name, updated: 0, size: 1000, title: "" }], ...extra });
+  const list = [proj("StudyPlanner", "claude"), proj("os", "claude"), proj("pixelscrive", "claude", 8), proj("problem", "codex", 5), proj("my personal", "claude", 0, { own: true })];
+  const best = (q) => Pr.findProject(q, list).best?.name || null;
+  assert.equal(best("study planer"), "StudyPlanner");
+  assert.equal(best("the os one"), "os");
+  assert.equal(best("pixel scribe"), "pixelscrive");
+  assert.equal(best("pip"), "my personal");
+  assert.equal(best("quantum toaster"), null, "nothing close → no guess");
+  assert.equal(L.projectModel({ mode: "status", engine: "claude" }), "haiku", "status of a Claude project: cheapest");
+  assert.equal(L.projectModel({ mode: "continue", engine: "claude" }), "sonnet");
+  assert.equal(L.projectModel({ mode: "continue", engine: "claude" }, "opus"), "opus", "a model you name wins");
+  assert.equal(L.projectModel({ mode: "continue", engine: "claude" }, "astra"), "sonnet", "a Codex model can't open a Claude session");
+  if (L.findCodex()) assert.equal(L.projectModel({ mode: "status", engine: "codex" }), "sol");
+  assert.match(Pr.newProjectFolder("Expense Tracker!", "in downloads"), /\\Downloads\\Expense-Tracker!?$|\\Downloads\\Expense-Tracker(-\d+)?$/);
+  assert.match(Pr.newProjectFolder("a/b:c", ""), /\\Projects\\a-b-c|\\Projects\\a b c|\\Projects\\a-b-c(-\d+)?$/);
+}
+
+console.log("All job progress, claim-check, resume and project tests passed.");

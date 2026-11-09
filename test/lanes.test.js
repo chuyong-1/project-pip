@@ -12,8 +12,11 @@ const brain = await import("../src/brain.js");
 const { privateBlock, forAi } = await import("../src/private.js");
 const { JOB_SETTINGS } = await import("../src/laptop.js");
 
-// 1. Every skill file loads, and the four areas exist.
-assert.deepEqual(LANES.sort(), ["gmail", "laptop", "tasks", "whatsapp"]);
+// 1. Every skill file loads, and the five areas exist.
+assert.deepEqual([...LANES].sort(), ["gmail", "laptop", "projects", "tasks", "whatsapp"]);
+// The projects area only sees project names, apps and dates (never what a session says).
+assert.deepEqual(SKILLS.projects.data, ["your_projects"]);
+assert.deepEqual(SKILLS.projects.fields, ["project"]);
 for (const s of Object.values(SKILLS)) assert.ok(s.body.length > 100 && s.description, `${s.name} skill is filled in`);
 
 // 2. Code picks the skills a message needs.
