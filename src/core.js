@@ -17,6 +17,7 @@ import { runLaptop } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
+import { warmUp } from "./brain.js";
 import { think, route, HELP, isInstant, actions, forDisplay } from "./commands.js";
 
 // The engine's public API (used by the terminal app and the tests).
@@ -158,6 +159,7 @@ export function start() {
     }
     backfill(); // background; never delays your messages
     docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
+    warmUp(); // a Claude waits ready for your next message (~1.5 s faster replies)
   });
 
   ctx.wa.on("disconnected", (reason) => {

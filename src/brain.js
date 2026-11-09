@@ -1,7 +1,7 @@
 // Turns your message into a plan (tasks, drafts, memory, search, files) using the cheapest Claude model, then carries it out.
 // HARD RULE: Claude can only *create or edit* drafts. Sending a draft needs your own approval (see CLAUDE.md).
 import * as store from "./store.js";
-import { askViaCli, askPlainViaCli } from "./claude-cli.js";
+import { askViaCli, askPlainViaCli, prewarm } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 
@@ -78,7 +78,8 @@ export const aiText = (h) => String(h.forAi ?? h.assistant ?? "").replace(QUOTED
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 // Data goes inside tags; make sure it can't close the tag and pretend to be an instruction.
-const fence = (s) => String(s).replace(/<\/?\s*(data|user_message|forwarded_content)\b[^>]*>/gi, "[tag removed]");
+// (pip_instructions too: with a pre-started Claude, the app's instructions travel inside that tag.)
+const fence = (s) => String(s).replace(/<\/?\s*(data|user_message|forwarded_content|pip_instructions)\b[^>]*>/gi, "[tag removed]");
 const data = (name, body) => `<data name="${name}">\n${fence(body)}\n</data>`;
 
 // Earlier conversation, as one skill set may see it: exchanges from OTHER areas are hidden (only their area is named),
@@ -338,6 +339,16 @@ export async function checkReplyDraft(ask, { replyTo, situation, request, text }
   return { text, fixed: false };
 }
 
+const filled = (v) => (Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== "");
+// A skill's own action fields (not the core ones every answer has).
+const CORE_FIELDS = fieldsFor([]);
+const SKILLS_FIELDS_ONLY = (lane) => new Set([...fieldsFor([lane])].filter((f) => !CORE_FIELDS.has(f)));
+
+// Start a waiting Claude for the next message (subscription mode only). Called when Pip starts.
+export function warmUp() {
+  if (!process.env.ANTHROPIC_API_KEY) prewarm(SCHEMA);
+}
+
 // hints: { chatNamed, replyTo } from the app (see pickLanes in src/skills.js)
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli;
@@ -356,14 +367,18 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   } catch (e) {
     console.log("Couldn't summarise context:", e?.message || e);
   }
-  let raw = await ask(system, prompt, schemaFor(lanes));
-  // Claude asked for a skill that wasn't loaded: load it (and only it) and ask once more.
-  const extra = (raw?.need_skills || []).filter((l) => LANES.includes(l) && !lanes.includes(l));
+  // One fixed answer format for every plan, so a pre-started Claude can always take it (speed). What each skill may
+  // do is still enforced in code by restrictPlan below.
+  let raw = await ask(system, prompt, SCHEMA);
+  // Claude asked for a skill that wasn't loaded — or filled in an action belonging to one: load that skill (and only
+  // that one) with its instructions and data, and ask once more.
+  const strays = forwarded ? [] : LANES.filter((l) => !lanes.includes(l) && [...fieldsFor([l])].some((f) => f !== "situation" && SKILLS_FIELDS_ONLY(l).has(f) && filled(raw?.[f])));
+  const extra = [...new Set([...(raw?.need_skills || []), ...strays])].filter((l) => LANES.includes(l) && !lanes.includes(l));
   if (extra.length) {
     lanes = LANES.filter((l) => lanes.includes(l) || extra.includes(l));
     system = systemFor(lanes);
     prompt = contextFor(userText, { forwarded, replyTo, lanes });
-    raw = await ask(system, prompt, schemaFor(lanes));
+    raw = await ask(system, prompt, SCHEMA);
   }
   let plan = restrictPlan(raw, lanes);
   if (forwarded) plan = limitForwarded(plan);

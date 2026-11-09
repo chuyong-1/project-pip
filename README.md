@@ -153,6 +153,15 @@ copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY`. Each message is o
 - **Code history:** the folder is a git repository (your data, `.env` and WhatsApp login are excluded). After a bad
   change, `git log` shows the history and `git checkout -- <file>` undoes uncommitted edits.
 
+## Speed
+
+- **Instant answers (no AI):** "did Ling reply?", "what has mom sent me", "any messages from Sam", "check again",
+  "remind me to call mom at 6pm", "remind me in 10 min to stretch", "take a screenshot", "battery?", "lock my laptop",
+  "any new emails?" and "thanks" are recognised by code in milliseconds (`src/fastpath.js`). Anything unclear
+  ("remind me at 6" — morning or evening?) still goes to Claude.
+- **A Claude that's already waiting:** starting Claude Code takes ~1.5 s, so Pip starts the next one in advance; your
+  message goes straight in. Each one answers a single message and exits, so nothing carries over between messages.
+
 ## Checking reply quality
 
 `npm run evals` replays real mistakes Pip once made (mixed-up owners in a reply, rebuilding a game instead of running

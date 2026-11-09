@@ -12,6 +12,7 @@ import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
 import { listJobs, stopJob, runLaptop, laptopAction } from "./laptop-control.js";
 import { mailCheck } from "./mail-bridge.js";
+import { parseFast } from "./fastpath.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
 import { privateBlock, forDisplay, forAi } from "./private.js";
@@ -293,9 +294,58 @@ export async function route(text, source, { confirmSend, item } = {}) {
   working(item);
   const cmd = await command(text, { confirmSend });
   if (cmd !== null) return commandReply(text, forDisplay(cmd), source);
+  if (chatMode() !== "haiku") {
+    const fast = await fastPath(text, source).catch((e) => (log("Fast path failed, asking Claude:", e?.message || e), null));
+    if (fast !== null) return fast;
+  }
   const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
   await usageCheck();
   return reply;
+}
+
+// ---- fast path: common requests answered by code in milliseconds, no AI (see src/fastpath.js) ----
+// Only for your own typed messages (route is never used for forwarded content), and never while Pip is waiting for
+// your answer to a question. Anything unclear returns null and goes to Claude as usual.
+export async function fastPath(text, source) {
+  if (store.getPending()) return null;
+  const f = parseFast(text);
+  if (!f) return null;
+  let reply = null;
+  let lanes = [];
+  if (f.kind === "read_chat") {
+    let name = f.name;
+    if (!name) {
+      const last = store.loadState().lastChat;
+      if (!last || Date.now() - last.at > 12 * 3600 * 1000) return null;
+      if (f.again && !(store.loadState().lastLanes || []).includes("whatsapp")) return null; // "check again" about something else
+      name = last.name;
+    } else if (!index.findChats(name).some((c) => !myIds.has(c.id))) return null; // not a chat name: let Claude work it out
+    reply = await actions.readChat(name, 12);
+    lanes = ["whatsapp"];
+  } else if (f.kind === "laptop") {
+    reply = await runLaptop(f.action); // screenshot / status / lock: safe actions, no yes needed
+    lanes = ["laptop"];
+  } else if (f.kind === "mail") {
+    reply = await mailCheck();
+    lanes = ["gmail"];
+  } else if (f.kind === "reminder") {
+    const at = store.formatLocal(f.at);
+    const [t] = store.addTasks([{ title: f.title, due: at, remind_at: at, notes: null, priority: "normal", category: null, repeat: null }]);
+    reply = t ? `⏰ Got it.\n✅ ${store.describeTask(t)}` : null;
+    lanes = ["tasks"];
+  } else if (f.kind === "thanks") {
+    reply = "Anytime! 😊";
+  }
+  if (reply === null) return null;
+  log(`> [${source}, fast] ${text}`);
+  store.rememberExchange(text, forDisplay(reply), source, "pip", forAi(reply), lanes);
+  const st = store.loadState();
+  if (lanes.length) {
+    st.lastLanes = lanes;
+    store.saveState(st);
+  }
+  changed();
+  return forDisplay(reply);
 }
 
 export const HELP = `*Your assistant*

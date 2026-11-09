@@ -97,6 +97,10 @@ const cases = [
   },
 ];
 
+// Same path as the real app: a pre-started Claude takes each plan request.
+brain.warmUp();
+await new Promise((r) => setTimeout(r, 4000));
+
 let failed = 0;
 const t0 = Date.now();
 for (const c of cases) {
