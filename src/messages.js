@@ -246,9 +246,36 @@ export function findChats(name) {
     all.filter((c) => qWords.every((w) => tokenize(c.name).includes(w))),
     all.filter((c) => qWords.every((w) => tokenize(c.name).some((t) => t.startsWith(w)))),
     all.filter((c) => norm(c).includes(q)),
+    // Typos and spelling variants: "mausaji" finds "Aditya Mausaju", "shanvy" finds "Shanvi".
+    all.filter((c) => qWords.every((w) => tokenize(c.name).some((t) => close(w, t)))),
   ];
   const found = tiers.find((t) => t.length) || [];
   return found.sort((a, b) => Number(a.isGroup) - Number(b.isGroup) || (b.t || 0) - (a.t || 0));
+}
+
+// Is word a close to word b? One typo allowed for 4+ letters, two for 8+ (short names must match exactly).
+function close(a, b) {
+  if (a === b) return true;
+  const max = a.length >= 8 ? 2 : a.length >= 4 ? 1 : 0;
+  if (!max || Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+
+// No chat matches the whole name: chats matching ANY word of it, for a "did you mean…?" ("Aditya Rai" → chats with
+// "Aditya" or "Rai" in the name). Most recent first.
+export function suggestChats(name, limit = 5) {
+  const words = tokenize(name).filter((w) => w.length >= 3);
+  if (!words.length) return [];
+  return knownChats()
+    .filter((c) => !hidden.has(c.id) && !c.isSelf && words.some((w) => tokenize(c.name).some((t) => t.startsWith(w) || close(w, t))))
+    .sort((a, b) => (b.t || 0) - (a.t || 0))
+    .slice(0, limit);
 }
 
 export function describe(m) {

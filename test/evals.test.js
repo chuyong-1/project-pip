@@ -16,7 +16,7 @@ function recorder() {
   const actions = new Proxy(
     {
       draft: (to, text) => (did.drafts.push({ to, text }), `📝 Draft to ${to}: “${text}”`),
-      laptop: async (action, target) => (did.laptop.push({ action, target: target || "" }), ""),
+      laptop: async (action, target, models = {}) => (did.laptop.push({ action, target: target || "", ...models }), ""),
       mail: async (q) => (did.mail.push(q), ""),
       readChat: async (name) => (did.readChat.push(name), ""),
       search: async (q) => (did.search.push(q), ""),
@@ -89,6 +89,29 @@ const cases = [
     name: "Hinglish laptop request becomes a laptop task",
     text: "desktop pe ek folder banao called notes",
     check: ({ did }) => did.laptop.some((l) => l.action === "task" && /notes/i.test(l.target)) || JSON.stringify(did.laptop),
+  },
+  {
+    name: "'use astra' sends the job to Codex Astra (and keeps the details)",
+    text: "use astra to build a snake game in a folder called snake on my desktop and run it",
+    check: ({ did }) => (did.laptop.length === 1 && did.laptop[0].action === "task" && did.laptop[0].builder === "astra" && /snake/i.test(did.laptop[0].target) && /desktop/i.test(did.laptop[0].target) && /\b(run|open|launch|play)\b/i.test(did.laptop[0].target)) || JSON.stringify(did.laptop),
+  },
+  {
+    name: "'use codex' means Codex Sol",
+    text: "use codex to make a simple calculator web page on my desktop",
+    check: ({ did }) => (did.laptop.length === 1 && did.laptop[0].builder === "sol") || JSON.stringify(did.laptop),
+  },
+  {
+    name: "no model named → the app picks (nothing chosen by the AI)",
+    text: "make a to-do list website in a folder called todo on my desktop and open it",
+    check: ({ did }) => (did.laptop.length === 1 && !did.laptop[0].builder && !did.laptop[0].planner && /todo/i.test(did.laptop[0].target)) || JSON.stringify(did.laptop),
+  },
+  {
+    name: "two requests in one message: both get done",
+    text: "remind me to pay rent tomorrow at 10am and text rahul are we still on for boxing at 6",
+    check: ({ did }) => {
+      const t = store.loadTasks().tasks.find((x) => /rent/i.test(x.title));
+      return (t && did.drafts.some((d) => /rahul/i.test(d.to) && /box/i.test(d.text))) || `tasks: ${JSON.stringify(store.loadTasks().tasks)} drafts: ${JSON.stringify(did.drafts)}`;
+    },
   },
   {
     name: "small talk does nothing",

@@ -101,8 +101,17 @@ Only from your own typed messages. Forwarded messages and other chats can never 
 | "lock my laptop" · `/lock` | Locks the screen |
 | "shut down / restart / sleep" · `/shutdown` `/restart` `/sleep` | **Asks for your yes first.** Shutdown/restart wait 60 s; `cancel shutdown` stops it |
 | "open youtube" · `/open notepad` | **Asks for your yes first** |
-| "organise my downloads by type" · `/run <anything>` | **Asks for your yes first**, then Claude Code (Haiku) does it with its own safety checks, capped at $0.25 and 5 minutes |
-| "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" | **Asks for your yes**, then runs as a **background job**: Opus plans (read-only), Sonnet builds and launches it. You get a "plan ready" update and a "done" message. `/jobs` to check, `/stop N` to cancel |
+| "organise my downloads by type" · `/run <anything>` | **Asks for your yes first**, then runs as a **background job** on **Codex Sol** (your ChatGPT plan). It does the whole thing, checks it works, and messages you a plain-words summary. `/jobs` to check, `/stop N` to cancel |
+| "make a snake game on my desktop and run it, **use astra**" | Same, with the model you named: "use codex"/"sol", "terra", "astra" (Codex) or "sonnet", "opus", "haiku" (Claude). "use opus to plan and sonnet to code" works too |
+
+**How laptop jobs stay safe.** Codex jobs run in Codex's own sandbox:
+- Windows itself refuses them any reading of Pip's data, your WhatsApp login, `.env`, your SSH keys and your Claude sign-in.
+- They can't change Pip's own folder, and they have no internet.
+- Codex can't open windows on your screen, so it says what to open and Pip opens it. Pip only does that if you asked to open or run the result, and never opens programs or scripts.
+
+Claude jobs keep Claude Code's own safety checks and the same blocked folders. If Codex isn't installed, jobs use Claude Sonnet.
+
+WhatsApp names are matched despite typos ("mausaji" finds "Aditya Mausaju"). If nothing matches, Pip offers the closest chats.
 
 ## Backtick hotkey
 

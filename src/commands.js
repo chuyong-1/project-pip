@@ -70,6 +70,16 @@ export async function replyContext(text) {
   return { name: chat.name, isGroup: chat.isGroup, count: raws.length, text: lines.join("\n") };
 }
 
+// No chat has that name: offer the closest ones ("Aditya Rai" → "Aditya Mausaju"?) and remember the question, so a
+// reply like "the first one" or "Aditya Mausaju" finishes what you asked.
+function notFound(name, question) {
+  const near = index.suggestChats(name);
+  if (!near.length) return `⚠️ I couldn't find a chat called “${name}”. Try their name as it's saved in WhatsApp.`;
+  const names = near.map((c) => c.name);
+  store.setPending({ question: `${question} No chat is called that exactly. Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}` });
+  return `🤔 No chat called “${name}”. Did you mean:\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+}
+
 // ---- actions the AI plan can trigger (none of them send to other people) ----
 
 export const actions = {
@@ -109,7 +119,7 @@ export const actions = {
   // "What has Ling sent me recently?" / "did Ling reply?" / "check again" — reads that chat LIVE from WhatsApp.
   async readChat(name, count = 12) {
     const matches = index.findChats(name).filter((c) => !c.isSelf);
-    if (!matches.length) return `⚠️ I couldn't find a chat called “${name}”.`;
+    if (!matches.length) return notFound(name, `Check which chat for "${name}"?`);
     if (matches.length > 1 && index.findChats(name).filter((c) => c.name.toLowerCase() === String(name).toLowerCase()).length !== 1) {
       return `🤔 Which “${name}”?\n${matches.slice(0, 6).map((c, i) => `${i + 1}) ${c.name}`).join("\n")}`;
     }
@@ -150,7 +160,7 @@ export const actions = {
 
   draft(to, text) {
     const matches = index.findChats(to);
-    if (!matches.length) return `⚠️ I couldn't find a chat called “${to}”. Try their name as it appears in WhatsApp.`;
+    if (!matches.length) return notFound(to, `Which chat for "${to}" should get the draft "${text}"?`);
     if (matches.length > 1) {
       const names = matches.slice(0, 6).map((c) => c.name);
       // Remember the question so a reply like "the second one" or "Sam Lee" finishes the draft.

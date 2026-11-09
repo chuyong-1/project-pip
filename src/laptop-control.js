@@ -15,13 +15,14 @@ import { privateBlock } from "./private.js";
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
 export function describeLaptop(action, target, { planner, builder } = {}) {
-  const models = planner ? ` (plan: ${planner} → build: ${builder || "haiku"})` : builder && builder !== "haiku" ? ` (${builder})` : "";
+  const m = laptop.chooseModels(target, { planner, builder });
+  const models = m.planner ? ` (plan: ${laptop.modelLabel(m.planner)} → build: ${laptop.modelLabel(m.builder)})` : ` (${laptop.modelLabel(m.builder)})`;
   return {
     shutdown: "Shut down the laptop (in 60 s)",
     restart: "Restart the laptop (in 60 s)",
     sleep: "Put the laptop to sleep",
     open: `Open ${target} on the laptop`,
-    task: `Run on the laptop with Claude Code${models}: “${target}”`,
+    task: `Run a job on the laptop${models}: “${target}”`,
   }[action] || `${action} ${target || ""}`;
 }
 
@@ -56,7 +57,8 @@ export function announce(text, label) {
 
 export function startJob(task, { planner = null, builder = null } = {}) {
   if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already running. Wait for one to finish, or */stop N* one (see */jobs*).`;
-  const job = { id: ++jobSeq, task, planner, builder: builder || "haiku", state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const m = laptop.chooseModels(task, { planner, builder });
+  const job = { id: ++jobSeq, task, planner: m.planner, builder: m.builder, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   jobs.set(job.id, job);
   jobsChanged();
   log(`Job #${job.id} started: ${task} (planner=${planner || "-"}, builder=${job.builder})`);
@@ -79,7 +81,7 @@ export function startJob(task, { planner = null, builder = null } = {}) {
       jobsChanged();
     }
   })();
-  const how = planner ? `${planner} plans, then ${job.builder} builds` : `${job.builder} is on it`;
+  const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)} is on it`;
   return `🛠️ *Job #${job.id} started* (${how}). I'll message you when it's done; you can keep chatting meanwhile.\n*/jobs* to check · */stop ${job.id}* to cancel`;
 }
 

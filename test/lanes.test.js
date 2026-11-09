@@ -75,6 +75,42 @@ const deny = JSON.parse(JOB_SETTINGS).permissions.deny;
 assert.ok(deny.some((r) => /^Read\(\/\/c\/Users\/.*my personal\/data\/\*\*\)$/.test(r)), "jobs can't read Pip's data");
 assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the WhatsApp login");
 
+// 7b. Codex jobs: same seal, enforced by Windows for Codex's sandbox account (owner chose "Codex for all laptop jobs").
+{
+  const L = await import("../src/laptop.js");
+  const seal = L.codexSealArgs(false).join(" ");
+  for (const p of ["my personal/data", "my personal/.wwebjs_auth", "my personal/.env", "/.ssh", "/.claude"]) assert.ok(new RegExp(`${p.replace(/[.]/g, "\\.")}"="deny"`).test(seal), `Codex can't read ${p}`);
+  assert.match(seal, /my personal"="read"/, "Codex can't change Pip's own folder");
+  assert.match(seal, /approval_policy="never"/);
+  assert.match(seal, /mcp_servers=\{\}/, "Codex jobs get no connectors");
+  // Models: named ones win; otherwise Codex Sol (or Sonnet if Codex is missing).
+  const def = L.findCodex() ? "sol" : "sonnet";
+  assert.equal(L.chooseModels("build a game").builder, def);
+  assert.deepEqual(L.chooseModels("x", { builder: "astra" }), L.findCodex() ? { planner: null, builder: "astra" } : { planner: null, builder: "sonnet" });
+  assert.deepEqual(L.chooseModels("build a snake game", { builder: "sonnet" }), { planner: "sonnet", builder: "sonnet" });
+  assert.deepEqual(L.chooseModels("delete the happy folder", { builder: "sonnet" }), { planner: null, builder: "sonnet" }, "no planning step for simple jobs");
+  assert.deepEqual(L.chooseModels("x", { builder: "haiku" }), { planner: null, builder: "haiku" });
+  // Pip only opens what a Codex job names when the task asked for it, inside your home folder, never Pip's folder,
+  // and never programs that would run with your full rights.
+  const home = os.homedir();
+  const said = `Done.\nOPEN: ${home}\\Desktop\nOPEN: ${home}\\Desktop\\my personal\\package.json\nOPEN: C:\\Windows\\notepad.exe`;
+  assert.deepEqual(L.openRequested("build it and open it", said), [path.join(home, "Desktop")]);
+  assert.deepEqual(L.openRequested("build it", said), [], "nothing opens unless the task asked");
+}
+
+// 7c. Contact names survive typos (real misses: "mausaji" for "Aditya Mausaju").
+{
+  const idx = await import("../src/messages.js");
+  idx.rememberChat({ id: "a1@c.us", name: "Aditya Mausaju", isGroup: false });
+  idx.rememberChat({ id: "s1@c.us", name: "Shanvi", isGroup: false });
+  assert.equal(idx.findChats("mausaji")[0]?.name, "Aditya Mausaju");
+  assert.equal(idx.findChats("aditya mausaji")[0]?.name, "Aditya Mausaju");
+  assert.equal(idx.findChats("shanvy")[0]?.name, "Shanvi");
+  assert.equal(idx.findChats("aditya rai").length, 0, "no wrong person for a different surname");
+  assert.equal(idx.suggestChats("aditya rai")[0]?.name, "Aditya Mausaju", "…but it's offered as a 'did you mean'");
+  assert.equal(idx.findChats("sam").length, 0, "short names must match exactly");
+}
+
 // 8. Each request gets ONLY its own areas' answer format and instructions (no every-area format: that cost ~1,400
 //    extra tokens a message). Checked on what handleMessage really sends.
 {

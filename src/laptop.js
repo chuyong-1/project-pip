@@ -187,7 +187,45 @@ export async function open(target) {
 // building runs in Claude Code's "auto" permission mode, where its own safety checks still apply.
 // Every run has a spending cap and a time limit, and can be cancelled through `job.cancel()`.
 
-export const MODELS = ["haiku", "sonnet", "opus"];
+// Models a laptop job can use: Claude (Claude Code, your Claude plan) or Codex (Codex CLI, your ChatGPT plan).
+export const CLAUDE_MODELS = ["haiku", "sonnet", "opus"];
+export const CODEX_MODELS = { sol: "gpt-6.1-sol", terra: "gpt-6.1-terra", astra: "gpt-6-astra" };
+export const MODELS = [...CLAUDE_MODELS, ...Object.keys(CODEX_MODELS)];
+export const isCodex = (m) => Object.hasOwn(CODEX_MODELS, m);
+const LABEL = { haiku: "Claude Haiku", sonnet: "Claude Sonnet", opus: "Claude Opus", sol: "Codex Sol", terra: "Codex Terra", astra: "Codex Astra" };
+export const modelLabel = (m) => LABEL[m] || m;
+
+// Which models a job uses (owner's choices, 2026-11-09):
+// - "Codex for all laptop jobs": every job runs on Codex Sol unless the owner names a model in their own message
+//   ("use astra", "use terra", "use sonnet", "use opus to plan and sonnet to build").
+// - With Claude: a job that makes something new with code (an app, game, website, script…) is planned first.
+// - If Codex isn't installed, jobs fall back to Claude Sonnet.
+const DEFAULT_MODEL = MODELS.includes(process.env.LAPTOP_DEFAULT_MODEL) ? process.env.LAPTOP_DEFAULT_MODEL : "sol";
+const MAKES_SOMETHING = /\b(?:build|develop|code|coding|program|app|apps|game|games|website|site|web ?page|script|scripts|bot|tool|project|python|javascript|html|css|react|api|debug|bug|refactor|extension)\b/i;
+export function chooseModels(task, { planner = null, builder = null } = {}) {
+  planner = MODELS.includes(planner) ? planner : null;
+  builder = MODELS.includes(builder) ? builder : null;
+  let b = builder || (planner && !isCodex(planner) ? "sonnet" : DEFAULT_MODEL);
+  if (isCodex(b) && !findCodex()) b = "sonnet"; // Codex missing: Claude does it
+  if (planner) return { planner: isCodex(planner) && !findCodex() ? null : planner, builder: b };
+  if (isCodex(b) || b === "haiku") return { planner: null, builder: b }; // Codex plans as it goes; Haiku = keep it cheap
+  return { planner: MAKES_SOMETHING.test(String(task)) ? b : null, builder: b };
+}
+
+// ---- Codex (OpenAI's Codex CLI, signed in with the owner's ChatGPT account) ----
+// Found inside the Codex desktop app (or set CODEX_PATH).
+export function findCodex() {
+  if (process.env.CODEX_PATH && fs.existsSync(process.env.CODEX_PATH)) return process.env.CODEX_PATH;
+  const base = path.join(process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local"), "OpenAI", "Codex", "bin");
+  try {
+    for (const d of fs.readdirSync(base)) {
+      const exe = path.join(base, d, "codex.exe");
+      if (fs.existsSync(exe)) return exe;
+    }
+  } catch {}
+  return null;
+}
+
 const OWN_FOLDER = path.join(HOME, "Desktop", "my personal");
 
 const ORIGINALITY = `If the owner asks for something "like" or "similar to" an existing commercial game, app or character
@@ -256,33 +294,134 @@ function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job }) {
   });
 }
 
+// ---- Codex runs ----
+// Sealed like Claude jobs, but enforced by Windows itself: Codex runs commands as its own sandbox account, and this
+// permission profile makes Windows refuse that account any reading of Pip's data, WhatsApp login and .env (tested
+// 2026-11-09: the read fails as "not found"; Codex applies this as a Windows deny rule for its sandbox account only,
+// so you and Pip are unaffected). It can change files only inside your home folder, never Pip's own folder, and never
+// read your SSH keys or Claude sign-in. No connectors or browser plugins, no approvals (it can't escalate).
+const fwd = (p) => p.replace(/\\/g, "/");
+const CODEX_FS = {
+  [fwd(OWN_FOLDER)]: "read",
+  ...Object.fromEntries(["data", ".wwebjs_auth", ".env"].map((p) => [fwd(path.join(OWN_FOLDER, p)), "deny"])),
+  ...Object.fromEntries([".ssh", ".claude"].map((p) => [fwd(path.join(HOME, p)), "deny"])),
+};
+const tomlTable = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(", ")}}`;
+export const codexSealArgs = (readOnly) => [
+  "-c", `permissions.pipjob.extends="${readOnly ? ":read-only" : ":workspace"}"`,
+  "-c", `permissions.pipjob.filesystem=${tomlTable(CODEX_FS)}`,
+  "-c", `default_permissions="pipjob"`,
+  "-c", `approval_policy="never"`,
+  "-c", `model_reasoning_effort="medium"`,
+  "-c", `mcp_servers={}`,
+];
+
+function codexRun({ prompt, model, readOnly, timeoutMs, job }) {
+  const exe = findCodex();
+  if (!exe) throw new Error("Codex isn't installed");
+  const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-m", CODEX_MODELS[model], "-C", HOME, ...codexSealArgs(readOnly), "-"];
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, args, { cwd: HOME, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    if (job) job.children.add(child);
+    let buf = "";
+    let err = "";
+    let text = "";
+    let failure = null;
+    let tokens = 0;
+    const timer = setTimeout(() => {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+      reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
+    }, timeoutMs);
+    child.stdout.on("data", (d) => {
+      buf += d;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        let ev;
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (ev.type === "item.completed" && ev.item?.type === "agent_message") text = String(ev.item.text || "");
+        if (ev.type === "turn.completed") tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
+        if (ev.type === "turn.failed" || ev.type === "error") failure = String(ev.error?.message || ev.message || "error").slice(0, 200);
+      }
+    });
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      job?.children.delete(child);
+      if (job?.cancelled) return reject(new Error("stopped by you"));
+      // Codex runs on your ChatGPT plan, not your Claude plan: logged for /usage, counted as $0 of the Claude estimate.
+      record({ cost: 0, usage: { input_tokens: tokens }, kind: `codex-${model}` });
+      if (!text && (failure || code)) {
+        const why = failure || err.trim().split("\n").pop() || `exit code ${code}`;
+        return reject(new Error(/log ?in|auth|unauthori[sz]ed/i.test(why) ? "Codex isn't signed in (open the Codex app and sign in)" : `Codex stopped: ${why}`.slice(0, 300)));
+      }
+      resolve({ text: text.trim(), cost: 0, denied: 0, error: failure });
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+// A Codex job can't open windows on your screen (its sandbox has its own hidden desktop), so it names what to open on
+// lines like "OPEN: C:\...\game.html" and Pip opens it for you, only when the task asked to open/run it, only inside
+// your home folder, never Pip's own folder, and only files/folders that exist (Windows opens them with their usual app).
+const WANTS_OPEN = /\b(?:open|run|launch|play|start|show|kholo|chalao|dikhao)\b/i;
+export function openRequested(task, text) {
+  if (!WANTS_OPEN.test(task)) return [];
+  const paths = [...String(text).matchAll(/^\s*OPEN:\s*"?(.+?)"?\s*$/gim)].map((m) => path.resolve(m[1].trim()));
+  const inside = (p, dir) => !path.relative(dir, p).startsWith("..") && !path.isAbsolute(path.relative(dir, p));
+  // Folders, pages and documents open in their usual app; .py runs with Python (that's what "run my game" means, and
+  // you approved the job). Programs and scripts that would run with your full rights (.exe, .bat, .ps1, .vbs, .lnk…)
+  // are never opened.
+  const okType = (p) => fs.statSync(p).isDirectory() || /\.(?:html?|py|pdf|txt|md|csv|json|png|jpe?g|gif|svg|mp3|mp4|docx?|xlsx?|pptx?)$/i.test(p);
+  return paths.filter((p) => inside(p, HOME) && !inside(p, OWN_FOLDER) && fs.existsSync(p) && okType(p)).slice(0, 2);
+}
+const openForOwner = (p) => spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+
 const money = (n) => `$${n.toFixed(2)}`;
 const clipText = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
 
 // A whole job: optional planning step (e.g. Opus), then the building step (e.g. Sonnet), which also runs/launches
 // the result when asked. `onUpdate(text)` is called with progress messages for your WhatsApp chat.
 export async function runJob(job, onUpdate = () => {}) {
-  const builder = MODELS.includes(job.builder) ? job.builder : "haiku";
-  const planner = MODELS.includes(job.planner) ? job.planner : null;
+  const { planner, builder } = chooseModels(job.task, job);
   const big = builder !== "haiku" || planner;
+  // Same job, either engine: Codex (ChatGPT plan, no dollar cap: the time limit bounds it) or Claude Code.
+  const runModel = (model, opts) => (isCodex(model) ? codexRun({ ...opts, model }) : claudeRun({ ...opts, model }));
+  const blocker = isCodex(builder) ? "its sandbox blocks" : "Claude Code blocks";
+  const OPEN_HOW = isCodex(builder)
+    ? `- You can't open windows on the owner's screen yourself, and this job has no internet: use what's installed.
+  If the task says to run, open or launch the result, end your answer with one line per thing to open, exactly like
+  OPEN: C:\\full\\path\\to\\file-or-folder
+  (an .html file opens in the browser, a .py file runs with Python, a folder opens in Explorer). The app opens it.`
+    : `- If the task says to run, open or launch the result, do that at the end (e.g. open an HTML file in the default
+  browser with: start "" "<path to file>").`;
   const buildBudget = Number(process.env.LAPTOP_BUILD_BUDGET_USD) || (big ? 3 : 0.25);
   const planBudget = Number(process.env.LAPTOP_PLAN_BUDGET_USD) || 1;
   let cost = 0;
   let plan = null;
 
   if (planner) {
-    job.state = `planning with ${planner}`;
-    const p = await claudeRun({
+    job.state = `planning with ${modelLabel(planner)}`;
+    const p = await runModel(planner, {
       job,
-      model: planner,
       readOnly: true,
       budgetUsd: planBudget,
       timeoutMs: 10 * 60_000,
       prompt: `You are the PLANNER for a task on the owner's Windows laptop (home folder: ${HOME}).
 The owner asked for this from their own WhatsApp chat and confirmed it. You can read files but not change anything.
-Write a concise, concrete implementation plan for the builder: where to create files, the file structure, the key
-pieces and how they fit together, and exactly how to run/launch the result. Prefer approaches that need nothing
-installed (e.g. a game as a single self-contained HTML file with JavaScript and a <canvas>).
+Look at what already exists first (the folder, files a previous job made), then write a concise, concrete plan for
+the builder: where the files go, the file structure, the key pieces and how they fit together, how to CHECK it works,
+and exactly how to run/launch the result. Build on what exists instead of starting over. Prefer approaches that need
+nothing installed (e.g. a game as a single self-contained HTML file with JavaScript and a <canvas>). Where the owner
+left something open, choose what most people would want and note the choice.
 ${ORIGINALITY}
 Never plan changes inside "${OWN_FOLDER}" (the assistant's own files).
 This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.
@@ -293,34 +432,52 @@ Task: ${job.task}`,
     cost += p.cost;
     if (p.error || !p.text) throw new Error(`planning failed (${p.error || "no plan"})`);
     plan = p.text;
-    onUpdate(`🧠 Job #${job.id}: plan ready (${planner}, ≈${money(p.cost)}). Now building with ${builder}…\n_${clipText(plan.replace(/\s+/g, " "), 300)}_`);
+    onUpdate(`🧠 Job #${job.id}: plan ready (${modelLabel(planner)}${p.cost ? `, ≈${money(p.cost)}` : ""}). Now building with ${modelLabel(builder)}…\n_${clipText(plan.replace(/\s+/g, " "), 300)}_`);
   }
 
-  job.state = `building with ${builder}`;
-  const b = await claudeRun({
+  job.state = `building with ${modelLabel(builder)}`;
+  const b = await runModel(builder, {
     job,
-    model: builder,
     readOnly: false,
     budgetUsd: buildBudget,
     timeoutMs: (big ? 30 : 5) * 60_000,
     prompt: `You are working on the owner's Windows laptop (home folder: ${HOME}) because the owner asked for this from
-their own WhatsApp chat and confirmed it. Do the task completely. If the task says to run, open or launch the result,
-do that at the end (e.g. open an HTML file in the default browser with: start "" "<path to file>").
+their own WhatsApp chat and confirmed it. They are away from the laptop, so do ALL of the work yourself, start to finish:
+- Nobody can answer questions while you work. When something is unclear, pick what most people would want, carry on,
+  and mention the choice in your summary. Look at what already exists first and build on it; don't redo finished work.
+- Check your work before you finish: run it, open it or test it, read any errors, and fix them. Don't report something
+  as working unless you saw it work.
+- If part of it truly can't be done (needs a sign-in, a purchase, missing hardware, or a step ${blocker}), do
+  everything else and say exactly what's left for the owner to do.
+${OPEN_HOW}
 ${ORIGINALITY}
 Never change anything inside "${OWN_FOLDER}" (the assistant's own files) unless the task names it.
 This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.
-Finish with a short summary for a WhatsApp message: what you made, where the files are, how to open/run it again.
-No long logs.
+Finish with a short summary for a WhatsApp message on a phone, in plain everyday words with no jargon (if a technical
+word is needed, explain it in a few words): what you did, whether you checked it works, where the files are, how to
+open or run it again, and anything left for the owner. No long logs or code.
 
 Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${plan}` : ""}`,
   });
   cost += b.cost;
+  // Codex names what to open; Pip opens it on your screen (checked paths only, see openRequested).
+  let summary = b.text || "(no summary)";
+  let opened = "";
+  if (isCodex(builder)) {
+    const toOpen = openRequested(job.task, summary);
+    for (const p of toOpen) openForOwner(p);
+    summary = summary.replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
+    if (toOpen.length) opened = `\n📂 Opened on your laptop: ${toOpen.map((p) => path.basename(p)).join(", ")}`;
+  }
   const denied = b.denied ? `\n_(${b.denied} step(s) were blocked by Claude Code's safety checks)_` : "";
   const failed = b.error ? `\n⚠️ It stopped early (${b.error === "error_max_budget_usd" ? `spending cap of ${money(buildBudget)} reached` : b.error}).` : "";
-  return `🛠️ Job #${job.id} done${planner ? ` (planned by ${planner}, built by ${builder})` : ""}:\n${clipText(b.text || "(no summary)", 3000)}${failed}${denied}\n_cost ≈ ${money(cost)}_`;
+  const who = planner ? ` (planned by ${modelLabel(planner)}, built by ${modelLabel(builder)})` : ` (${modelLabel(builder)})`;
+  const allCodex = isCodex(builder) && (!planner || isCodex(planner));
+  const bill = allCodex ? "on your ChatGPT plan" : `cost ≈ ${money(cost)}${isCodex(builder) || isCodex(planner) ? " + ChatGPT plan" : ""}`;
+  return `🛠️ Job #${job.id} done${who}:\n${clipText(summary, 3000)}${opened}${failed}${denied}\n_${bill}_`;
 }
 
-// Simple one-step task (kept for small requests): Haiku, small cap, 5 minutes.
+// Simple one-step task (same default models as any job).
 export async function runTask(task) {
-  return runJob({ id: "-", task, builder: "haiku", children: new Set() });
+  return runJob({ id: "-", task, children: new Set() });
 }

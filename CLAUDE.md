@@ -36,15 +36,24 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - **Run directly (safe):** find a file on the laptop, send a laptop file to the owner's self-chat, screenshot (sent to
   the self-chat), status (battery/memory/disk/uptime), lock the screen, cancel a pending shutdown.
 - **Need the owner's yes first** (`y` in the terminal, or `yes` typed by the owner in the self-chat):
-  shutdown / restart (60-second delay, cancellable), sleep, opening an app or website, and **Claude Code tasks**.
-- Claude Code tasks run `claude -p` in Claude Code's `auto` permission mode (its own safety checks stay on), from the
-  owner's home folder, as **background jobs** (`/jobs` lists them, `/stop N` cancels and kills the whole process tree).
-  Do not switch them to `bypassPermissions` / `--dangerously-skip-permissions`.
-- **Model exception (approved by the owner on 2026-11-09):** for laptop jobs only, the owner may name the models in their
-  message, e.g. "use opus for planning and sonnet for implementing". The planner runs **read-only** (Read/Glob/Grep only)
-  and the builder does the work. A bigger model is used only if the owner's own message names it (checked in code in
-  `brain.js`); otherwise jobs use Haiku. Caps: planning $1 / 10 min, building $3 / 30 min with Sonnet/Opus
-  ($0.25 / 5 min with Haiku); see `LAPTOP_PLAN_BUDGET_USD` / `LAPTOP_BUILD_BUDGET_USD`.
+  shutdown / restart (60-second delay, cancellable), sleep, opening an app or website, and **laptop jobs**.
+- Laptop jobs run as **background jobs** from the owner's home folder (`/jobs` lists them, `/stop N` cancels and kills
+  the whole process tree), on one of two engines:
+  - **Codex** (the owner's ChatGPT account, Codex CLI from the Codex app; owner's choice on 2026-11-09: "Codex for all
+    laptop jobs"). Runs `codex exec` with the `pipjob` permission profile (`codexSealArgs` in `src/laptop.js`): Windows
+    denies Codex's sandbox account any reading of `data/`, `.wwebjs_auth`, `.env`, `~/.ssh` and `~/.claude`; Pip's own
+    folder is read-only; no internet, no connectors, no approvals. Codex can't open windows, so it names results on
+    `OPEN:` lines and Pip opens them only if the task asked, only inside the home folder (never Pip's folder), and
+    never programs or scripts (.exe, .bat, .ps1…) (`openRequested`). Never use `danger-full-access` or
+    `--dangerously-bypass-approvals-and-sandbox`.
+  - **Claude Code** (`claude -p`) in its `auto` permission mode (its own safety checks stay on). Do not switch it to
+    `bypassPermissions` / `--dangerously-skip-permissions`.
+- **Models for laptop jobs (owner's choices on 2026-11-09):** by default every job runs on **Codex Sol**. The owner may
+  name another model in their own message: "use codex"/"sol", "terra", "astra" (Codex) or "haiku", "sonnet", "opus"
+  (Claude), and "use opus to plan and sonnet to build". A model is used only if the owner's own message names it
+  (checked in code in `brain.js`). If Codex is missing, jobs use Claude Sonnet ("Haiku chat, Sonnet laptop jobs").
+  Claude jobs that make something new with code get a read-only planning step first. Caps for Claude: planning $1 /
+  10 min, building $3 / 30 min ($0.25 / 5 min with Haiku); Codex jobs are bounded by the same 30-minute limit.
 - Jobs make original work: something "like" an existing game or app is built with its own name, characters and art.
 - Screenshots are deleted from disk right after they're sent.
 - The list of safe actions and the yes-gate live in `src/core.js` (`SAFE_LAPTOP`, `laptopAction`). Don't add actions to
@@ -83,8 +92,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 ## 3. Cheapest model only
 
 - All AI work uses the cheapest Claude model (Claude Haiku: `haiku` in subscription mode, `claude-haiku-5-5` in API mode).
-  Do not switch to a more expensive model unless the owner asks. Only exception: laptop jobs where the owner names the
-  models (see 2b).
+  Do not switch to a more expensive model unless the owner asks. Exception: laptop jobs (see 2b: Codex by default,
+  other models only when the owner names them).
 - Only the owner's own instructions are sent to Claude. Other people's messages are searched locally, not sent to Claude.
   Messages Pip shows the owner (live reads, search results) are redacted from Claude's copy of the conversation
   (`privateBlock` / `forAi` in `src/commands.js`).
