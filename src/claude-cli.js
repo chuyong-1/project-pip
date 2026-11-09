@@ -28,7 +28,14 @@ function cliEnv() {
   return env;
 }
 
+// How each Claude call went (for /why): pre-started or fresh, time, tokens. Read and cleared with takeCalls().
+const calls = [];
+const noteCall = (via, t0, usage = {}) =>
+  calls.push({ via, ms: Date.now() - t0, in: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0), out: usage.output_tokens || 0 });
+export const takeCalls = () => calls.splice(0, calls.length);
+
 function runCli(system, prompt, extraArgs) {
+  const t0 = Date.now();
   const exe = findClaude();
   if (!exe) throw new Error("Claude Code CLI not found. Install it with: npm install -g @anthropic-ai/claude-code");
 
@@ -72,6 +79,7 @@ function runCli(system, prompt, extraArgs) {
         return reject(new Error(`Claude Code exited with code ${code}: ${(err || out).slice(0, 500)}`));
       }
       record({ cost: result.total_cost_usd, usage: result.usage }); // for the plan-usage estimate
+      noteCall("fresh start", t0, result.usage);
       if (result.is_error) return reject(new Error(`Claude Code error: ${result.result || result.subtype || err}`.slice(0, 500)));
       resolve(result);
     });
@@ -179,6 +187,7 @@ function askWarm(system, prompt, schema) {
   if (!w || w.dead || Date.now() - w.born > WARM_MAX_AGE_MS) return null;
   warm.delete(key); // one message per process
   setTimeout(() => prewarm(system, schema), 500); // the next one starts warming behind it
+  const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       w.child.kill();
@@ -189,6 +198,7 @@ function askWarm(system, prompt, schema) {
       clearTimeout(timer);
       w.child.stdin.end(); // done: this process exits
       if (!result.is_error) record({ cost: result.total_cost_usd, usage: result.usage });
+      if (!result.is_error) noteCall("pre-started", t0, result.usage);
       if (result.is_error) return reject(new Error(`Claude Code error: ${result.result || result.subtype}`.slice(0, 500)));
       if (!result.structured_output) return reject(new Error(`Claude Code error: no structured answer (${result.subtype || "unknown"})`));
       resolve(result.structured_output);

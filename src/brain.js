@@ -1,7 +1,7 @@
 // Turns your message into a plan (tasks, drafts, memory, search, files) using the cheapest Claude model, then carries it out.
 // HARD RULE: Claude can only *create or edit* drafts. Sending a draft needs your own approval (see CLAUDE.md).
 import * as store from "./store.js";
-import { askViaCli, askPlainViaCli, prewarm } from "./claude-cli.js";
+import { askViaCli, askPlainViaCli, prewarm, takeCalls } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
@@ -399,6 +399,7 @@ export const __setAsk = (fn) => (askForTests = fn);
 // hints: { chatNamed, replyTo } from the app (see pickLanes in src/skills.js)
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = askForTests || (process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli);
+  takeCalls(); // start this message's record of Claude calls (for /why)
   const state = store.loadState();
   let lanes = pickLanes(userText, {
     ...hints,
@@ -421,6 +422,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   // Claude says it needs a skill that wasn't loaded: load that skill (and only that one) with its instructions and
   // data, and ask once more. Forwarded content can't pull in more skills.
   const extra = forwarded ? [] : [...new Set(raw?.need_skills || [])].filter((l) => LANES.includes(l) && !lanes.includes(l));
+  const firstLanes = [...lanes];
   if (extra.length) {
     lanes = LANES.filter((l) => lanes.includes(l) || extra.includes(l));
     system = systemFor(lanes);
@@ -430,10 +432,13 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   let plan = restrictPlan(raw, lanes);
   if (forwarded) plan = limitForwarded(plan);
   // Replies to a chat get proofread against that chat before you see them (a failed check never blocks the draft).
+  let proofread = 0;
   if (replyTo && !forwarded && plan.drafts.length) {
     for (const d of plan.drafts) {
       try {
-        d.text = (await checkReplyDraft(ask, { replyTo, situation: raw?.situation, request: userText, text: d.text })).text;
+        const checked = await checkReplyDraft(ask, { replyTo, situation: raw?.situation, request: userText, text: d.text });
+        if (checked.fixed) proofread++;
+        d.text = checked.text;
       } catch (e) {
         console.log("Reply self-check skipped:", e?.message || e);
       }
@@ -447,7 +452,33 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   st.lastLanes = area;
   store.saveState(st);
   handleMessage.lastLanes = area;
+  // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls() };
   return applyPlan(plan, actions, userText);
+}
+
+// What a plan did, in a few words per action (for /why). Names and counts, never message text.
+export function describePlan(plan) {
+  const did = [];
+  const n = (a) => (Array.isArray(a) ? a.length : 0);
+  const s = (k) => (k > 1 ? "s" : "");
+  if (n(plan.add)) did.push(`added ${n(plan.add)} task${s(n(plan.add))}`);
+  if (n(plan.update)) did.push(`changed ${n(plan.update)} task${s(n(plan.update))}`);
+  if (n(plan.complete)) did.push(`ticked off ${n(plan.complete)} task${s(n(plan.complete))}`);
+  if (n(plan.delete)) did.push(`took ${n(plan.delete)} task${s(n(plan.delete))} off the list`);
+  for (const d of plan.drafts || []) did.push(`drafted a message to ${d.to}`);
+  if (n(plan.edit_drafts)) did.push(`edited draft ${plan.edit_drafts.map((e) => "#" + e.id).join(", ")}`);
+  if (n(plan.send_drafts)) did.push(`asked you to send draft ${plan.send_drafts.map((i) => "#" + i).join(", ")}`);
+  for (const l of plan.laptop || []) did.push(l.action === "task" ? "started a laptop job (after your yes)" : `laptop: ${l.action}${l.target ? ` (${String(l.target).slice(0, 60)})` : ""}`);
+  if (plan.project?.action) did.push(`project: ${plan.project.action}${plan.project.query ? ` “${plan.project.query}”` : ""}`);
+  if (plan.read_chat?.name) did.push(`read your chat with ${plan.read_chat.name}`);
+  if (plan.search) did.push("searched your chats");
+  if (plan.find_file) did.push("looked for a file in your chats");
+  if (plan.save_file?.query) did.push(`saved a file to ${plan.save_file.folder || "Downloads"}`);
+  if (plan.mail_question) did.push("asked your Gmail");
+  if (n(plan.remember)) did.push(`remembered ${n(plan.remember)} thing${s(n(plan.remember))}`);
+  if (n(plan.forget)) did.push(`forgot ${n(plan.forget)} thing${s(n(plan.forget))}`);
+  return did.length ? did : ["just replied"];
 }
 
 // ---- plain Claude Haiku chat (/ask, /haiku) ----

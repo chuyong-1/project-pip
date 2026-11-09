@@ -12,6 +12,7 @@ import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
 import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
+import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback } from "./learning.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 
@@ -200,6 +201,8 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
   changed();
   let reply;
   let lanes = null;
+  const t0 = Date.now();
+  handleMessage.lastTrace = null;
   try {
     // Your send requests: the terminal asks y/n right away; WhatsApp asks you to reply "yes".
     const requestSend = async (id) => {
@@ -238,6 +241,11 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
   }
   // You see everything; Claude's copy of the conversation leaves out other people's messages.
   store.rememberExchange(forwarded ? `[forwarded] ${text}` : text, forDisplay(reply), source, "pip", forAi(reply), lanes);
+  // A note of how this answer was made (/why, and for mistakes you flag). Redacted answer only.
+  // The exchange just before is kept too (redacted), so a flagged mistake can be replayed with its context.
+  const prev = store.recentHistory(2).length === 2 ? store.recentHistory(2)[0] : null;
+  const before = prev && prev.who === "pip" ? { you: String(prev.you).slice(0, 300), answer: String(prev.forAi ?? prev.assistant ?? "").slice(0, 300), lanes: prev.lanes || null } : null;
+  addTrace({ via: "claude", source, you: forwarded ? `[forwarded] ${text}` : text, ...(handleMessage.lastTrace || { did: ["something went wrong before an answer"] }), before, answer: forAi(reply), ms: Date.now() - t0 });
   reply = forDisplay(reply);
   log(`< ${reply}`);
   changed();
@@ -261,6 +269,7 @@ export async function haiku(text, source) {
     core.emit("thinking", false);
   }
   store.rememberExchange(text, reply, source, "haiku", null, ["haiku"]); // plain chat is its own area
+  addTrace({ via: "haiku", source, you: text, did: ["answered as plain Claude Haiku"], answer: reply });
   log(`< [haiku] ${reply.slice(0, 200)}`);
   changed();
   return reply;
@@ -305,10 +314,18 @@ export async function route(text, source, { confirmSend, item } = {}) {
   }
   working(item);
   const cmd = await command(text, { confirmSend });
-  if (cmd !== null) return commandReply(text, forDisplay(cmd), source);
+  if (cmd !== null) {
+    // /why and 👎 talk about the previous answer, so they don't replace its note.
+    if (!/^\/why\b/i.test(lower) && !parseFeedback(text)) addTrace({ via: "command", source, you: text, did: [`ran ${text.trim().split(/\s+/)[0]}`], answer: forAi(cmd) });
+    return commandReply(text, forDisplay(cmd), source);
+  }
   if (chatMode() !== "haiku") {
+    const t0 = Date.now();
     const fast = await fastPath(text, source).catch((e) => (log("Fast path failed, asking Claude:", e?.message || e), null));
-    if (fast !== null) return fast;
+    if (fast !== null) {
+      addTrace({ via: "instant", source, you: text, did: [`instant ${parseFast(text)?.kind || "answer"}`], answer: forAi(fast), ms: Date.now() - t0 });
+      return fast;
+    }
   }
   const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
   await usageCheck();
@@ -442,6 +459,17 @@ export async function command(text, { confirmSend } = {}) {
   if ((m = lower.match(/^\/(shutdown|restart|sleep)$/))) return laptopAction(m[1], null, { confirmSend });
   if ((m = text.trim().match(/^\/open\s+(.+)/i))) return laptopAction("open", m[1], { confirmSend });
   if ((m = text.trim().match(/^\/run\s+([\s\S]+)/i))) return laptopAction("task", m[1], { confirmSend });
+  if (lower === "/why") return describeTrace(lastTrace());
+  // 👎 / "wrong" / "wrong: I wanted …": keep the last answer as a mistake to learn from (see src/learning.js).
+  // While Pip is waiting for your answer to a question, "wrong one" is that answer, so only 👎 counts then.
+  const fb = parseFeedback(text);
+  if (fb && (fb.thumbsDown || !store.getPending())) {
+    const t = lastTrace();
+    if (!t) return "There's no answer of mine to flag yet.";
+    const e = addFeedback(t, fb.note);
+    log(`Mistake #${e.id} flagged: "${t.you}"${fb.note ? ` (wanted: ${fb.note})` : ""}`);
+    return `📝 Noted as mistake #${e.id}: “${t.you.slice(0, 80)}” (${(t.did || []).join("; ") || "my answer"}).${fb.note ? "" : "\nIf you like, tell me what you wanted: *wrong: …*"}\nI'll use it to get better.`;
+  }
   if (lower === "/jobs") return listJobs();
   if (lower === "/projects") return describeProjects();
   if (lower === "/projects help") {
@@ -528,7 +556,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs|resume)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs|resume|why)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

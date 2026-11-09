@@ -233,6 +233,15 @@ it, re-creating a folder, saying "sent" before your yes…) against Claude Haiku
 editing a skill. Replies to a chat are also proofread by a second quick Haiku pass before you see them (right person,
 right owner, nothing invented).
 
+**When Pip gets something wrong:**
+- Reply **👎**, **wrong**, or **wrong: what you wanted**. Pip saves that answer, with how it was made, as a numbered
+  mistake.
+- `/why` shows how Pip handled its last answer: which areas it looked at, how many Claude calls it made, how long they
+  took, and what it did.
+- `npm run feedback` replays every saved mistake against today's Pip, showing what it did then and what it would do now.
+  That's how each fix gets checked before it becomes a permanent eval.
+- All of this stays in `data/` on this PC.
+
 ## Gmail (read-only, only when you ask)
 
 Pip never checks your email in the background. It looks only when you ask, and only in your **Primary** and

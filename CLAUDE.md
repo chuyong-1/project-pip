@@ -153,6 +153,17 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   into `data/summary.md`. Only new information is appended; the file is never rewritten, so Pip keeps learning.
   The summary keeps only what the owner said about their life, never the contents of chats, emails, files or job results.
 
+## 4a. Learning from mistakes (owner's request, 2026-11-10: "keep improving further")
+
+- Each answer leaves a short note in `data/traces.jsonl` (last 300): the owner's words, the areas used, the Claude
+  calls (pre-started/fresh, time, tokens), what Pip did (names and counts, never message text), the redacted answer,
+  and the exchange just before. `/why` shows the last one.
+- The owner's 👎 / "wrong" / "wrong: what I wanted" saves that note in `data/feedback.jsonl` (backed up nightly).
+  While Pip waits for an answer, only 👎 counts ("wrong one" answers the question). `npm run feedback` replays the
+  saved mistakes against today's Pip in a throwaway folder (actions only recorded), sending only the owner's own words
+  to Haiku. Real mistakes found this way become evals in `test/evals.test.js`.
+- Like everything in `data/`, these never leave the PC and are never committed.
+
 ## 4b. Context lanes (owner's request, 2026-11-09: "whatsapp context should stay in whatsapp, gmail in gmail,
 ## laptop context in laptop")
 

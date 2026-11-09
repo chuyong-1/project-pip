@@ -468,11 +468,11 @@ export function App() {
 
     // Commands handled by the engine, and everything else → Claude.
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
