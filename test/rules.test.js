@@ -90,3 +90,55 @@ console.log("All hard-rule tests passed.");
   store.setPending(null);
   console.log("Multi-action confirm tests passed.");
 }
+
+// /new clears the last session's texts from the self-chat, and nothing else (owner's request, 2026-11-09).
+{
+  const guard = await import("../src/whatsapp-guard.js");
+  guard.registerSelfChat("111@c.us");
+  const msgs = {
+    a: { id: { remote: "111@c.us" }, fromMe: true, type: "chat", hasMedia: false },                     // Pip / you: text → deleted
+    b: { id: { remote: "111@c.us" }, fromMe: true, type: "image", hasMedia: true },                     // a photo → kept
+    c: { id: { remote: "222@c.us" }, fromMe: true, type: "chat", hasMedia: false },                     // another chat → kept
+    d: { id: { remote: "111@c.us" }, fromMe: false, type: "chat", hasMedia: false },                    // not yours → kept
+    e: { id: { remote: "111@c.us" }, fromMe: true, type: "chat", hasMedia: false, isStarred: true },    // starred → kept
+    f: { id: { remote: "111@c.us" }, fromMe: true, type: "chat", hasMedia: false, isForwarded: true },  // forwarded → kept
+    g: { id: { remote: "111@c.us" }, to: "111@c.us", fromMe: true, type: "chat", hasMedia: false },     // text → deleted
+  };
+  const gone = [];
+  const client = { getMessageById: async (id) => msgs[id] };
+  const r = await guard.deleteSessionTexts(client, [...Object.keys(msgs), "missing"], { pauseMs: 0, deleteFn: function (everyone) { gone.push([Object.keys(msgs).find((k) => msgs[k] === this), everyone]); } });
+  assert.deepEqual(gone, [["a", false], ["g", false]], "only plain texts you sent in your self-chat, 'delete for me'");
+  assert.deepEqual(r, { deleted: 2, skipped: 6 });
+  // Deleting is still blocked everywhere else.
+  const pkg = (await import("whatsapp-web.js")).default;
+  assert.equal(pkg.Message.prototype.delete.name, "blocked");
+  assert.equal(pkg.Chat.prototype.clearMessages.name, "blocked");
+  console.log("Self-chat cleanup tests passed.");
+}
+
+// Chrome only when YOUR message is about the web; Codex jobs get no screen control, apps, web search or images.
+{
+  const { WANTS_CHROME } = await import("../src/brain.js");
+  for (const t of ["reply to rahul's email in gmail", "check my linkedin messages", "use chrome to book a table", "look it up online"]) assert.ok(WANTS_CHROME.test(t), t);
+  for (const t of ["make a website on my desktop", "build a snake game", "organise my downloads"]) assert.ok(!WANTS_CHROME.test(t), t);
+  const L = await import("../src/laptop.js");
+  const plain = L.codexSealArgs(false).join(" ");
+  const web = L.codexSealArgs(false, { chrome: true }).join(" ");
+  for (const f of ["computer_use", "apps", "image_generation", "in_app_browser"]) {
+    assert.ok(plain.includes(`--disable ${f}`) && web.includes(`--disable ${f}`), `${f} is always off`);
+  }
+  assert.match(plain, /--disable browser_use\b/);
+  assert.match(web, /--enable browser_use\b/);
+  assert.match(plain, /web_search="disabled"/);
+  assert.match(plain, /plugins\."chrome@openai-bundled"\.enabled=false/);
+  assert.match(web, /plugins\."chrome@openai-bundled"\.enabled=true/);
+  assert.match(web, /plugins\."unified-computer-use@openai-bundled"\.enabled=false|^(?!.*unified-computer-use)/);
+  assert.ok(plain.indexOf("mcp_servers={}") < plain.indexOf("mcp_servers.cua_repl"), "tool switches come after the reset");
+  assert.match(web, /mcp_servers\.cua_repl=\{command="cmd\.exe", enabled=false\}/, "never screen control");
+  assert.match(plain, /mcp_servers\.node_repl=\{command="cmd\.exe", enabled=false\}/);
+  assert.doesNotMatch(web, /mcp_servers\.node_repl=/, "Chrome jobs keep the (sandboxed) tool that drives Chrome");
+  const { continueJob, stopJob } = await import("../src/laptop-control.js");
+  assert.match(continueJob(424242, "blue"), /isn't waiting/);
+  assert.match(stopJob(424242), /No running job/);
+  console.log("Chrome and Codex tool-limit tests passed.");
+}

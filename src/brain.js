@@ -215,6 +215,9 @@ export function limitForwarded(plan) {
 }
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
+// A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
+export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|search the web|look (?:it )?up|website (?:called|named)|book(?:ing)?)\b/i;
+
 export async function applyPlan(plan, actions, lastUserText = "") {
   const lines = [];
   for (const t of store.addTasks((plan.add || []).map((a) => ({ ...a, title: a.title || "Untitled task" })))) {
@@ -255,7 +258,9 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     // A model is used only when YOU named it in this very message (never chosen by the AI on its own); otherwise the
     // job uses the default (Codex Sol, see chooseModels in src/laptop.js). "codex" on its own means Sol.
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
-    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder) }));
+    // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
+    const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
+    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome }));
   }
   if (plan.mail_question && actions.mail) extras.push(await actions.mail(plan.mail_question));
   if (plan.save_file?.query && actions.saveFile) {

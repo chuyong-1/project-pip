@@ -1,6 +1,7 @@
 // WhatsApp side: writing to YOUR self-chat only, sending/downloading files, who-am-I, and indexing chats (read-only).
 import pkg from "whatsapp-web.js";
 import * as index from "./messages.js";
+import * as store from "./store.js";
 import { registerSelfChat, isSelfChat, sendToSelf } from "./whatsapp-guard.js";
 import { ctx, BOT_MARK, BACKFILL, BACKFILL_CHATS, status, changed, log, myIds, sentByBot, selfTests, health, normId } from "./ctx.js";
 
@@ -10,7 +11,10 @@ export async function tellMe(text) {
   if (status.whatsapp !== "ready") return;
   try {
     const msg = await sendToSelf(ctx.wa, ctx.selfChatId || ctx.myId, `${BOT_MARK} ${text}`);
-    if (msg?.id?._serialized) sentByBot.add(msg.id._serialized);
+    if (msg?.id?._serialized) {
+      sentByBot.add(msg.id._serialized);
+      store.addSessionMsg(msg.id._serialized); // cleared from WhatsApp when you start a fresh chat (/new)
+    }
   } catch (e) {
     log("Couldn't write to your self-chat:", e.message);
   }

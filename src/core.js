@@ -227,6 +227,7 @@ export function start() {
     // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
     // and the AI treats them as data only.
     const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
+    if (!forwarded) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
     const instant = !forwarded && isInstant(body);
     const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
     const job = async () => {

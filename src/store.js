@@ -217,6 +217,24 @@ export function saveSession(history) {
   return session;
 }
 
+// The self-chat text messages of the current session (your typed messages to Pip and Pip's text replies), so /new can
+// clear them from WhatsApp (src/whatsapp-guard.js deleteSessionTexts). Only ids; the text itself is in the history.
+export function addSessionMsg(id) {
+  if (!id) return;
+  const state = loadState();
+  state.sessionMsgs = [...(state.sessionMsgs || []), id].slice(-3000);
+  saveState(state);
+}
+
+// The list, emptied (a new session starts with none).
+export function takeSessionMsgs() {
+  const state = loadState();
+  const ids = state.sessionMsgs || [];
+  state.sessionMsgs = [];
+  saveState(state);
+  return ids;
+}
+
 // Newest first: [{ id, started, ended, title, count }]
 export function listSessions(n = 10) {
   let files = [];

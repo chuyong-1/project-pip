@@ -10,6 +10,7 @@ const READ_ONLY = /^(_|get|fetch|reload|download|is|search|serialize|toJSON)/;
 // setDeviceName is called by the library at startup; it only relabels the local browser and is a no-op without options.
 const CLIENT_LIFECYCLE = new Set(["constructor", "inject", "initialize", "attachEventListeners", "initWebVersionCache", "destroy", "setDeviceName"]);
 const originalSendMessage = pkg.Client.prototype.sendMessage;
+const originalDelete = pkg.Message.prototype.delete; // used ONLY by deleteSessionTexts below
 
 function lock(cls, allowExtra = new Set()) {
   if (!cls?.prototype) return;
@@ -65,6 +66,38 @@ const send = (client, chatId, content, options = {}) =>
 export async function sendToSelf(client, chatId, content, options) {
   if (!isSelfChat(chatId)) throw new Error("Blocked: sendToSelf only writes to your own chat");
   return send(client, chatId, content, options);
+}
+
+// ---- the only way to delete (owner's request, 2026-11-09) ----
+// When the owner starts a fresh chat (/new), the texts of the session that just ended are removed from their own
+// "Message yourself" chat so it doesn't fill up (the session is saved on the laptop first, for /resume). Every
+// message is re-checked here before it goes: it must be in the owner's self-chat, sent from the owner's own account,
+// a plain text message (never a photo, file or voice note), not forwarded and not starred, and on the list of ids Pip
+// recorded during that session. "Delete for me", so no "message deleted" placeholders are left. Nothing else can
+// delete anything.
+export async function deleteSessionTexts(client, ids, { pauseMs = 150, deleteFn = originalDelete } = {}) {
+  let deleted = 0;
+  let skipped = 0;
+  for (const id of ids) {
+    try {
+      const msg = await client.getMessageById(id);
+      // The chat the message is in (same rule as chatIdOf in ctx.js: device suffixes like ":12@" dropped).
+      const norm = (id) => String(id || "").replace(/:\d+(?=@)/, "");
+      const remote = typeof msg?.id?.remote === "object" ? msg.id.remote?._serialized : msg?.id?.remote;
+      const inSelfChat = isSelfChat(norm(remote || msg?.to));
+      const ok = msg && msg.fromMe && inSelfChat && msg.type === "chat" && !msg.hasMedia && !msg.isStarred && !(msg.isForwarded || msg._data?.isForwarded);
+      if (!ok) {
+        skipped++;
+        continue;
+      }
+      await deleteFn.call(msg, false); // false = delete for me (tests pass a recorder instead)
+      deleted++;
+      if (pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
+    } catch {
+      skipped++;
+    }
+  }
+  return { deleted, skipped };
 }
 
 // `draft` must come from the drafts store with status "approved", set only by the owner's own action.

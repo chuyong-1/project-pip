@@ -6,11 +6,11 @@ import * as usage from "./usage.js";
 import * as gmail from "./gmail.js";
 import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
 import { findClaude, warmCount } from "./claude-cli.js";
-import { sendApprovedDraft } from "./whatsapp-guard.js";
+import { sendApprovedDraft, deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
-import { listJobs, stopJob, runLaptop, laptopAction } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, laptopAction, continueJob } from "./laptop-control.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 
@@ -383,9 +383,20 @@ export async function command(text, { confirmSend } = {}) {
   if (lower === "/doctor") return doctor();
   if (lower === "/selftest") return selfTest();
   if (FRESH_CHAT.test(lower)) {
-    const archived = startFreshChat(); // instant; learning is saved in the background
+    const archived = startFreshChat(); // saved for /resume first; learning is saved in the background
     changed();
-    return `✨ Fresh chat!${archived ? " I'm saving what I learned to my notes in the background." : ""} Your tasks, drafts and memory are still here.`;
+    // Clear the session that just ended from your WhatsApp self-chat (texts only: never photos, files, forwarded
+    // messages or anything from before Pip). Owner's request, 2026-11-09; see deleteSessionTexts.
+    const ids = store.takeSessionMsgs();
+    let cleaning = "";
+    if (ids.length && status.whatsapp === "ready") {
+      cleaning = ` I'm clearing the last chat's ${ids.length} message${ids.length === 1 ? "" : "s"} from WhatsApp (it's saved on the laptop: */resume* brings it back here).`;
+      setTimeout(async () => {
+        const r = await deleteSessionTexts(ctx.wa, ids).catch((e) => ({ deleted: 0, skipped: ids.length, error: e?.message }));
+        log(`Cleared ${r.deleted} message(s) of the last session from your self-chat${r.skipped ? ` (${r.skipped} left: not plain texts, starred or already gone)` : ""}.`);
+      }, 1500);
+    }
+    return `✨ Fresh chat!${archived ? " I'm saving what I learned to my notes in the background." : ""}${cleaning} Your tasks, drafts and memory are still here.`;
   }
   // /resume lists past conversations; /resume N continues one (like Claude Code's /resume).
   if ((m = lower.match(/^\/resume(?:\s+#?(\d+))?$/))) {
@@ -430,6 +441,8 @@ export async function command(text, { confirmSend } = {}) {
   if ((m = text.trim().match(/^\/open\s+(.+)/i))) return laptopAction("open", m[1], { confirmSend });
   if ((m = text.trim().match(/^\/run\s+([\s\S]+)/i))) return laptopAction("task", m[1], { confirmSend });
   if (lower === "/jobs") return listJobs();
+  // "#5 use the blue one": your answer to a job that stopped to ask you something. It continues with your answer.
+  if ((m = text.trim().match(/^#(\d+)\s+([\s\S]{1,1000})$/))) return continueJob(Number(m[1]), m[2].trim());
   // /rerun N: start an earlier job again with the same instructions (asks for your yes like any job).
   if ((m = lower.match(/^\/rerun\s+#?(\d+)$/))) {
     const old = store.recentJobs().find((j) => String(j.id) === m[1]);
@@ -450,7 +463,7 @@ export async function command(text, { confirmSend } = {}) {
       store.setPending(null);
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome }));
       return results.join("\n\n");
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) {
