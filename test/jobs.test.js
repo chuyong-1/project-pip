@@ -90,4 +90,20 @@ assert.equal(store.resumeSession("nope"), null);
   assert.match(Pr.newProjectFolder("a/b:c", ""), /\\Projects\\a-b-c|\\Projects\\a b c|\\Projects\\a-b-c(-\d+)?$/);
 }
 
+// 6. Real misses (2026-11-10): a job that says it failed is never headed "done"; VS Code opens are Pip's own job.
+{
+  assert.ok(P.reportsProblem("Found the folder and ran the VS Code command. It completed, but Windows reported an access error, so I couldn't confirm the folder appeared."));
+  assert.ok(P.reportsProblem("The browser check timed out."));
+  assert.ok(!P.reportsProblem("Built the game and tested it: all checks passed, no errors."));
+  assert.ok(!P.reportsProblem("Created index.html. Double-click it to play."));
+  const L = await import("../src/laptop.js");
+  const home = os.homedir();
+  assert.equal(L.vscodeTarget(`vscode ${home}`), home);
+  assert.equal(L.vscodeTarget("youtube.com"), null, "other opens are unchanged");
+  assert.throws(() => L.vscodeTarget("vscode C:\\Windows"), /inside your user folder/);
+  assert.throws(() => L.vscodeTarget(`vscode ${path.join(home, "no-such-folder-pip-test")}`), /there's no/);
+  const { describeLaptop } = await import("../src/laptop-control.js");
+  assert.equal(describeLaptop("open", `vscode ${path.join(home, "Downloads", "pixelscrive")}`), "Open pixelscrive in VS Code");
+}
+
 console.log("All job progress, claim-check, resume and project tests passed.");

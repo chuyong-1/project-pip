@@ -130,6 +130,15 @@ const cases = [
     check: ({ did }) => (did.project.length === 1 && did.project[0].action === "new" && /expense/i.test(did.project[0].name || "") && did.project[0].github === true && /spend/i.test(did.project[0].instruction || "")) || JSON.stringify(did.project),
   },
   {
+    name: "'open the session on vscode' after a status opens that project (no job)",
+    setup: () => {
+      store.rememberExchange("/project pixelscribe", "🔎 Checking *pixelscrive (Claude Code, last worked on 8 days ago)* with Claude Haiku.", "whatsapp", "pip", null, ["projects"]);
+      store.saveState({ ...store.loadState(), lastLanes: ["projects"] });
+    },
+    text: "Open the session on vscode on my laptop",
+    check: ({ did }) => ((did.project.some((p) => p.action === "open" && /pixel/i.test(p.query || "")) || did.laptop.some((l) => l.action === "open" && /vs ?code/i.test(l.target) && /pixel/i.test(l.target))) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),

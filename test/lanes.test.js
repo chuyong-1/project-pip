@@ -35,6 +35,10 @@ for (const [text, must, mustNot] of route) {
   for (const l of mustNot) assert.ok(!lanes.includes(l), `"${text}" must NOT load ${l} (got ${lanes})`);
 }
 assert.deepEqual(pickLanes("make it shorter", { lastLanes: ["whatsapp"] }), ["whatsapp"], "follow-ups stay in the same area");
+// Real miss (2026-11-10): "open the session on vscode" right after a project status dropped the project.
+assert.deepEqual(pickLanes("Open the session on vscode on my laptop", { lastLanes: ["projects"] }), ["laptop", "projects"]);
+assert.ok(!pickLanes("give her a smirk reply", { lastLanes: ["gmail"] }).includes("gmail"), "people words don't drag the last area in");
+assert.ok(!pickLanes("take a screenshot of my laptop screen now please and send it here to me today", { lastLanes: ["gmail"] }).includes("gmail"), "long messages stand on their own");
 assert.ok(pickLanes("yes", { pendingLane: "laptop" }).includes("laptop"), "an answer goes to the question's area");
 assert.ok(pickLanes("ping sam about it", { chatNamed: true }).includes("whatsapp"), "naming a chat brings WhatsApp");
 

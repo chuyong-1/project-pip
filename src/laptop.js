@@ -9,7 +9,7 @@ import path from "path";
 import { DATA_DIR } from "./store.js";
 import { findClaude } from "./claude-cli.js";
 import { record } from "./usage.js";
-import { tracker, describeCommand, firstSentence, checkClaims } from "./job-progress.js";
+import { tracker, describeCommand, firstSentence, checkClaims, reportsProblem } from "./job-progress.js";
 
 const HOME = os.homedir();
 
@@ -176,9 +176,30 @@ export async function cancelShutdown() {
   }
 }
 
+// target: a website, an app name, or "vscode <folder or file>" to open that in VS Code (only inside your home folder,
+// and it must exist). Pip opens it itself, on your screen: a background job can't (its sandbox has no screen).
+const VSCODE = /^(?:vs ?code|code|visual studio code)\s*[:,-]?\s+(.+)$/i;
+export function findVscode() {
+  const local = path.join(process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local"), "Programs", "Microsoft VS Code", "bin", "code.cmd");
+  return fs.existsSync(local) ? local : "code";
+}
+export function vscodeTarget(target) {
+  const m = String(target || "").trim().match(VSCODE);
+  if (!m) return null;
+  const p = path.resolve(HOME, m[1].trim().replace(/^["']|["']$/g, ""));
+  const rel = path.relative(HOME, p);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("I only open folders inside your user folder in VS Code");
+  if (!fs.existsSync(p)) throw new Error(`there's no ${p}`);
+  return p;
+}
 export async function open(target) {
   const t = String(target).trim();
   if (!t) throw new Error("nothing to open");
+  const folder = vscodeTarget(t);
+  if (folder) {
+    spawn("cmd", ["/c", findVscode(), folder], { cwd: HOME, windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    return `🚀 Opened ${path.basename(folder)} in VS Code.`;
+  }
   await ps(`Start-Process -FilePath '${t.replace(/'/g, "''")}'`);
   return `🚀 Opened ${t}.`;
 }
@@ -570,7 +591,7 @@ Owner's instruction: ${pj.instruction}`;
   }
   const check = checkClaims(pj.instruction || "", summary, progress.files);
   job.check = check;
-  return `🛠️ *${pj.name}*: job #${job.id} ${check.ok ? "done" : "finished, but something's missing"} (${who}) · ${progress.minutes()} min:\n${clipText(summary, 3000)}${check.text ? `\n${check.text}` : ""}${gh}\n📁 ${pj.cwd}\n_${bill}_`;
+  return `🛠️ *${pj.name}*: job #${job.id} ${!check.ok ? "finished, but something's missing" : reportsProblem(summary) ? "finished, but it hit a problem" : "done"} (${who}) · ${progress.minutes()} min:\n${clipText(summary, 3000)}${check.text ? `\n${check.text}` : ""}${gh}\n📁 ${pj.cwd}\n_${bill}_`;
 }
 
 export async function runJob(job, onUpdate = () => {}) {
@@ -699,7 +720,9 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   if (job.question) {
     return `❓ *Job #${job.id} needs you*${who} · ${progress.minutes()} min:\n${clipText(summary, 1500)}\n\n*${job.question}*\nReply *#${job.id} your answer* to continue, or */stop ${job.id}*.\n_${bill}_`;
   }
-  const head = check.ok ? `🛠️ Job #${job.id} done${who}` : `🛠️ Job #${job.id} finished${who}, but something's missing`;
+  // The job's own words count: if it says something failed, the heading says so too.
+  const head = !check.ok ? `🛠️ Job #${job.id} finished${who}, but something's missing` : reportsProblem(summary) ? `⚠️ Job #${job.id} finished${who}, but it hit a problem` : `🛠️ Job #${job.id} done${who}`;
+  job.problem = reportsProblem(summary);
   return `${head} · ${progress.minutes()} min:\n${clipText(summary, 3000)}${checked}${opened}${failed}${denied}\n_${bill}_`;
 }
 

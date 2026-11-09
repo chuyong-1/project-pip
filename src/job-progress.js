@@ -99,6 +99,14 @@ export function mentionedPaths(text) {
 
 const MAKES = /\b(?:create|make|build|write|save|generate|set ?up|banao|add)\b/i;
 
+// Does the job itself say part of it didn't work? (Real miss, 2026-11-10: "Windows reported an access error, so I
+// couldn't confirm…" was still headed "done".) Then the heading says so, whatever the file check found.
+const PROBLEM = /\b(?:couldn[’']?t|could not|can[’']?t|cannot|wasn[’']?t able|weren[’']?t able|unable to|not able to|failed|fails|didn[’']?t (?:work|open|start|run|finish)|access (?:error|denied|is denied)|permission denied|blocked|error(?:s)? (?:came up|appeared|occurred)|reported an? (?:access )?error|timed out|isn[’']?t working|not working)\b/i;
+const FINE = /\b(?:no errors?|without (?:any )?errors?|fixed (?:the|an?|all)|all (?:checks|tests) passed)\b/gi;
+export function reportsProblem(summary) {
+  return PROBLEM.test(String(summary || "").replace(FINE, ""));
+}
+
 // What Pip adds under a finished job: the files it mentions that really exist, and loud warnings for any it says it
 // made that aren't there. A job is never reported as fine on its own word alone.
 export function checkClaims(task, summary, touched = []) {

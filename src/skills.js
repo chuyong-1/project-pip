@@ -42,6 +42,8 @@ export const LANES = Object.values(SKILLS).filter((s) => !s.always).map((s) => s
 // Words that point back at the last thing discussed ("make it shorter", "send that", "run it again").
 const REFERS_BACK = /\b(?:it|that|this|those|them|her|him|she|he|again|also|same|instead|actually|yes|yeah|yep|ok|okay|no|nope|sure|first|second|third|last one|wala|wali|usko|isko)\b/i;
 
+const POINTS_AT_THING = /\b(?:it|that|this|there|the (?:same )?(?:session|project|folder|app|game|file|code|repo|site|page|one))\b/i;
+
 // Which skills does this message need?
 //   hints.chatNamed — the message names one of the user's WhatsApp chats
 //   hints.pendingLane — the skill of the question Pip is waiting on ("Send draft #3?" → whatsapp)
@@ -55,6 +57,10 @@ export function pickLanes(text, hints = {}) {
   // that just did something. A message with its own topic never drags in the last one (no snowballing).
   const words = t.trim().split(/\s+/).filter(Boolean).length;
   if (!lanes.size && hints.lastLanes?.length && (words <= 6 || REFERS_BACK.test(t))) for (const l of hints.lastLanes) lanes.add(l);
+  // A short follow-up that points at the THING just discussed ("open the session in vscode", "run it on my laptop")
+  // keeps that area too, even though it also names another one (real miss, 2026-11-10: the projects area was dropped,
+  // so Pip didn't know which folder "the session" was). People words ("her", "him") don't count: no snowballing.
+  else if (lanes.size && hints.lastLanes?.length && words <= 12 && POINTS_AT_THING.test(t)) for (const l of hints.lastLanes) lanes.add(l);
   if (hints.pendingLane) lanes.add(hints.pendingLane);
   // Nothing matched: core only. If Claude then finds it needs a skill, it says so in "need_skills" and the app asks
   // once more with that skill loaded (see handleMessage), like a skill being opened on demand.

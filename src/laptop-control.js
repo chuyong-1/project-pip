@@ -24,7 +24,7 @@ export function describeLaptop(action, target, { planner, builder, chrome, proje
     shutdown: "Shut down the laptop (in 60 s)",
     restart: "Restart the laptop (in 60 s)",
     sleep: "Put the laptop to sleep",
-    open: `Open ${target} on the laptop`,
+    open: /^(?:vs ?code|code)\s/i.test(String(target)) ? `Open ${String(target).replace(/^\S+\s+/, "").split(/[\\/]/).pop()} in VS Code` : `Open ${target} on the laptop`,
     task: `Run a job on the laptop${models}: “${target}”`,
   }[action] || `${action} ${target || ""}`;
 }
@@ -103,7 +103,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       } else {
         // A status answer comes from the project's own session: it goes to your chat, but not into Pip's prompts.
       const kept = job.project?.mode === "status" ? `Sent the owner where ${job.project.name} stands.` : jobSummary(result);
-      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : "done", result: kept });
+      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
     } catch (e) {
@@ -162,8 +162,10 @@ export async function projectAction(p, { confirmSend } = {}) {
   if (project.mode === "status") {
     const started = startJob(`Check where the project ${best.name} stands`, { builder, project });
     if (!/Job #\d+ started/.test(started)) return started; // e.g. too many jobs running
-    return `🔎 Checking *${best.name}* (${projects.projectLabel(best).replace(`${best.name} `, "")}) with ${laptop.modelLabel(builder)}. I'll message you where it stands.`;
+    return `🔎 Checking *${projects.projectLabel(best)}* with ${laptop.modelLabel(builder)}. I'll message you where it stands.`;
   }
+  // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
+  if (p.action === "open") return laptopAction("open", `vscode ${best.cwd}`, { confirmSend });
   if (best.own) return "🔒 I can check on my own project, but I don't change my own code from WhatsApp. Do that on the laptop.";
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
   return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction}`, { confirmSend, builder, project });

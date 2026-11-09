@@ -82,7 +82,7 @@ export const SCHEMA = {
       anyOf: [
         { type: "null" },
         obj({
-          action: { type: "string", enum: ["list", "status", "continue", "new"] },
+          action: { type: "string", enum: ["list", "status", "open", "continue", "new"] },
           query: nullableString,
           instruction: nullableString,
           name: nullableString,
@@ -307,6 +307,8 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   // If the app had to ask a question (e.g. "which Sam?"), Claude's "drafted it!" line would be wrong — drop it.
   const asking = extras.some((e) => e.startsWith("🤔") || e.startsWith("⚠️ I couldn't find"));
   let message = asking && /draft/i.test(plan.message || "") ? "" : String(plan.message || "").trim();
+  // For a project list or status check the app's own line says it all: no second "checking…" line from Claude.
+  if (["list", "status"].includes(plan.project?.action)) message = "";
   // Nothing is sent until the user's own yes, so Claude may never say it's sending or sent (the yes/no line follows).
   if (plan.send_drafts?.length && /\b(?:sent|sending|send(?:ing)? (?:it|that|this) now|on its way|delivered)\b/i.test(message)) message = "";
   return [message, lines.join("\n"), ...extras].filter(Boolean).join("\n\n") || "👍";
