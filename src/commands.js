@@ -5,7 +5,7 @@ import * as index from "./messages.js";
 import * as usage from "./usage.js";
 import * as gmail from "./gmail.js";
 import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
-import { findClaude } from "./claude-cli.js";
+import { findClaude, warmCount } from "./claude-cli.js";
 import { sendApprovedDraft } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
@@ -501,7 +501,7 @@ export function doctor() {
     `Last WhatsApp message seen: ${health.lastAnyMessage || "none yet"}`,
     `Self-test: ${health.selfTest}`,
     `Watchdog: ${health.watchdog || "all good"}${health.lastWatchdogCheck ? ` (last check ${health.lastWatchdogCheck})` : ""}`,
-    `Claude: ${useApi ? "API key" : claude ? `Claude Code (${claude})` : "Claude Code NOT FOUND"}`,
+    `Claude: ${useApi ? "API key" : claude ? `Claude Code (${claude}) · ${warmCount()} ready and waiting` : "Claude Code NOT FOUND"}`,
     `Search index: ${index.count().toLocaleString()} messages${status.indexing ? ` (indexing ${status.indexing.done}/${status.indexing.total})` : ""}`,
     `Plan usage (est.): session ~${Math.round(s.session.pct * 100)}%, week ~${Math.round(s.week.pct * 100)}%`,
     `Chat mode: ${chatMode()}`,

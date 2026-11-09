@@ -75,4 +75,25 @@ const deny = JSON.parse(JOB_SETTINGS).permissions.deny;
 assert.ok(deny.some((r) => /^Read\(\/\/c\/Users\/.*my personal\/data\/\*\*\)$/.test(r)), "jobs can't read Pip's data");
 assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the WhatsApp login");
 
+// 8. Each request gets ONLY its own areas' answer format and instructions (no every-area format: that cost ~1,400
+//    extra tokens a message). Checked on what handleMessage really sends.
+{
+  const cli = fs.readFileSync(new URL("../src/claude-cli.js", import.meta.url), "utf8");
+  assert.match(cli, /DISABLE_PROMPT_CACHING/, "prompt cache is off for Pip's calls");
+  assert.ok(!/WARM_SYSTEM|pip_instructions/.test(cli), "pre-started Claudes take the real per-area instructions as their system prompt");
+  const sent = [];
+  brain.__setAsk(async (system, prompt, schema, opts) => (sent.push({ system, schema, opts }), { message: "ok", need_skills: [] }));
+  const noActions = new Proxy({}, { get: () => async () => "" });
+  await brain.handleMessage("hi pip how are you", noActions);
+  assert.deepEqual(Object.keys(sent[0].schema.properties).sort(), ["forget", "message", "need_skills", "remember"], "small talk gets the core format only");
+  assert.ok(!/## Skill: /.test(sent[0].system), "small talk gets no area instructions");
+  assert.equal(sent[0].opts?.warm, true, "plan requests use the pre-started Claudes");
+  sent.length = 0;
+  await brain.handleMessage("remind me to call mom tomorrow at 6pm", noActions);
+  const keys = Object.keys(sent[0].schema.properties);
+  assert.ok(keys.includes("add") && !keys.includes("drafts") && !keys.includes("laptop") && !keys.includes("mail_question"), "a reminder gets the tasks format only");
+  assert.ok(/## Skill: tasks/.test(sent[0].system) && !/## Skill: (whatsapp|gmail|laptop)/.test(sent[0].system));
+  brain.__setAsk(null);
+}
+
 console.log("All context-lane tests passed.");

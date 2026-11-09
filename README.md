@@ -161,6 +161,12 @@ copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY`. Each message is o
   ("remind me at 6" — morning or evening?) still goes to Claude.
 - **A Claude that's already waiting:** starting Claude Code takes ~1.5 s, so Pip starts the next one in advance; your
   message goes straight in. Each one answers a single message and exits, so nothing carries over between messages.
+  Each waiting Claude belongs to one set of areas (its instructions and answer format only): one for general chat is
+  always ready, plus one for the area you used last (`/doctor` shows how many are waiting).
+- **Lean prompts:** a message gets only the answer fields of the areas it needs. Sending every area's fields cost
+  ~1,400 extra tokens to read and ~370 to write per message. Claude Code's prompt cache is off for Pip's calls (it
+  cost double and was almost never reused); laptop jobs and the Gmail helper keep it, because they reuse their context.
+  Measured on "hi pip": ~$0.0011 → ~$0.0004 per message at list prices, 3–5 s → ~2 s.
 
 ## Checking reply quality
 
