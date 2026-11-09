@@ -1,0 +1,34 @@
+---
+name: laptop
+description: The user's own Windows laptop — find or send files on it, screenshots, status, lock/shutdown, opening apps or websites, and background Claude Code jobs that build, run, organise or fix things.
+triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|browser|chrome|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|banao|kholo|chalao|band karo|hatao)\b
+fields: laptop
+data: laptop_jobs
+---
+LAPTOP ACTIONS — put each in "laptop" as {action, target, planner, builder}
+- "find_file" (target: words from the file name): where is a file on the laptop.
+- "search_text" (target: words to look for): a document by what's WRITTEN INSIDE it ("which pdf mentions the
+  stipend"). Results are shown to the user, not to you.
+- "send_file" (target: file name words): send a laptop file to the user ("send me my resume from my laptop").
+- "screenshot"; "status" (battery, memory, disk); "lock"; "shutdown" / "restart" / "sleep" / "cancel_shutdown".
+- "open" (target: a website URL or an app name).
+- "task" (target: a clear, complete instruction) for anything else to DO on the laptop: create, edit, rename, move,
+  delete, run, build, install, check, fix. Keep every detail the user gave (folder names, what to build, "run it").
+  It runs as a background Claude Code job. Never reply that you can't use the laptop.
+- planner / builder (task only): a model ONLY if the user named it ("use opus for planning and sonnet for the code"
+  → planner "opus", builder "sonnet"). Otherwise null (Haiku). Never pick a bigger model yourself.
+- WhatsApp files ("the pdf Ling sent") are not on the laptop yet: that's the WhatsApp skill, not send_file.
+
+USE WHAT JOBS ALREADY DID — laptop_jobs is the truth about earlier jobs
+- Don't redo finished work: "run it" / "open it" after a job built something → a task that ONLY runs or opens the
+  existing result (name the exact file/folder from the job's result). If a job is still running, say so instead of
+  starting it again. If they ask for something a job already did, say it's done. Never claim a result laptop_jobs
+  doesn't show.
+- If it's unclear WHICH file/folder/app they mean, ask one short question instead of guessing.
+- Hinglish: "banao" = make, "kholo" = open, "chalao" = run, "dikhao" = show, "hatao" / "delete karo" = remove.
+
+CONFIRMATION
+- The app asks the user to confirm anything that changes the laptop (shutdown, restart, sleep, open, task), so your
+  "message" says "Sure — just confirm below", never that it's happening now. Safe actions (find, search_text,
+  send file, screenshot, status, lock) run straight away with no confirmation: keep "message" very short ("On it 📸");
+  the result follows.

@@ -1,0 +1,461 @@
+// Everything you type: your own commands first, then Pip (tasks) or plain Claude Haiku. Plus the actions the AI can use.
+import Anthropic from "@anthropic-ai/sdk";
+import * as store from "./store.js";
+import * as index from "./messages.js";
+import * as usage from "./usage.js";
+import * as gmail from "./gmail.js";
+import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
+import { findClaude } from "./claude-cli.js";
+import { sendApprovedDraft } from "./whatsapp-guard.js";
+import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
+import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
+import { saveFile, fetchFile } from "./files.js";
+import { listJobs, stopJob, runLaptop, laptopAction } from "./laptop-control.js";
+import { mailCheck } from "./mail-bridge.js";
+
+// ---- other people's words stay out of Claude's memory: see src/private.js ----
+import { privateBlock, forDisplay, forAi } from "./private.js";
+export { privateBlock, forDisplay, forAi };
+
+// Chats whose name appears in the text ("Ling", "Sam Kapoor", "AIML group"…).
+function chatsNamedIn(text) {
+  const words = String(text).toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const seen = new Map();
+  for (const w of words) for (const c of index.findChats(w).slice(0, 2)) if (!c.isGroup || words.length > 1) seen.set(c.id, c);
+  return [...seen.values()];
+}
+
+// ---- replying to someone (owner's choice, 2026-11-09: "Share only when replying") ----
+// When YOU ask Pip to reply to someone ("give her a smirk reply", "reply to Ling", "what should I say to Sam?"),
+// that one chat's latest messages (up to 8) are given to Claude as data so the draft fits. Nothing else is shared,
+// it never happens for forwarded content, and the reply is still only a draft that needs your yes.
+const REPLY_INTENT = /\b(?:repl(?:y|ies|ying)|respond|answer (?:her|him|them)|write back|text (?:her|him|them) back|get back to|come ?back|clap ?back|roast|what (?:should|do|can) i (?:say|text|reply|tell|send))\b/i;
+// "did Ling reply?", "any reply from Sam?" are questions about the chat (read_chat), not a request to reply.
+const ASKING_ABOUT = /\b(?:did|has|have|any|no|got|get) (?:\S+ ){0,3}(?:repl|respon)/i;
+const NOT_NAMES = new Set(["her", "him", "them", "she", "his", "they", "reply", "replies", "respond", "answer", "back",
+  "give", "send", "text", "write", "message", "smirk", "funny", "witty", "cute", "nice", "short", "sweet", "savage",
+  "the", "and", "for", "with", "say", "what", "should", "can", "tell", "this", "that", "chat", "comeback", "roast"]);
+export const wantsReply = (text) => !/^\s*[/?]/.test(text) && REPLY_INTENT.test(text) && !ASKING_ABOUT.test(text);
+
+// The chat you last looked at or drafted for — so "her"/"him" means that person.
+function rememberLastChat(chat) {
+  if (!chat?.id) return;
+  const st = store.loadState();
+  st.lastChat = { id: chat.id, name: chat.name, at: Date.now() };
+  store.saveState(st);
+}
+
+function replyTarget(text) {
+  const words = new Set(String(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 && !NOT_NAMES.has(w)));
+  const named = chatsNamedIn([...words].join(" ")).filter((c) => !myIds.has(c.id) && index.tokenize(c.name).some((t) => words.has(t)));
+  if (named.length) return named[0];
+  const last = store.loadState().lastChat;
+  return last && Date.now() - last.at < 12 * 3600 * 1000 ? index.chatInfo(last.id) : null;
+}
+
+export async function replyContext(text) {
+  if (!wantsReply(text) || status.whatsapp !== "ready") return null;
+  const chat = replyTarget(text);
+  if (!chat) return null;
+  const raws = (await refreshChat(chat, 30)).filter((r) => r.body || r.hasMedia).slice(-8);
+  if (!raws.length) return null;
+  const who = (r) => (r.fromMe ? "Me" : chat.isGroup ? r.notifyName || "Someone" : chat.name);
+  const lines = raws.map((r) => {
+    const body = r.hasMedia ? `[${r.type || "file"}]${r.body ? ` ${r.body}` : ""}` : r.body;
+    return `${who(r)}: ${body.length > 300 ? body.slice(0, 297) + "…" : body}`;
+  });
+  rememberLastChat(chat);
+  log(`Shared the last ${raws.length} messages from ${chat.name} with Claude (you asked to reply).`);
+  return { name: chat.name, isGroup: chat.isGroup, count: raws.length, text: lines.join("\n") };
+}
+
+// ---- actions the AI plan can trigger (none of them send to other people) ----
+
+export const actions = {
+  // Download a WhatsApp file (or the one you just sent) and save it in a folder on the laptop.
+  saveFile(query, folder, filename) {
+    return saveFile(query, folder, filename);
+  },
+
+  // Questions about your Gmail (read-only).
+  async mail(question) {
+    try {
+      return privateBlock(`an email answer about "${String(question).slice(0, 80)}"`, `📧 ${await gmail.askMail(question)}`);
+    } catch (e) {
+      return gmail.state.needsAuth ? gmail.SIGN_IN_HELP : `⚠️ Couldn't check Gmail: ${e.message}`;
+    }
+  },
+
+  // Search your chats. Chats named in the query are re-read LIVE first; if little is found, Pip digs further back.
+  async search(query) {
+    const named = chatsNamedIn(query);
+    for (const c of named.slice(0, 3)) await refreshChat(c, 60).catch(() => {});
+    let hits = index.search(query, { limit: 8 });
+    let deeper = false;
+    if (hits.length < 3 && status.whatsapp === "ready") {
+      await digDeeper(named.length ? named.slice(0, 3) : await recentChats(25), named.length ? 600 : 300);
+      hits = index.search(query, { limit: 8 });
+      deeper = true;
+    }
+    const note = deeper ? " (also searched further back in WhatsApp)" : "";
+    if (!hits.length) return `🔎 Nothing found for “${query}”${note}.`;
+    return privateBlock(
+      `${hits.length} message(s) found for "${query}"`,
+      `🔎 *${hits.length === 8 ? "Latest 8" : hits.length} result(s) for “${query}”*${note}\n${hits.map(index.describe).join("\n")}`,
+    );
+  },
+
+  // "What has Ling sent me recently?" / "did Ling reply?" / "check again" — reads that chat LIVE from WhatsApp.
+  async readChat(name, count = 12) {
+    const matches = index.findChats(name).filter((c) => !c.isSelf);
+    if (!matches.length) return `⚠️ I couldn't find a chat called “${name}”.`;
+    if (matches.length > 1 && index.findChats(name).filter((c) => c.name.toLowerCase() === String(name).toLowerCase()).length !== 1) {
+      return `🤔 Which “${name}”?\n${matches.slice(0, 6).map((c, i) => `${i + 1}) ${c.name}`).join("\n")}`;
+    }
+    const chat = matches[0];
+    rememberLastChat(chat);
+    if (status.whatsapp !== "ready") return "⚠️ WhatsApp isn't connected right now, so I can't check that chat.";
+    const n = Math.min(Math.max(Number(count) || 12, 3), 40);
+    const raws = (await refreshChat(chat, Math.max(n, 30))).filter((r) => r.body || r.hasMedia).slice(-n);
+    if (!raws.length) return `💬 No messages in your chat with ${chat.name}.`;
+    const p = (x) => String(x).padStart(2, "0");
+    const when = (t) => {
+      const d = new Date(t * 1000);
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    const who = (r) => (r.fromMe ? "You" : chat.isGroup ? r.notifyName || String(r.author || "").split("@")[0] : chat.name);
+    const lines = raws.map((r) => {
+      const text = r.hasMedia ? `📎 ${r.filename || r.type}${r.body ? ` — ${r.body}` : ""}` : r.body;
+      return `[${when(r.t)}] ${who(r)}: ${text.length > 200 ? text.slice(0, 197) + "…" : text}`;
+    });
+    const last = raws[raws.length - 1];
+    const lastTheirs = [...raws].reverse().find((r) => !r.fromMe);
+    const summary = `${raws.length} latest messages from the chat with ${chat.name}${lastTheirs ? `; their last message was at ${when(lastTheirs.t)}` : ""}${last.fromMe ? "; the last message was yours" : ""}`;
+    return privateBlock(summary, `💬 *Latest in your chat with ${chat.name}* (checked live just now)\n${lines.join("\n")}`);
+  },
+
+  async findFile(name) {
+    let hits = index.findFiles(name, 5);
+    if (!hits.length && status.whatsapp === "ready") {
+      const named = chatsNamedIn(name);
+      await digDeeper(named.length ? named.slice(0, 3) : await recentChats(25), named.length ? 600 : 300);
+      hits = index.findFiles(name, 5);
+    }
+    if (!hits.length) return `📎 No file matching “${name}” in your chats (I also searched further back).`;
+    const result = await fetchFile(hits[0].id);
+    const others = hits.slice(1).map((m) => `• ${index.describe(m)}`).join("\n");
+    return `${result}${others ? `\nOther matches:\n${others}` : ""}`;
+  },
+
+  draft(to, text) {
+    const matches = index.findChats(to);
+    if (!matches.length) return `⚠️ I couldn't find a chat called “${to}”. Try their name as it appears in WhatsApp.`;
+    if (matches.length > 1) {
+      const names = matches.slice(0, 6).map((c) => c.name);
+      // Remember the question so a reply like "the second one" or "Sam Lee" finishes the draft.
+      store.setPending({ question: `Which "${to}" should get the draft "${text}"? Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}` });
+      return `🤔 Which “${to}” do you mean?\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+    }
+    rememberLastChat(matches[0]);
+    const d = store.addDraft({ chatId: matches[0].id, toName: matches[0].name, text });
+    core.emit("draft", d);
+    return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).`;
+  },
+};
+
+
+export async function sendDraftNow(id) {
+  const approved = store.approveDraft(id);
+  if (!approved) return { ok: false, text: `⚠️ Draft #${id} isn't waiting to be sent.` };
+  try {
+    await sendApprovedDraft(ctx.wa, approved);
+    store.finishDraft(id, "sent");
+    return { ok: true, text: `📤 Sent draft #${id} to ${approved.toName}.` };
+  } catch (e) {
+    store.finishDraft(id, "failed", e.message);
+    return { ok: false, text: `⚠️ Draft #${id} failed to send: ${e.message}` };
+  } finally {
+    changed();
+  }
+}
+
+// ---- the brain ----
+
+export async function think(text, source, { forwarded = false, confirmSend } = {}) {
+  log(`> [${source}${forwarded ? ", forwarded" : ""}] ${text}`);
+  status.thinking = true;
+  core.emit("thinking", true);
+  changed();
+  let reply;
+  let lanes = null;
+  try {
+    // Your send requests: the terminal asks y/n right away; WhatsApp asks you to reply "yes".
+    const requestSend = async (id) => {
+      const d = store.getDraft(id);
+      if (!d || d.status !== "pending") return `⚠️ Draft #${id} isn't waiting to be sent.`;
+      if (confirmSend) {
+        status.thinking = false;
+        core.emit("thinking", false);
+        return (await confirmSend(d)) ? (await sendDraftNow(id)).text : `Okay, draft #${id} was not sent.`;
+      }
+      store.setPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id });
+      return `📤 Send draft #${id} to *${d.toName}*?\n“${d.text}”\nReply *yes* to send it, or *no*.`;
+    };
+    const laptopJob = (action, target, models = {}) => laptopAction(action, target, { confirmSend, ...models });
+    // Only for your own typed request to reply to someone — never for forwarded content.
+    const replyTo = forwarded ? null : await replyContext(text).catch((e) => (log("Couldn't read the chat to reply to:", e?.message || e), null));
+    // Which skills the message needs is decided in code (src/skills.js); naming a WhatsApp chat brings in WhatsApp.
+    const words = new Set(index.tokenize(text));
+    const chatNamed = chatsNamedIn(text).some((c) => index.tokenize(c.name).some((t) => t.length > 2 && words.has(t)));
+    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob }, { forwarded, replyTo, hints: { chatNamed } });
+    lanes = handleMessage.lastLanes || null;
+    if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
+  } catch (err) {
+    log(err?.stack || err);
+    if (err instanceof Anthropic.AuthenticationError) reply = "My Claude API key isn't working. Check the .env file.";
+    else if (err instanceof Anthropic.RateLimitError) reply = "I'm being rate limited. Try again in a minute.";
+    else if (err instanceof Anthropic.APIError) reply = `Claude had a problem (${err.status}). Try again shortly.`;
+    else if (/not logged in|login|auth/i.test(String(err.message))) reply = "Claude Code isn't signed in. Run: claude auth login";
+    else if (/limit/i.test(String(err.message))) reply = "I've hit your Claude plan's usage limit. Try again later.";
+    else if (/didn't answer within/i.test(String(err.message))) reply = "Claude took too long to answer (I tried twice). Try again in a moment.";
+    else reply = "Something went wrong on my side (I tried twice). Try again shortly — /doctor shows what's up.";
+  } finally {
+    status.thinking = false;
+    core.emit("thinking", false);
+  }
+  // You see everything; Claude's copy of the conversation leaves out other people's messages.
+  store.rememberExchange(forwarded ? `[forwarded] ${text}` : text, forDisplay(reply), source, "pip", forAi(reply), lanes);
+  reply = forDisplay(reply);
+  log(`< ${reply}`);
+  changed();
+  return reply;
+}
+
+// Plain Claude Haiku chat: general questions, no tools, can't change anything.
+export async function haiku(text, source) {
+  log(`> [${source}, haiku] ${text}`);
+  status.thinking = true;
+  core.emit("thinking", true);
+  changed();
+  let reply;
+  try {
+    reply = await chatWithHaiku(text, { source });
+  } catch (err) {
+    log(err?.stack || err);
+    reply = /limit/i.test(String(err?.message)) ? "I've hit your Claude plan's usage limit. Try again later." : "Claude Haiku couldn't answer right now. Try again shortly.";
+  } finally {
+    status.thinking = false;
+    core.emit("thinking", false);
+  }
+  store.rememberExchange(text, reply, source, "haiku", null, ["haiku"]); // plain chat is its own area
+  log(`< [haiku] ${reply.slice(0, 200)}`);
+  changed();
+  return reply;
+}
+
+export function chatMode() {
+  return store.loadState().chatMode === "haiku" ? "haiku" : "pip";
+}
+
+export function setChatMode(mode) {
+  const state = store.loadState();
+  state.chatMode = mode;
+  store.saveState(state);
+  status.chatMode = mode;
+  changed();
+}
+
+
+export async function usageCheck() {
+  const alert = usage.checkAlert();
+  if (!alert) return;
+  store.addNotice("usage", alert);
+  core.emit("usage", alert);
+  await tellMe(alert);
+}
+
+
+export async function route(text, source, { confirmSend, item } = {}) {
+  const lower = text.trim().toLowerCase();
+  let m;
+  if ((m = text.trim().match(/^\/(?:ask|haiku)\s+([\s\S]+)/i))) {
+    working(item);
+    return haiku(m[1], source);
+  }
+  if (lower === "/haiku") {
+    setChatMode("haiku");
+    return commandReply(text, "💬 Now chatting with *Claude Haiku* — ask me anything. Type */pip* to go back to your task assistant.", source);
+  }
+  if (lower === "/pip") {
+    setChatMode("pip");
+    return commandReply(text, "🐱 Back to Pip, your task assistant.", source);
+  }
+  working(item);
+  const cmd = await command(text, { confirmSend });
+  if (cmd !== null) return commandReply(text, forDisplay(cmd), source);
+  const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
+  await usageCheck();
+  return reply;
+}
+
+export const HELP = `*Your assistant*
+Text me anything to do and I'll make tasks. Also:
+• "tell Sam I'm running late" → I draft it, you approve
+• "what did Mia say about the deposit" → I search your chats
+• "send me the lease pdf" → I find the file
+• "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
+• "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
+• "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
+• "shut down my laptop", "/run organise my downloads" → I ask for your *yes* first
+• "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" → a background job (after your yes)
+Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs*  */stop N*  */shutdown*  */restart*  */sleep*  */cancel*
+Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
+Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */tasks*  */drafts*  */memory*  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+
+// Your own commands. These never go to the AI, so only you can approve a draft.
+// `confirmed` is false for the terminal until you answer the y/n question.
+export async function command(text, { confirmSend } = {}) {
+  const lower = text.trim().toLowerCase();
+  let m;
+  if (lower === "/help") return HELP;
+  if (lower === "/usage") return usage.describe();
+  if (lower === "/doctor") return doctor();
+  if (lower === "/selftest") return selfTest();
+  if (FRESH_CHAT.test(lower)) {
+    const archived = startFreshChat(); // instant; learning is saved in the background
+    changed();
+    return `✨ Fresh chat!${archived ? " I'm saving what I learned to my notes in the background." : ""} Your tasks, drafts and memory are still here.`;
+  }
+  if (lower === "/tasks") return `*Open tasks*\n${store.taskListText(store.openTasks())}`;
+  if (lower === "/drafts") {
+    const pending = store.loadDrafts().drafts.filter((d) => d.status === "pending");
+    return pending.length ? pending.map((d) => `📝 #${d.id} to ${d.toName}: “${d.text}”`).join("\n") : "No drafts waiting.";
+  }
+  if ((m = lower.match(/^(?:\/search\s+|\?\s*)(.+)/))) return actions.search(m[1]); // instant, no AI
+  if ((m = text.trim().match(/^\/chat\s+(.+?)(?:\s+(\d{1,2}))?$/i))) return actions.readChat(m[1], m[2]); // live, no AI
+  if (lower === "/memory") {
+    const facts = store.loadMemory().facts;
+    return facts.length ? `🧠 *What I remember*\n${facts.map((f) => `#${f.id} ${f.text}`).join("\n")}\n(/forget N to remove)` : "🧠 I don't remember anything yet. Tell me things like “remember I work 9 to 6”.";
+  }
+  if ((m = lower.match(/^\/forget\s+#?(\d+)$/))) {
+    const [f] = store.forget([Number(m[1])]);
+    return f ? `🧠 Forgot: ${f.text}` : `⚠️ No memory #${m[1]}.`;
+  }
+  if ((m = lower.match(/^\/file\s+(.+)/))) return actions.findFile(m[1]);
+
+  // Laptop commands (typed by you). Safe ones run now; the rest ask for your yes.
+  if (lower === "/screenshot") return runLaptop("screenshot");
+  if (lower === "/status" || lower === "/battery") return runLaptop("status");
+  if (lower === "/lock") return runLaptop("lock");
+  if (/^(?:\/cancel|cancel\s+(?:the\s+)?(?:shutdown|restart))[\s.!]*$/.test(lower)) return runLaptop("cancel_shutdown");
+  if ((m = text.trim().match(/^\/pc\s+(.+)/i))) return runLaptop("find_file", m[1]);
+  if ((m = text.trim().match(/^\/doc\s+(.+)/i))) return runLaptop("search_text", m[1]); // text inside documents
+  if ((m = text.trim().match(/^\/get-pc\s+(.+)/i))) return runLaptop("send_file", m[1]);
+  if ((m = lower.match(/^\/(shutdown|restart|sleep)$/))) return laptopAction(m[1], null, { confirmSend });
+  if ((m = text.trim().match(/^\/open\s+(.+)/i))) return laptopAction("open", m[1], { confirmSend });
+  if ((m = text.trim().match(/^\/run\s+([\s\S]+)/i))) return laptopAction("task", m[1], { confirmSend });
+  if (lower === "/jobs") return listJobs();
+  if (lower === "/mail" || lower === "/mail now") return mailCheck(); // only when you ask
+  if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
+
+  // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
+  let waiting = store.getPending();
+  if (waiting?.type?.startsWith("confirm_") && Date.now() - (store.parseLocal(waiting.at)?.getTime() || 0) > PENDING_MAX_AGE) {
+    store.setPending(null); // too old: a late "yes" must not trigger anything
+    waiting = null;
+  }
+  if (waiting?.type === "confirm_laptop") {
+    if (/^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|yes please|confirm)[\s.!]*$/.test(lower)) {
+      store.setPending(null);
+      const items = waiting.items || [waiting];
+      const results = [];
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder }));
+      return results.join("\n\n");
+    }
+    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) {
+      store.setPending(null);
+      return "Okay, I didn't do that.";
+    }
+  }
+  if (waiting?.type === "confirm_send") {
+    if (/^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|send|send it|yes send it|yes please)[\s.!]*$/.test(lower)) {
+      store.setPending(null);
+      return (await sendDraftNow(waiting.draftId)).text;
+    }
+    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|dont send|no thanks)[\s.!]*$/.test(lower)) {
+      store.setPending(null);
+      return `Okay, draft #${waiting.draftId} was not sent.`;
+    }
+  }
+  // Plain-language approval typed by YOU ("send it", "yes send", "ok send the message") → your latest pending draft.
+  // Matched here in code, never by the AI, so only your own typed words can approve a draft.
+  if (/^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|go ahead|alright)[\s,.!]*)*(?:(?:pls|please)\s+)?(?:send|sent)(?:\s+(?:it|this|that|now|the\s+(?:draft|message|msg|text)))*(?:\s+(?:pls|please|now))*[\s.!]*$/.test(lower)) {
+    const pending = store.loadDrafts().drafts.filter((d) => d.status === "pending");
+    if (!pending.length) return "There's no draft waiting to be sent.";
+    if (pending.length > 1) {
+      return `Which one? ${pending.map((d) => `*send #${d.id}* (to ${d.toName}: “${d.text.slice(0, 40)}${d.text.length > 40 ? "…" : ""}”)`).join(" or ")}`;
+    }
+    const id = pending[0].id;
+    if (confirmSend && !(await confirmSend(store.getDraft(id)))) return `Okay, draft #${id} was not sent.`;
+    return (await sendDraftNow(id)).text;
+  }
+  if ((m = lower.match(/^\/?send\s+(?:draft\s+)?#?(\d+)$/))) {
+    const id = Number(m[1]);
+    if (confirmSend && !(await confirmSend(store.getDraft(id)))) return `Okay, draft #${id} was not sent.`;
+    return (await sendDraftNow(id)).text;
+  }
+  if ((m = lower.match(/^\/?discard\s+(?:draft\s+)?#?(\d+)$/))) {
+    const ok = store.finishDraft(Number(m[1]), "discarded");
+    changed();
+    return ok ? `🗑️ Discarded draft #${m[1]}.` : `⚠️ No draft #${m[1]}.`;
+  }
+  if ((m = lower.match(/^\/done\s+#?(\d+)$/))) {
+    const [t] = store.setDone([Number(m[1])], true);
+    changed();
+    return t ? `☑️ Done: #${t.id} ${t.title}` : `⚠️ No task #${m[1]}.`;
+  }
+  if ((m = lower.match(/^\/(?:del|delete)\s+#?(\d+)$/))) {
+    const [t] = store.deleteTasks([Number(m[1])]);
+    changed();
+    return t ? `🗑️ Removed: #${t.id} ${t.title}` : `⚠️ No task #${m[1]}.`;
+  }
+  return null;
+}
+
+// Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
+// (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop)\s|\?)/;
+export function isInstant(text) {
+  const lower = String(text).trim().toLowerCase();
+  return INSTANT.test(lower) || FRESH_CHAT.test(lower);
+}
+
+// Typed in the terminal. Commands run directly; anything else goes to Claude.
+export function ask(text, { confirmSend } = {}) {
+  if (isInstant(text)) return route(text, "terminal", { confirmSend });
+  const item = track(text, "terminal"); // visible on screen right away
+  return enqueue(() => route(text, "terminal", { confirmSend, item })).finally(() => untrack(item));
+}
+
+
+export function doctor() {
+  const s = usage.summary();
+  const claude = findClaude();
+  return [
+    "🩺 *Pip health check*",
+    `WhatsApp: ${status.whatsapp}${status.name ? ` as ${status.name}` : ""}`,
+    `My ids: ${[...myIds].join(", ") || "unknown"}`,
+    `Self-chat: ${ctx.selfChatId || "unknown"}`,
+    `Last message from your self-chat: ${health.lastSelfMessage || "none yet"}`,
+    `Last WhatsApp message seen: ${health.lastAnyMessage || "none yet"}`,
+    `Self-test: ${health.selfTest}`,
+    `Watchdog: ${health.watchdog || "all good"}${health.lastWatchdogCheck ? ` (last check ${health.lastWatchdogCheck})` : ""}`,
+    `Claude: ${useApi ? "API key" : claude ? `Claude Code (${claude})` : "Claude Code NOT FOUND"}`,
+    `Search index: ${index.count().toLocaleString()} messages${status.indexing ? ` (indexing ${status.indexing.done}/${status.indexing.total})` : ""}`,
+    `Plan usage (est.): session ~${Math.round(s.session.pct * 100)}%, week ~${Math.round(s.week.pct * 100)}%`,
+    `Chat mode: ${chatMode()}`,
+    `Gmail: only when you ask · ${status.mail || "not checked yet"}`,
+    `Laptop jobs running: ${status.jobsRunning || 0}`,
+  ].join("\n");
+}

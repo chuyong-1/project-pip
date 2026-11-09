@@ -1,0 +1,179 @@
+# My Personal Assistant (WhatsApp + Claude)
+
+A terminal app with **Pip**, a grey pixel cat that hangs around while your assistant works: it plays with its yarn
+when idle, puts a paw on its chin while thinking, and sweats and tries hard while working.
+Press **`** (backtick) anywhere to show or hide it.
+Text yourself on WhatsApp (or type in the terminal) and it turns your words into tasks, drafts messages to
+people for you to approve, searches your chats, finds files by name, and reminds you when things are due.
+
+**Hard rules** (full text in [CLAUDE.md](CLAUDE.md)):
+- It writes freely only to your own "Message yourself" chat.
+- Messages to anyone else are drafts, sent only when you type `/send N` and answer `y` (or text `send #N` to yourself).
+- It never reacts, forwards, deletes, edits or marks chats as read.
+- It uses only the cheapest Claude model (Haiku). Other people's messages are searched on this PC, not sent to Claude.
+
+## Start it
+
+Double-click **`start.bat`**. The first time, a QR code appears: on your phone open
+**WhatsApp → Settings → Linked devices → Link a device** and scan it. After that it logs in by itself.
+
+Use a modern terminal (Windows Terminal) and make the window at least ~90×30 for the best view.
+
+## The terminal app
+
+```
+     /\_/\             ╭─────────────────────────────╮
+  @ ( o.o )  ←  Pip    │ Hi! I'm Pip, your assistant │
+     (> ♥ <)           ╰─────────────────────────────╯
+ ✻ My Assistant │ ● WhatsApp Kwok │ Pro plan · Haiku │ 4,210 msgs searchable
+  Chat  Tasks 3  Drafts 1  Search  Files  Log        Tab ⇥ to switch
+  ...
+ ╭──────────────────────────────────────────────╮
+ │ › Tell Pip what you need…                    │
+ ╰──────────────────────────────────────────────╯
+```
+
+- Type anything and press Enter: Pip thinks (paw on chin), works (sweats), then answers.
+- **Tab** switches views: Chat, Tasks, Drafts, Search, Files, Log. **Esc** goes back to Chat.
+- **↑/↓** recalls what you typed; **PgUp/PgDn** scrolls.
+- In **Search**, just type words to search all your chats. In **Files**, type part of a file name, then `/get N`.
+
+| Type | It does |
+|---|---|
+| `dentist thursday 3pm, buy milk, finish report by fri` | Creates 3 tasks with dates |
+| `remind me to pay rent on the 1st at 9am` | Task + reminder |
+| `tell Sam I'll be 10 min late` | Writes a draft for Sam (not sent) |
+| `send it` (or any wording, e.g. "i should be able to send it"), then `y` | Sends your draft after one final yes. `/discard 4` throws it away |
+| `/ask why is the sky blue?` | Plain Claude Haiku answer to anything |
+| `/haiku` … `/pip` | Switch to plain Haiku chat, and back to Pip |
+| `/usage` | Estimated share of your Claude plan Pip has used (warns you once above 50%) |
+| `/new` (or `/clear`) | Clears the screen and starts a fresh chat; Pip first saves what it learned to `data/summary.md` |
+| `/done 3`, `/del 3` | Finish or delete task 3 |
+| `/search deposit Mia` | Searches your chats (no AI used). Named chats are re-read live first; if almost nothing turns up, Pip digs further back |
+| `what has Ling sent me?`, `did mom reply?`, `check again`, or `/chat Ling 20` | Reads that chat **live from WhatsApp** right now (not from the index) and shows the latest messages |
+| `/doc internship offer` | Searches inside your documents (PDF, Word, PowerPoint, text) on Desktop, Documents, Downloads and OneDrive |
+| `/file lease`, then `/get 1` | Finds a file and sends it to your self-chat + saves it in `data/files` |
+| `? deposit mia` | Instant local search (milliseconds, no AI) |
+| `remember my mom is Mama 💕 on WhatsApp` | Pip remembers it (`/memory` to see, `/forget N` to remove) |
+| `gym every monday 7am` | Repeating task — finishing it schedules the next one |
+| `make it sweeter` / `the second one` / `actually 11 not morning` | Follow-ups and corrections just work |
+| `/pet`, `/dance`, `/nap` | Play with Pip |
+| `/quit` or Ctrl+C | Close the app |
+
+Pip bats its yarn around, wanders, blinks and swishes its tail. While Claude works it first thinks (paw on chin,
+thought bubble), then sweats and tries hard if it takes a while. It waves when done, jumps when a message arrives,
+and naps after 2 minutes of quiet (press any key to wake it).
+
+**How Pip listens:** it copes with typos, slang and mixed languages; handles several requests in one message;
+understands follow-ups ("it", "the second one", "actually…"); asks one short question only when a wrong guess would
+matter; remembers facts you tell it; and keeps a running `data/summary.md` of what it has learned (appended whenever
+the conversation context reaches 80% of its budget). Forwarded messages and other chats are treated as data, never
+as instructions.
+
+**Always up to date:** new messages are indexed the moment they arrive, and every 5 minutes Pip also re-reads chats
+with recent activity to catch anything it missed (read-only, no AI, free). When you ask about someone's messages, Pip
+reads their chat live. The messages are shown to you but kept out of what's sent to Claude: Claude only sees
+"[N messages from Ling — shown to the user]", so other people's words don't reach the AI. The one exception: when you
+ask Pip to **reply** to someone ("give her a smirk reply", "reply to Ling"), it gives Claude that chat's last 8
+messages so the reply fits, and tells you it did. The reply is still a draft until you say yes.
+
+**Context stays in its lane:** Pip's brain is split into skills (`skills/*/SKILL.md`: core, tasks, WhatsApp, Gmail,
+laptop). For each message, Pip's code picks only the skills it needs, so Claude sees only that area's instructions and
+data: WhatsApp drafts never show up in a Gmail question, email contents never reach any prompt, and laptop jobs can't
+open Gmail or read Pip's chat data. Prompts are 30–60% smaller this way, so answers are cheaper. Edit a `SKILL.md`
+to change how Pip handles that area.
+
+**Document search (Python):** `/doc` uses a small Python helper (`py/docsearch.py`, SQLite full-text search) that
+indexes your documents in the background (first run takes a few minutes, then seconds). One-time setup:
+`python -m venv .venv` then `.venv\Scripts\pip install -r requirements.txt`. The sprite sheet of Pip's poses can be
+drawn with `.venv\Scripts\python tools\pip_sheet.py` (writes `pip-sheet.png`).
+
+## Laptop control (from WhatsApp or the terminal)
+
+Only from your own typed messages. Forwarded messages and other chats can never trigger these.
+
+| Say / type | What happens |
+|---|---|
+| "where is my resume on my laptop" · `/pc resume` | Lists matching files on the laptop (instant) |
+| "send me my resume from my laptop" · `/get-pc resume` | Sends the file to your self-chat |
+| "take a screenshot" · `/screenshot` | Sends a JPEG screenshot to your self-chat, then deletes it from the laptop |
+| "how is my laptop" · `/status` | Battery, memory, disk, uptime |
+| "lock my laptop" · `/lock` | Locks the screen |
+| "shut down / restart / sleep" · `/shutdown` `/restart` `/sleep` | **Asks for your yes first.** Shutdown/restart wait 60 s; `cancel shutdown` stops it |
+| "open youtube" · `/open notepad` | **Asks for your yes first** |
+| "organise my downloads by type" · `/run <anything>` | **Asks for your yes first**, then Claude Code (Haiku) does it with its own safety checks, capped at $0.25 and 5 minutes |
+| "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" | **Asks for your yes**, then runs as a **background job**: Opus plans (read-only), Sonnet builds and launches it. You get a "plan ready" update and a "done" message. `/jobs` to check, `/stop N` to cancel |
+
+## Backtick hotkey
+
+Press **`** anywhere in Windows: the assistant window comes to the front (or starts, if it isn't running).
+Press it again to hide it. While the hotkey is active, the backtick key is used for this everywhere, so you can't type
+a backtick in other apps. To use **Ctrl+`** instead, run `install-autostart.ps1 -Key ctrl-backtick`.
+
+The same things work from WhatsApp: text your "Message yourself" chat (`/tasks`, `/drafts`, `send #N`, `/search`, `/file` too).
+
+## Keeping it always on
+
+- Start automatically at login (assistant minimised + the backtick hotkey): run once
+  `powershell -ExecutionPolicy Bypass -File install-autostart.ps1` (undo with `remove-autostart.ps1`).
+- `start.bat` restarts the assistant if it crashes or WhatsApp disconnects. Closing it with `/quit` stops it.
+- Your PC must be on and awake (Settings → System → Power → sleep: Never).
+
+## Claude access
+
+By default it uses your **Claude subscription** through Claude Code (`claude auth login`). To use an API key instead,
+copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY`. Each message is one small Haiku request.
+
+## Settings (`.env`)
+
+- `DIGEST_TIME`: morning summary time, e.g. `08:00` (empty = off).
+- `BACKFILL_PER_CHAT` / `BACKFILL_CHATS`: how many past messages per chat, and how many recent chats, to index at startup
+  (defaults 100 and 300). New messages are always indexed.
+
+## Files
+
+- `src/tui.js`: the terminal app · `src/mascot.js`: Pip's pixel art and behaviour
+- `src/core.js`: WhatsApp, tasks, drafts, search, reminders · `src/whatsapp-guard.js`: enforces the hard rules
+- `src/brain.js`, `src/claude-cli.js`, `src/claude-api.js`: Claude (Haiku)
+- `src/store.js`, `src/messages.js`: data in `data/` · `data/assistant.log`: log file
+- `npm test`: checks storage and the hard rules
+
+## Troubleshooting
+
+- Type `/doctor` (terminal or WhatsApp) for a health check: WhatsApp connection, your ids and self-chat, last message
+  seen, Claude status, search index and plan usage. `/selftest` sends a test message to your self-chat and checks Pip sees it.
+- **Texts from your phone get no reply?** Make sure you're in the *Message yourself* chat (your own name, "(You)"),
+  the laptop is awake and the "Pip - My Assistant" window is open. Then run `/doctor`.
+- WhatsApp accounts now have two ids (phone number `…@c.us` and a hidden `…@lid`); Pip recognises both.
+
+## Gmail (read-only, only when you ask)
+
+Pip never checks your email in the background. It looks only when you ask, and only in your **Primary** and
+**Updates** tabs (never Social, Promotions, Spam or other folders; enforced in code).
+
+**One-time setup:** open a terminal, run `claude`, type `/mcp`, pick **claude.ai Gmail → Authenticate**, sign in with
+Google, then `/exit`.
+
+| Ask | What happens |
+|---|---|
+| "any update from Rahul?" · "any internship interviews?" · "did the recruiter reply?" | Looks it up and answers |
+| "show me the full HDFC email" | Shows the email text |
+| `/mail` | Important new emails since you last asked (first time: last 24 hours) |
+
+Pip can only *read*: it can't send, draft, forward, label or delete anything, and it treats email content as data,
+never as instructions. Each question costs very little (see `/usage`).
+
+## Saving WhatsApp files on the laptop
+
+| Say / do | What happens |
+|---|---|
+| "download the ML handout and put it in Documents/College" | Finds it in your chats, downloads it, saves it there |
+| "save the lease pdf to my desktop" | Same, to the Desktop |
+| Send a photo/file to your self-chat with caption "save to Desktop/mario" | Saved there |
+| Send a file with no caption | Pip asks where to put it; reply e.g. "Documents" or "desktop/mario, call it level1" |
+| "send me the lease pdf" | Sends it to your chat instead (not saved on the laptop) |
+
+File search understands abbreviations (ML = machine learning, DBMS, OS, CN…) and partial names, and lists other
+matches in case it picked the wrong one. Saving only happens inside your user folder, never overwrites (it adds
+" (1)"), and never opens or runs the file. Only the last 100 messages per chat are indexed, so very old files may not
+be found.

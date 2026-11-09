@@ -1,0 +1,280 @@
+import "dotenv/config";
+// Pip's engine entry point: starts WhatsApp, wires up events, timers and reminders.
+// HARD RULES (see CLAUDE.md): reads your chats into a private search index on this PC; writes freely only to your own
+// "Message yourself" chat; messages to anyone else are drafts sent only after you approve; cheapest Claude model only.
+import fs from "fs";
+import path from "path";
+import pkg from "whatsapp-web.js";
+import qrcode from "qrcode-terminal";
+import * as store from "./store.js";
+import * as index from "./messages.js";
+import { findClaude } from "./claude-cli.js";
+import { registerSelfChat } from "./whatsapp-guard.js";
+import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
+import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats } from "./wa.js";
+import { mediaName, saveFile } from "./files.js";
+import { runLaptop } from "./laptop-control.js";
+import * as docsearch from "./docsearch.js";
+import { startWatchdog } from "./watchdog.js";
+import { backupIfDue } from "./backup.js";
+import { think, route, HELP, isInstant, actions, forDisplay } from "./commands.js";
+
+// The engine's public API (used by the terminal app and the tests).
+export { core, status, FILES_DIR, FRESH_CHAT } from "./ctx.js";
+export { ask, actions, isInstant, chatMode } from "./commands.js";
+export { fetchFile, saveFile, resolveFolder } from "./files.js";
+
+let readyOnce = false;
+const { Client, LocalAuth } = pkg;
+const FILE_TYPES = new Set(["image", "video", "document", "audio", "ptt"]);
+async function receiveFile(msg) {
+  const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
+  const caption = forwarded ? "" : String(msg.body || msg._data?.caption || "").trim();
+  const media = await msg.downloadMedia();
+  if (!media?.data) return tellMe("⚠️ I couldn't download that file from WhatsApp.");
+  const name = mediaName(media, { filename: msg._data?.filename, type: msg.type, ts: msg.timestamp });
+  const dir = path.join(store.DATA_DIR, "inbox");
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `${Date.now()}_${name}`);
+  fs.writeFileSync(tmp, Buffer.from(media.data, "base64"));
+  const state = store.loadState();
+  if (state.attachment?.path && state.attachment.path !== tmp) fs.rmSync(state.attachment.path, { force: true });
+  state.attachment = { path: tmp, name, mimetype: media.mimetype, at: Date.now() };
+  store.saveState(state);
+  log(`Received a file from you: ${name}${caption ? ` (caption: ${caption})` : ""}`);
+  core.emit("incoming", caption || `📎 ${name}`);
+  if (!caption) {
+    return tellMe(`📥 Got *${name}*. Where should I save it? e.g. *Desktop/mario*, *Documents/College* or *Downloads*`);
+  }
+  const item = track(`📎 ${name} — ${caption}`, "whatsapp");
+  enqueue(async () => tellMe(await route(caption, "whatsapp", { item }))).finally(() => untrack(item));
+}
+
+
+// ---- reminders and daily summary: to your self-chat and the terminal ----
+
+async function tick() {
+  for (const t of store.takeDueReminders()) {
+    const text = `⏰ *Reminder*\n${store.describeTask(t)}${t.notes ? `\n_${t.notes}_` : ""}`;
+    store.addNotice("reminder", text);
+    core.emit("notice", text);
+    await tellMe(text);
+  }
+  if (/^\d{1,2}:\d{2}$/.test(DIGEST_TIME)) {
+    const now = new Date();
+    const today = store.formatLocal(now, false);
+    const [h, m] = DIGEST_TIME.split(":").map(Number);
+    const state = store.loadState();
+    if (state.lastDigest !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) {
+      state.lastDigest = today;
+      store.saveState(state);
+      const open = store.openTasks();
+      if (open.length) {
+        const text = `☀️ *Good morning! Your open tasks:*\n${store.taskListText(open)}`;
+        store.addNotice("digest", text);
+        core.emit("notice", text);
+        await tellMe(text);
+      }
+    }
+  }
+  changed();
+}
+
+// ---- start ----
+
+export function start() {
+  if (!useApi && !findClaude()) {
+    log("Claude Code isn't installed. Run: npm install -g @anthropic-ai/claude-code  then: claude auth login");
+  }
+
+  ctx.wa = new Client({
+    authStrategy: new LocalAuth({ dataPath: path.join(here, "..", ".wwebjs_auth") }),
+    puppeteer: { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] },
+  });
+
+  ctx.wa.on("qr", (qr) => {
+    status.whatsapp = "qr";
+    qrcode.generate(qr, { small: true }, (text) => {
+      status.qr = text;
+      changed();
+    });
+  });
+  ctx.wa.on("authenticated", () => {
+    status.qr = null;
+    log("Logged in to WhatsApp.");
+    changed();
+  });
+  ctx.wa.on("auth_failure", (m) => log("WhatsApp login failed:", m));
+  startWatchdog(); // restarts Pip by itself if WhatsApp gets stuck (see src/watchdog.js)
+
+  ctx.wa.on("ready", async () => {
+    ctx.myId = normId(ctx.wa.info.wid._serialized);
+    await learnMyIds();
+    status.whatsapp = "ready";
+    status.name = ctx.wa.info.pushname || ctx.myId;
+    status.qr = null;
+    log(`Connected to WhatsApp as ${status.name}. My ids: ${[...myIds].join(", ")}; self-chat: ${ctx.selfChatId}`);
+    changed();
+    if (readyOnce) return; // reconnects: don't redo the welcome or indexing
+    readyOnce = true;
+    const state = store.loadState();
+    if (!state.welcomed) {
+      state.welcomed = true;
+      store.saveState(state);
+      await tellMe(`I'm connected!\n${HELP}`);
+    }
+    // One-time self-test after an update: data/selftest.flag → check that Pip can see your self-chat.
+    const flag = path.join(store.DATA_DIR, "selftest.flag");
+    if (fs.existsSync(flag)) {
+      fs.rmSync(flag, { force: true });
+      setTimeout(() => selfTest().catch((e) => log("Self-test failed:", e?.message || e)), 5000);
+    }
+    // One-time media test: data/mediatest.flag → take a screenshot and send it to your self-chat.
+    const mediaFlag = path.join(store.DATA_DIR, "mediatest.flag");
+    if (fs.existsSync(mediaFlag)) {
+      fs.rmSync(mediaFlag, { force: true });
+      setTimeout(async () => log(`Media test: ${(await runLaptop("screenshot")).split("\n")[0]}`), 8000);
+    }
+    // One-time save test: data/savetest.flag containing "query|folder" → download that chat file into that folder.
+    const saveFlag = path.join(store.DATA_DIR, "savetest.flag");
+    if (fs.existsSync(saveFlag)) {
+      const [q, folder] = fs.readFileSync(saveFlag, "utf8").trim().split("|");
+      fs.rmSync(saveFlag, { force: true });
+      setTimeout(async () => log(`Save test: ${(await saveFile(q, folder)).replace(/\n/g, " ⏎ ")}`), 20000);
+    }
+    // One-time live-chat test: data/chattest.flag containing a chat name → read it live and log what came back.
+    const chatFlag = path.join(store.DATA_DIR, "chattest.flag");
+    if (fs.existsSync(chatFlag)) {
+      const name = fs.readFileSync(chatFlag, "utf8").trim();
+      fs.rmSync(chatFlag, { force: true });
+      setTimeout(async () => {
+        const t0 = Date.now();
+        const out = forDisplay(await actions.readChat(name, 5));
+        log(`Chat test (${Date.now() - t0} ms): ${out.replace(/\n/g, " ⏎ ").slice(0, 400)}`);
+        const t1 = Date.now();
+        const found = forDisplay(await actions.search(`${name} xyzzy-not-a-real-word`));
+        log(`Deep-search test (${Date.now() - t1} ms): ${found.split("\n")[0]}`);
+      }, 25000);
+    }
+    backfill(); // background; never delays your messages
+    docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
+  });
+
+  ctx.wa.on("disconnected", (reason) => {
+    status.whatsapp = "disconnected";
+    log("WhatsApp disconnected:", reason);
+    changed();
+    core.emit("fatal", `WhatsApp disconnected (${reason})`);
+  });
+
+  ctx.wa.on("message_create", async (msg) => {
+    if (!ctx.myId) return;
+    const chatId = chatIdOf(msg);
+    health.lastAnyMessage = new Date().toISOString();
+    if (msg.fromMe && selfTests.has((msg.body || "").trim())) {
+      selfTests.delete(msg.body.trim());
+      const ok = msg.fromMe && myIds.has(chatId);
+      health.selfTest = ok ? `passed (${chatId})` : `FAILED: self-chat message arrived in ${chatId}`;
+      log(`Self-test ${ok ? "passed" : "FAILED"}: message seen in chat ${chatId}`);
+      changed();
+      return;
+    }
+    if (sentByBot.has(msg.id._serialized)) return;
+    const body = (msg.body || "").trim();
+    if (body.startsWith(BOT_MARK)) return;
+
+    // Your "Message yourself" chat = a message you sent, in a chat whose id is one of YOUR ids.
+    const selfChat = Boolean(msg.fromMe && myIds.has(chatId));
+    if (!selfChat) {
+      index.add(
+        {
+          id: msg.id._serialized,
+          body: msg.body || msg._data?.caption || "",
+          t: msg.timestamp,
+          fromMe: msg.fromMe,
+          type: msg.type,
+          filename: msg._data?.filename,
+          mimetype: msg._data?.mimetype,
+          notifyName: msg._data?.notifyName,
+          author: msg.author,
+          hasMedia: msg.hasMedia,
+        },
+        index.chatInfo(chatId),
+      );
+      status.indexed = index.count();
+      changed();
+      return;
+    }
+
+    health.lastSelfMessage = new Date().toISOString();
+    if (FILE_TYPES.has(msg.type)) {
+      ctx.selfChatId = chatId;
+      registerSelfChat(chatId);
+      receiveFile(msg).catch((e) => log("Receiving a file failed:", e?.stack || e));
+      return;
+    }
+    if (msg.type !== "chat" || !body) return;
+    ctx.selfChatId = chatId; // reply where you wrote
+    registerSelfChat(chatId);
+    core.emit("incoming", body);
+    // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
+    // and the AI treats them as data only.
+    const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
+    const instant = !forwarded && isInstant(body);
+    const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
+    const job = async () => {
+      if (forwarded) working(item);
+      const reply = forwarded ? await think(body, "whatsapp", { forwarded: true }) : await route(body, "whatsapp", { item });
+      await tellMe(reply);
+    };
+    if (instant) job().catch((e) => log("Error:", e?.stack || e)); // no waiting behind Claude
+    else enqueue(job).finally(() => untrack(item));
+  });
+
+  setInterval(() => enqueue(tick), 30_000); // reminders only; Gmail is never checked in the background
+  // Daily safety copy of your tasks, drafts, memory and chat index (backups/, last 14 days), checked hourly.
+  const backup = () => {
+    try {
+      const dir = backupIfDue();
+      if (dir) log(`Backed up Pip's data to ${dir}`);
+    } catch (e) {
+      log("Backup failed:", e?.message || e);
+    }
+  };
+  setTimeout(backup, 60_000);
+  setInterval(backup, 60 * 60_000);
+  // Auto-update the chat search index: every 5 min, catch up on chats with new activity (read-only, no AI, free).
+  setInterval(() => syncActiveChats().catch((e) => log("Auto-update failed:", e?.message || e)), 5 * 60_000);
+
+  // Graceful restart for updates: data/restart.flag → restart only once Pip is idle (nothing being answered, no jobs).
+  setInterval(() => {
+    const flag = path.join(store.DATA_DIR, "restart.flag");
+    if (!fs.existsSync(flag)) return;
+    if (status.inflight.length || status.thinking || (status.jobsRunning || 0) || ctx.mailBusy) return; // wait — you're using it
+    fs.rmSync(flag, { force: true });
+    log("Restarting to load an update (Pip was idle).");
+    core.emit("fatal", "Restarting for an update…"); // start.bat brings Pip straight back
+  }, 2000);
+
+  // Old files you sent but never placed: clean up after a day.
+  try {
+    const att = store.loadState().attachment;
+    if (att && Date.now() - att.at > 24 * 3600 * 1000) {
+      fs.rmSync(att.path, { force: true });
+      const st = store.loadState();
+      delete st.attachment;
+      store.saveState(st);
+    }
+  } catch {}
+  log("Starting WhatsApp...");
+  ctx.wa.initialize().catch((e) => {
+    log("WhatsApp failed to start:", e?.stack || e);
+    core.emit("fatal", `WhatsApp failed to start: ${e.message}`);
+  });
+}
+
+export async function stop() {
+  try {
+    await ctx.wa?.destroy();
+  } catch {}
+}

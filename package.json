@@ -1,0 +1,31 @@
+{
+  "name": "my-personal-assistant",
+  "version": "1.0.0",
+  "description": "Always-on WhatsApp assistant that turns your texts into tasks using Claude",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test/store.test.js && node test/rules.test.js && node test/smart.test.js && node test/layout.test.js && node test/lanes.test.js && node test/watchdog.test.js",
+    "lint": "eslint src test tools",
+    "evals": "node test/evals.test.js",
+    "test:all": "npm run lint && npm test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.6.0",
+    "dotenv": "^18.0.9",
+    "ink": "^6.8.0",
+    "node-screenshots": "^0.2.8",
+    "qrcode-terminal": "^0.12.0",
+    "react": "^19.3.1",
+    "whatsapp-web.js": "^1.34.7"
+  },
+  "allowScripts": {
+    "puppeteer@24.38.0": true
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0",
+    "ink-testing-library": "^4.0.0"
+  }
+}

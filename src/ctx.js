@@ -1,0 +1,86 @@
+// Shared state and helpers for Pip's engine: events, status, the work queue, messages in flight.
+import path from "path";
+import { EventEmitter } from "events";
+import { fileURLToPath } from "url";
+import * as store from "./store.js";
+import * as index from "./messages.js";
+import { enforceRules } from "./whatsapp-guard.js";
+
+// HARD RULE: switch off every WhatsApp write method before anything else runs (see CLAUDE.md / whatsapp-guard.js).
+// Every engine module imports ctx.js first, so the guard is always on.
+enforceRules();
+
+export const ctx = { wa: null, myId: null, selfChatId: null, mailBusy: false };
+export const here = path.dirname(fileURLToPath(import.meta.url));
+export const FILES_DIR = path.join(store.DATA_DIR, "files");
+export const BOT_MARK = "🤖";
+export const DIGEST_TIME = (process.env.DIGEST_TIME ?? "08:00").trim();
+export const BACKFILL = Number(process.env.BACKFILL_PER_CHAT ?? 100);
+export const BACKFILL_CHATS = Number(process.env.BACKFILL_CHATS ?? 300);
+
+export const core = new EventEmitter();
+export const useApi = Boolean(process.env.ANTHROPIC_API_KEY);
+
+export const status = {
+  whatsapp: "starting", // starting | qr | ready | disconnected
+  name: null,
+  mode: useApi ? "API · Haiku" : "Pro plan · Haiku",
+  qr: null, // QR code drawn as text
+  indexed: index.load(),
+  indexing: null, // { done, total }
+  thinking: false,
+  chatMode: store.loadState().chatMode === "haiku" ? "haiku" : "pip",
+  inflight: [], // your messages that are waiting for / getting an answer: { id, text, source, ts, state }
+};
+
+export const changed = () => core.emit("update");
+export const log = (...args) => console.log(...args);
+
+export const myIds = new Set(); // every id that means "me": phone-number id and hidden LID
+export const sentByBot = new Set();
+export const selfTests = new Set();
+export const health = { lastSelfMessage: null, lastAnyMessage: null, lastReplyError: null, selfTest: "not run" };
+
+// "7616…:12@lid" → "7616…@lid" (drop the device part)
+export const normId = (id) => String(id || "").replace(/:\d+(?=@)/, "");
+export const chatIdOf = (msg) => {
+  const remote = typeof msg.id?.remote === "object" ? msg.id.remote?._serialized : msg.id?.remote;
+  return normId(remote || (msg.fromMe ? msg.to : msg.from));
+};
+
+// Fresh-chat phrases: "/new", "/clear", "clear my screen", "new chat", "start fresh"…
+export const FRESH_CHAT = /^(?:\/new|\/clear|(?:please\s+)?clear(?:\s+(?:the|my|this))?\s+(?:screen|chat|terminal|history)|new\s+chat|start\s+(?:a\s+)?(?:fresh|new|over)(?:\s+chat)?|fresh\s+(?:start|chat))[\s.!]*$/;
+export const PENDING_MAX_AGE = 10 * 60 * 1000; // a yes/no question expires after 10 minutes
+
+// One job at a time, in order.
+let queue = Promise.resolve();
+export function enqueue(job) {
+  const run = queue.then(job);
+  queue = run.catch((e) => log("Error:", e?.stack || e));
+  return run;
+}
+
+// ---- messages in flight: shown on screen the moment you send them, until the answer arrives ----
+
+let inflightSeq = 0;
+export function track(text, source) {
+  const item = { id: ++inflightSeq, text, source, ts: Date.now(), state: "queued" };
+  status.inflight.push(item);
+  changed();
+  return item;
+}
+export function untrack(item) {
+  if (!item) return;
+  status.inflight = status.inflight.filter((x) => x !== item);
+  changed();
+}
+export function working(item) {
+  if (item) item.state = "thinking";
+  changed();
+}
+
+// Command replies aren't part of the AI conversation history, so tell the screen about them directly.
+export function commandReply(text, reply, source) {
+  core.emit("command", { you: text, reply, source, ts: Date.now() });
+  return reply;
+}

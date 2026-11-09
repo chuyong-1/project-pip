@@ -1,0 +1,17 @@
+# Dependencies (reinstall with: npm install, and the .venv steps in README)
+node_modules/
+.venv/
+__pycache__/
+
+# Private: secrets, WhatsApp login, your data and its backups — never in git
+.env
+data/
+backups/
+.wwebjs_auth/
+.wwebjs_cache/
+*.log
+
+# Generated previews of Pip's sprite (rebuild with the tools/ scripts)
+tools/pip-preview.html
+tools/pip-poses.json
+tools/pip-sheet.png
