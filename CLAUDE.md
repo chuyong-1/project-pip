@@ -63,6 +63,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 
 - Never kill the running process while the owner may be using it. Create `data/restart.flag`: Pip restarts itself as
   soon as it's idle (nothing being answered, no jobs), and `start.bat` brings it straight back.
+- The WhatsApp watchdog (`src/watchdog.js`) uses the same flag; keep its 3-restarts-in-30-minutes limit.
+- After changing a skill or `src/brain.js`, run `npm test` and `npm run evals` (real mistakes, against Haiku), and
+  commit to git. Never commit `data/`, `backups/`, `.env` or `.wwebjs_auth/`.
 
 ## 2c. Gmail (approved by the owner on 2026-11-09)
 

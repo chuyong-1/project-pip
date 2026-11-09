@@ -145,6 +145,20 @@ copy `.env.example` to `.env` and fill in `ANTHROPIC_API_KEY`. Each message is o
 - **Texts from your phone get no reply?** Make sure you're in the *Message yourself* chat (your own name, "(You)"),
   the laptop is awake and the "Pip - My Assistant" window is open. Then run `/doctor`.
 - WhatsApp accounts now have two ids (phone number `…@c.us` and a hidden `…@lid`); Pip recognises both.
+- **Self-healing:** a watchdog restarts Pip by itself (once it's idle) if WhatsApp logs in but never gets ready, never
+  starts, or stops answering. It gives up after 3 restarts in 30 minutes so it can't loop; `/doctor` shows its status.
+  A failed Claude call is retried once automatically.
+- **Backups:** every day Pip copies your tasks, drafts, memory, notes and chat index to `backups/<date>/` (last 14
+  days kept). To restore, close Pip and copy the files from a backup folder back into `data/`.
+- **Code history:** the folder is a git repository (your data, `.env` and WhatsApp login are excluded). After a bad
+  change, `git log` shows the history and `git checkout -- <file>` undoes uncommitted edits.
+
+## Checking reply quality
+
+`npm run evals` replays real mistakes Pip once made (mixed-up owners in a reply, rebuilding a game instead of running
+it, re-creating a folder, saying "sent" before your yes…) against Claude Haiku and checks each one. Run it after
+editing a skill. Replies to a chat are also proofread by a second quick Haiku pass before you see them (right person,
+right owner, nothing invented).
 
 ## Gmail (read-only, only when you ask)
 
