@@ -16,6 +16,7 @@ import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyM
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 import { answerReminder, isReminderReply } from "./reminders.js";
+import { watchDelivery } from "./delivery.js";
 import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
@@ -271,9 +272,13 @@ export async function sendDraftNow(id) {
   const approved = store.approveDraft(id);
   if (!approved) return { ok: false, text: `⚠️ Draft #${id} isn't waiting to be sent.` };
   try {
-    await sendApprovedDraft(ctx.wa, approved);
+    const msg = await sendApprovedDraft(ctx.wa, approved);
     store.finishDraft(id, "sent");
-    return { ok: true, text: `📤 Sent draft #${id} to ${approved.toName}.` };
+    // Proof it went (src/delivery.js): the exact text, and WhatsApp's ✓✓ if it reaches their phone within a few
+    // seconds; otherwise you're told when it does (or after 2 minutes, that it hasn't yet).
+    const delivered = await watchDelivery(msg?.id?._serialized, { draftId: id, toName: approved.toName, ack: msg?.ack ?? 0 });
+    const tick = delivered ? `✓✓ delivered ${store.formatLocal(new Date()).slice(11)}` : "✓ sent, I'll tell you when it's delivered";
+    return { ok: true, text: `📤 Sent draft #${id} to *${approved.toName}* (${tick}):\n“${approved.text}”` };
   } catch (e) {
     store.finishDraft(id, "failed", e.message);
     return { ok: false, text: `⚠️ Draft #${id} failed to send: ${e.message}` };

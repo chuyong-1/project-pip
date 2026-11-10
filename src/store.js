@@ -491,6 +491,16 @@ export function approveDraft(id) {
   return d;
 }
 
+// WhatsApp's ✓✓: the sent draft reached their phone (src/delivery.js).
+export function markDelivered(id, at) {
+  const db = loadDrafts();
+  const d = db.drafts.find((x) => x.id === id);
+  if (!d) return null;
+  d.delivered = at;
+  saveDrafts(db);
+  return d;
+}
+
 export function finishDraft(id, status, error = null) {
   const db = loadDrafts();
   const d = db.drafts.find((x) => x.id === id);

@@ -22,6 +22,8 @@ import { backupIfDue } from "./backup.js";
 import { buildMorning } from "./morning.js";
 import { noteReminder, tomorrowText, REMINDER_HINT } from "./reminders.js";
 import { getPick, extOf } from "./picks.js";
+import { initDelivery, onAck } from "./delivery.js";
+import { shouldWarnDown, showPopup, downText } from "./popup.js";
 import { warmUp } from "./brain.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
@@ -169,6 +171,34 @@ export function start() {
   });
   ctx.wa.on("auth_failure", (m) => log("WhatsApp login failed:", m));
   startWatchdog(); // restarts Pip by itself if WhatsApp gets stuck (see src/watchdog.js)
+
+  // Proof a sent draft arrived (src/delivery.js): WhatsApp's own ticks, only read.
+  initDelivery({
+    tell: (text) => {
+      store.addNotice("delivery", text);
+      core.emit("notice", text);
+      return tellMe(text);
+    },
+  });
+  ctx.wa.on("message_ack", (msg, ack) => onAck(msg?.id?._serialized, ack));
+
+  // WhatsApp down 15+ minutes (or never connected since Pip started): a pop-up on the laptop (src/popup.js),
+  // because Pip can't tell you on WhatsApp. Once per outage, at most once an hour.
+  const waDown = { downSince: startedAt, warnedThisOutage: false, lastWarnAt: 0 };
+  setInterval(() => {
+    if (status.whatsapp === "ready") {
+      waDown.downSince = null;
+      waDown.warnedThisOutage = false;
+      return;
+    }
+    waDown.downSince ??= Date.now();
+    if (!shouldWarnDown({ whatsapp: status.whatsapp, ...waDown })) return;
+    waDown.warnedThisOutage = true;
+    waDown.lastWarnAt = Date.now();
+    const minutes = Math.round((Date.now() - waDown.downSince) / 60_000);
+    log(`WhatsApp has been ${status.whatsapp} for ${minutes} min: showing a laptop notification.`);
+    showPopup("Pip: WhatsApp is down", downText(status.whatsapp, minutes));
+  }, 60_000);
 
   ctx.wa.on("ready", async () => {
     ctx.myId = normId(ctx.wa.info.wid._serialized);
