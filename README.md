@@ -287,7 +287,7 @@ Copy `.env.example` to `.env` (all optional).
 | Setting | What it does |
 |---|---|
 | `ANTHROPIC_API_KEY` | Use an API key instead of your Claude plan |
-| `DIGEST_TIME` | Morning summary time, e.g. `08:00` (empty = off) |
+| `DIGEST_TIME` | Morning message time, e.g. `08:00` (empty = off). Comes every day: today's and overdue tasks, unsent drafts, laptop jobs and a "Pip is OK" line |
 | `BACKFILL_PER_CHAT` · `BACKFILL_CHATS` | How much chat history to index at start (defaults 100 and 300) |
 | `LAPTOP_PROGRESS_MIN` | Minutes between job updates in your chat (default 2) |
 | `PIP_WARM_SETS` | Waiting Claudes besides general chat: 2 (default), 1 or 0 (~250 MB each) |

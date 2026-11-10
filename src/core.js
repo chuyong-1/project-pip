@@ -19,6 +19,7 @@ import { runLaptop, interruptedJobs } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
+import { buildMorning } from "./morning.js";
 import { warmUp } from "./brain.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
@@ -68,16 +69,17 @@ async function tick() {
     const today = store.formatLocal(now, false);
     const [h, m] = DIGEST_TIME.split(":").map(Number);
     const state = store.loadState();
-    if (state.lastDigest !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) {
+    const late = now.getHours() * 60 + now.getMinutes() - (h * 60 + m); // minutes past the morning-message time
+    // WhatsApp still connecting (e.g. the laptop just woke up)? Wait up to 30 minutes for it, so the message isn't
+    // built while it would only say "WhatsApp is starting"; after that it's made anyway and kept until WhatsApp is back.
+    if (state.lastDigest !== today && late >= 0 && (status.whatsapp === "ready" || late >= 30)) {
       state.lastDigest = today;
       store.saveState(state);
-      const open = store.openTasks();
-      if (open.length) {
-        const text = `☀️ *Good morning! Your open tasks:*\n${store.taskListText(open)}`;
-        store.addNotice("digest", text);
-        core.emit("notice", text);
-        await tellMe(text, { keep: "digest" });
-      }
+      // Every day, even with nothing on your list (src/morning.js): silence never looks like Pip being broken.
+      const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "" });
+      store.addNotice("digest", text);
+      core.emit("notice", text);
+      await tellMe(text, { keep: "digest" });
     }
   }
   changed();
