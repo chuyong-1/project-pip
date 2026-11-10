@@ -15,6 +15,7 @@ import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback } from "./learning.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
+import { answerReminder, isReminderReply } from "./reminders.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
 import { privateBlock, forDisplay, forAi } from "./private.js";
@@ -544,6 +545,13 @@ export async function command(text, { confirmSend } = {}) {
   if (lower === "/mail" || lower === "/mail now") return mailCheck(); // only when you ask
   if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
 
+  // "10m", "1h", "tmrw" or "done" within an hour of a reminder: that task, by code (src/reminders.js).
+  const reminderReply = answerReminder(text);
+  if (reminderReply) {
+    changed();
+    return reminderReply;
+  }
+
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
   // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
   // Once one is answered, the next question waiting its turn (store.askPending) is asked.
@@ -615,7 +623,7 @@ export function isInstant(text) {
 // reply?", "check whatsapp", "battery?", a screenshot, "remind me in 10 min…"), which code answers without AI. Not
 // while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
 export function skipsQueue(text) {
-  if (isInstant(text)) return true;
+  if (isInstant(text) || isReminderReply(text)) return true;
   return chatMode() !== "haiku" && !store.isConfirm(store.getPending()) && parseFast(text) !== null;
 }
 

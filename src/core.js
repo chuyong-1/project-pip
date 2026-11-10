@@ -10,7 +10,7 @@ import * as store from "./store.js";
 import * as index from "./messages.js";
 import { findClaude } from "./claude-cli.js";
 import { registerSelfChat } from "./whatsapp-guard.js";
-import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
+import { ctx, here, BOT_MARK, DIGEST_TIME, TOMORROW_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
 import { tellMe, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
@@ -20,6 +20,7 @@ import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
 import { buildMorning } from "./morning.js";
+import { noteReminder, tomorrowText, REMINDER_HINT } from "./reminders.js";
 import { warmUp } from "./brain.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
@@ -59,10 +60,11 @@ async function tick() {
   // Anything that couldn't go out earlier (WhatsApp was reconnecting) goes first, marked late.
   await deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e));
   for (const t of store.takeDueReminders()) {
-    const text = `⏰ *Reminder*\n${store.describeTask(t)}${t.notes ? `\n_${t.notes}_` : ""}`;
+    const text = `⏰ *Reminder*\n${store.describeTask(t)}${t.notes ? `\n_${t.notes}_` : ""}\n${REMINDER_HINT}`;
     store.addNotice("reminder", text);
     core.emit("notice", text);
-    await tellMe(text, { keep: "reminder" });
+    noteReminder([t.id]); // "10m", "tmrw" or "done" in the next hour act on this task (src/reminders.js)
+    await tellMe(text, { keep: "reminder", meta: { taskIds: [t.id] } });
   }
   if (/^\d{1,2}:\d{2}$/.test(DIGEST_TIME)) {
     const now = new Date();
@@ -80,6 +82,24 @@ async function tick() {
       store.addNotice("digest", text);
       core.emit("notice", text);
       await tellMe(text, { keep: "digest" });
+    }
+  }
+  // 9 pm: what's on tomorrow (only if something is). Sent while WhatsApp is connected that evening, not kept for
+  // later: by the next morning the morning message covers it.
+  if (/^\d{1,2}:\d{2}$/.test(TOMORROW_TIME) && status.whatsapp === "ready") {
+    const now = new Date();
+    const today = store.formatLocal(now, false);
+    const [h, m] = TOMORROW_TIME.split(":").map(Number);
+    const state = store.loadState();
+    if (state.lastTomorrow !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) {
+      state.lastTomorrow = today;
+      store.saveState(state);
+      const text = tomorrowText(now);
+      if (text) {
+        store.addNotice("tomorrow", text);
+        core.emit("notice", text);
+        await tellMe(text);
+      }
     }
   }
   changed();

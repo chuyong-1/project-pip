@@ -10,7 +10,7 @@ import { ctx, BOT_MARK, BACKFILL, BACKFILL_CHATS, status, changed, log, myIds, s
 
 // Returns true when the message went out. keep: "reminder" / "digest" / "job" — if it can't go out now (WhatsApp
 // reconnecting or still starting, or the send failed), it waits in the outbox and goes out late (src/outbox.js).
-export async function tellMe(text, { keep = null } = {}) {
+export async function tellMe(text, { keep = null, meta = null } = {}) {
   if (status.whatsapp === "ready") {
     try {
       const msg = await sendToSelf(ctx.wa, ctx.selfChatId || ctx.myId, `${BOT_MARK} ${text}`);
@@ -24,7 +24,7 @@ export async function tellMe(text, { keep = null } = {}) {
     }
   }
   if (keep) {
-    store.addOutbox(keep, text);
+    store.addOutbox(keep, text, Date.now(), meta);
     log(`Kept a ${keep} message for later: WhatsApp is ${status.whatsapp === "ready" ? "connected but the send failed" : status.whatsapp}.`);
   }
   return false;

@@ -5,6 +5,7 @@
 // Only ever writes to your own self-chat (CLAUDE.md rule 1). Nothing in here is run as a command: it is Pip's own text.
 import * as store from "./store.js";
 import { log } from "./ctx.js";
+import { noteReminder } from "./reminders.js";
 
 const MAX_AGE_MS = 3 * 24 * 3600_000; // older than 3 days: no longer useful, dropped
 const LATE_AFTER_MS = 60_000; // under a minute late isn't worth a note
@@ -39,6 +40,8 @@ export async function flushOutbox(send, now = Date.now()) {
         break;
       }
       sent++;
+      // A late reminder: "10m", "tmrw" or "done" count from when you actually got it.
+      if (item.meta?.taskIds?.length) noteReminder(item.meta.taskIds, now);
     }
     if (sent) log(`Outbox: delivered ${sent} message(s) that couldn't go out earlier.`);
     return sent;

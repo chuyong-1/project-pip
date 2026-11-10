@@ -422,8 +422,8 @@ export function loadOutbox() {
   return readJson("outbox.json", []);
 }
 
-export function addOutbox(kind, text, at = Date.now()) {
-  writeJson("outbox.json", [...loadOutbox(), { kind, text, at }].slice(-OUTBOX_MAX));
+export function addOutbox(kind, text, at = Date.now(), meta = null) {
+  writeJson("outbox.json", [...loadOutbox(), { kind, text, at, ...(meta ? { meta } : {}) }].slice(-OUTBOX_MAX));
 }
 
 // Takes everything out (so two deliveries can't send the same message twice).

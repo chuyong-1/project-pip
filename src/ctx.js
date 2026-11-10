@@ -15,6 +15,7 @@ export const here = path.dirname(fileURLToPath(import.meta.url));
 export const FILES_DIR = path.join(store.DATA_DIR, "files");
 export const BOT_MARK = "🤖";
 export const DIGEST_TIME = (process.env.DIGEST_TIME ?? "08:00").trim();
+export const TOMORROW_TIME = (process.env.TOMORROW_TIME ?? "21:00").trim(); // the 9 pm "tomorrow" list (empty = off)
 export const BACKFILL = Number(process.env.BACKFILL_PER_CHAT ?? 100);
 export const BACKFILL_CHATS = Number(process.env.BACKFILL_CHATS ?? 300);
 
