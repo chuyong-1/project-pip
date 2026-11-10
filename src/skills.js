@@ -44,6 +44,10 @@ const REFERS_BACK = /\b(?:it|that|this|those|them|her|him|she|he|again|also|same
 
 const POINTS_AT_THING = /\b(?:it|that|this|there|the (?:same )?(?:session|project|folder|app|game|file|code|repo|site|page|one))\b/i;
 
+// Asking for a file: "send me…", "pull up…", "get me…", "find my…", "where is my…", Hinglish "bhejo", "nikalo".
+// Not "send it" / "send #3" (those are drafts) and not "send Ling…" (a message to someone).
+const FILE_ASK = /\b(?:send me|sned me|snd me|pull(?:\s+up)?|get me|fetch(?: me)?|find(?: me)? (?:my|the)|give me (?:my|the)|where(?:'s| is| are) (?:my|the)|(?:open|show me) (?:my|the) \S+ (?:pdf|file|doc|notes|handout|ppt)|bhej(?:o|do)|nikalo|dhoond?o)\b/i;
+
 // Which skills does this message need?
 //   hints.chatNamed — the message names one of the user's WhatsApp chats
 //   hints.pendingLane — the skill of the question Pip is waiting on ("Send draft #3?" → whatsapp)
@@ -53,6 +57,15 @@ export function pickLanes(text, hints = {}) {
   const t = String(text || "");
   const lanes = new Set(LANES.filter((n) => SKILLS[n].triggers?.test(t)));
   if (hints.chatNamed || hints.replyTo || hints.attachment) lanes.add("whatsapp");
+  // "send me my rrsume" / "pull up machine learning": a file that could be on the laptop OR in a chat. Load both at
+  // once: when only one was loaded, Claude asked for the other and a second call added ~4-5 s (traces, 2026-11-10).
+  // "from whatsapp" / "from my laptop" says which.
+  if (FILE_ASK.test(t)) {
+    const fromWa = /\b(?:from|in|on)\s+(?:my\s+)?(?:whats\s?app|wa|chats?|the group)\b/i.test(t);
+    const fromPc = /\b(?:from|in|on)\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|desktop|downloads|documents)\b/i.test(t);
+    if (!fromPc) lanes.add("whatsapp");
+    if (!fromWa) lanes.add("laptop");
+  }
   // A follow-up with no topic of its own ("make it shorter", "send that", "yes", "run it again") stays in the area
   // that just did something. A message with its own topic never drags in the last one (no snowballing).
   const words = t.trim().split(/\s+/).filter(Boolean).length;

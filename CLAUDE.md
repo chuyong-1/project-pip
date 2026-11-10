@@ -92,7 +92,16 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 
 - Never kill the running process while the owner may be using it. Create `data/restart.flag`: Pip restarts itself as
   soon as it's idle (nothing being answered, no jobs), and `start.bat` brings it straight back.
-- The WhatsApp watchdog (`src/watchdog.js`) uses the same flag; keep its 3-restarts-in-30-minutes limit.
+- The WhatsApp watchdog (`src/watchdog.js`) uses the same flag; keep its 3-restarts-in-30-minutes limit. It also
+  restarts when WhatsApp's page closes under Pip ("detached Frame", `PAGE_GONE`).
+- **Pip always comes back (owner's choice on 2026-11-10: "Always come back").** Pip writes `data/heartbeat.json`
+  every 30 s (`src/uptime.js`). The "Pip keep-alive" scheduled task (`install-keepalive.ps1`, removed by
+  `remove-autostart.ps1`) runs `keepalive.ps1` every 3 minutes: it starts Pip if it isn't running (even after its
+  window was closed; at most 4 starts an hour) and ends Pip only when its heartbeat is over 10 minutes old on two
+  checks in a row (frozen; checks right after the laptop slept don't count), and only the process in `data/pip.lock`
+  that is node running `src\index.js`. Only `/quit` or Ctrl+C twice in Pip's screen stops Pip for real
+  (`data/stopped.flag`, cleared when Pip starts again). When Pip comes back after 3+ minutes off, it tells the owner
+  for how long and lists what they typed meanwhile, **without running it** (a late "yes" must not fire by itself).
 - After changing a skill or `src/brain.js`, run `npm test` and `npm run evals` (real mistakes, against Haiku), and
   commit to git. Never commit `data/`, `backups/`, `.env` or `.wwebjs_auth/`.
 

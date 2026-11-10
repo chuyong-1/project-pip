@@ -8,6 +8,7 @@ import { core, status, ask, fetchFile, start, stop, FILES_DIR, FRESH_CHAT } from
 import { lines as logLines } from "./console-capture.js";
 import * as pip from "./mascot.js";
 import * as usage from "./usage.js";
+import { noteExit } from "./uptime.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
@@ -278,6 +279,7 @@ export function App() {
   const pipRef = useRef(pip.createPip());
   const dataRef = useRef(null);
   const typingRef = useRef(0);
+  const ctrlCRef = useRef(0); // first Ctrl+C press (quit needs two)
 
   const reload = () => {
     const state = store.loadState();
@@ -303,6 +305,7 @@ export function App() {
       if (!on) pip.react(P, "happy", 1600, "Done!");
     };
     const onFatal = (why) => {
+      noteExit(String(why || "I restarted"));
       pip.say(P, why, 5000);
       setTimeout(async () => {
         await stop();
@@ -385,7 +388,9 @@ export function App() {
     setTimeout(() => setFlash((f) => (f === text ? null : f)), 4000);
   };
 
+  // Quitting on purpose: Pip stays off until you start it again (keepalive.ps1 leaves it alone).
   async function quit() {
+    noteExit("you quit", { stopped: true });
     say("Bye for now! 👋", 2000);
     await stop();
     exit();
@@ -484,7 +489,12 @@ export function App() {
 
   useInput((ch, key) => {
     pip.poke(P);
-    if (key.ctrl && ch === "c") return quit();
+    // Ctrl+C twice to quit: once is easy to press by accident (e.g. copying text), and Pip should stay on.
+    if (key.ctrl && ch === "c") {
+      if (Date.now() - (ctrlCRef.current || 0) < 3000) return quit();
+      ctrlCRef.current = Date.now();
+      return note("Press Ctrl+C again to quit Pip (it stays off until you start it). Or type /quit.");
+    }
 
     if (confirm) {
       if (ch?.toLowerCase() === "y") {

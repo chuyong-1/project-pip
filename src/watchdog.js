@@ -32,6 +32,14 @@ export function requestRestart(why) {
   return true;
 }
 
+// WhatsApp's hidden page reloaded or closed under Pip ("Attempted to use detached Frame", seen 2026-11-10 just before
+// Pip went quiet). Nothing on that page works any more, so restart (once Pip is idle) instead of carrying on broken.
+export const PAGE_GONE = /detached Frame|Execution context was destroyed|Target closed|Session closed|Protocol error.*(?:closed|detached)/i;
+export function noteWhatsAppError(e) {
+  if (!PAGE_GONE.test(String(e?.message || e))) return false;
+  return requestRestart("WhatsApp's page closed under me");
+}
+
 const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise((r) => setTimeout(() => r(fallback), ms))]);
 
 export function startWatchdog() {
@@ -57,6 +65,7 @@ export function startWatchdog() {
     const state = await withTimeout(ctx.wa.getState().catch((e) => `error: ${e?.message || e}`), 20_000 / FAST, "no answer");
     health.lastWatchdogCheck = `${new Date().toTimeString().slice(0, 5)} ${state}`;
     if (state === "CONNECTED") return void (fails = 0);
+    if (PAGE_GONE.test(String(state))) return void (requested = requestRestart("WhatsApp's page closed under me"));
     if (state === "CONFLICT") return log("Watchdog: WhatsApp is open in another browser, so this one is paused. Close the other one."); // not stuck: don't steal it back
     fails++;
     log(`Watchdog: WhatsApp health check ${fails}/2 failed (${state}).`);

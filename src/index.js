@@ -26,6 +26,7 @@ if (other) {
   runTui();
 } else {
   const { start, core } = await import("./core.js");
-  core.on("fatal", () => process.exit(1)); // start.bat restarts the assistant
+  const { noteExit } = await import("./uptime.js");
+  core.on("fatal", (why) => (noteExit(String(why || "I restarted")), process.exit(1))); // start.bat restarts the assistant
   start();
 }

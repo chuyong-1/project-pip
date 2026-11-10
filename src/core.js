@@ -11,14 +11,15 @@ import * as index from "./messages.js";
 import { findClaude } from "./claude-cli.js";
 import { registerSelfChat } from "./whatsapp-guard.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
-import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats } from "./wa.js";
+import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages } from "./wa.js";
+import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
 import { runLaptop, interruptedJobs } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
-import { startWatchdog } from "./watchdog.js";
+import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
 import { warmUp } from "./brain.js";
-import { think, route, HELP, isInstant, actions, forDisplay } from "./commands.js";
+import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
 // The engine's public API (used by the terminal app and the tests).
 export { core, status, FILES_DIR, FRESH_CHAT } from "./ctx.js";
@@ -83,7 +84,25 @@ async function tick() {
 
 // ---- start ----
 
+// Was Pip off before this start? Then, once WhatsApp is ready, say for how long and list what you typed meanwhile.
+async function tellDowntime(down, startedAt) {
+  let missed = [];
+  try {
+    const raws = await readChatMessages(ctx.selfChatId || ctx.myId, 40);
+    missed = raws
+      .filter((r) => r.fromMe && r.type === "chat" && r.body && !r.body.startsWith(BOT_MARK) && !selfTests.has(r.body.trim()) && r.t * 1000 > down.from && r.t * 1000 < startedAt)
+      .map((r) => r.body.trim());
+  } catch (e) {
+    log("Couldn't check what you sent while I was off:", e?.message || e);
+  }
+  log(`Was off ${Math.round((down.to - down.from) / 60000)} min (${down.why}); ${missed.length} message(s) from you meanwhile.`);
+  await tellMe(describeDowntime(down, missed));
+}
+
 export function start() {
+  const startedAt = Date.now();
+  const down = previousDowntime(startedAt);
+  startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
   if (!useApi && !findClaude()) {
     log("Claude Code isn't installed. Run: npm install -g @anthropic-ai/claude-code  then: claude auth login");
   }
@@ -162,6 +181,7 @@ export function start() {
       const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
       setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`), 4000);
     }
+    if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
     backfill(); // background; never delays your messages
     docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
     warmUp(); // a Claude waits ready for your next message (~1.5 s faster replies)
@@ -228,11 +248,11 @@ export function start() {
     // and the AI treats them as data only.
     const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
     if (!forwarded) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
-    const instant = !forwarded && isInstant(body);
+    const instant = !forwarded && skipsQueue(body); // commands and quick lookups don't wait behind Claude
     const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
     const job = async () => {
       if (forwarded) working(item);
-      const reply = forwarded ? await think(body, "whatsapp", { forwarded: true }) : await route(body, "whatsapp", { item });
+      const reply = forwarded ? await think(body, "whatsapp", { forwarded: true }) : await route(body, "whatsapp", { item, quick: instant });
       await tellMe(reply);
     };
     if (instant) job().catch((e) => log("Error:", e?.stack || e)); // no waiting behind Claude
@@ -252,7 +272,7 @@ export function start() {
   setTimeout(backup, 60_000);
   setInterval(backup, 60 * 60_000);
   // Auto-update the chat search index: every 5 min, catch up on chats with new activity (read-only, no AI, free).
-  setInterval(() => syncActiveChats().catch((e) => log("Auto-update failed:", e?.message || e)), 5 * 60_000);
+  setInterval(() => syncActiveChats().catch((e) => (log("Auto-update failed:", e?.message || e), noteWhatsAppError(e))), 5 * 60_000);
 
   // Graceful restart for updates: data/restart.flag → restart only once Pip is idle (nothing being answered, no jobs).
   setInterval(() => {

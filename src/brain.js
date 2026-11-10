@@ -1,7 +1,7 @@
 // Turns your message into a plan (tasks, drafts, memory, search, files) using the cheapest Claude model, then carries it out.
 // HARD RULE: Claude can only *create or edit* drafts. Sending a draft needs your own approval (see CLAUDE.md).
 import * as store from "./store.js";
-import { askViaCli, askPlainViaCli, prewarm, takeCalls } from "./claude-cli.js";
+import { askViaCli, askPlainViaCli, keepWarm, takeCalls } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
@@ -387,11 +387,24 @@ export async function checkReplyDraft(ask, { replyTo, situation, request, text }
 
 // Start waiting Claudes for the next message (subscription mode only). Called when Pip starts: one for core-only
 // messages (small talk, questions) that always stays, and one for the areas you used last.
+// Which area sets you use most (your last 40 messages that went to Claude): those two stay warm, plus core.
+export function favouriteLaneSets(history = store.loadState().laneUse || [], n = 2) {
+  const count = new Map();
+  history.forEach((key, i) => count.set(key, (count.get(key) || 0) + 1 + i / 1000)); // ties: the more recent wins
+  return [...count.entries()].filter(([k]) => k).sort((a, b) => b[1] - a[1]).slice(0, n)
+    .map(([k]) => k.split("+").filter((l) => LANES.includes(l))).filter((s) => s.length);
+}
+function rememberLaneSet(lanes) {
+  const st = store.loadState();
+  st.laneUse = [...(st.laneUse || []), LANES.filter((l) => lanes.includes(l)).join("+")].slice(-40);
+  store.saveState(st);
+}
 export function warmUp() {
   if (process.env.ANTHROPIC_API_KEY) return;
-  prewarm(systemFor([]), schemaFor([]), { pin: true });
+  const sets = favouriteLaneSets();
   const last = (store.loadState().lastLanes || []).filter((l) => LANES.includes(l));
-  if (last.length) prewarm(systemFor(last), schemaFor(last));
+  if (!sets.length && last.length) sets.push(last); // nothing learned yet: the areas you used last
+  keepWarm([[], ...sets].map((l) => ({ system: systemFor(l), schema: schemaFor(l) })));
 }
 
 // Tests can see exactly what would be sent to Claude.
@@ -454,6 +467,10 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   st.lastLanes = area;
   store.saveState(st);
   handleMessage.lastLanes = area;
+  if (!askForTests) {
+    rememberLaneSet(lanes); // the set this answer was made with: the most used ones stay warm
+    warmUp();
+  }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
   handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls() };
   return applyPlan(plan, actions, userText);

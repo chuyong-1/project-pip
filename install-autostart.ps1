@@ -19,5 +19,8 @@ $h.WorkingDirectory = $PSScriptRoot
 $h.WindowStyle = 7
 $h.Save()
 
+# Keep-alive: starts Pip again if it stopped or froze (see install-keepalive.ps1).
+& (Join-Path $PSScriptRoot 'install-keepalive.ps1')
+
 Write-Host "Done. At login the assistant starts minimised, and pressing $(if ($Key -eq 'backtick') { '`' } else { 'Ctrl+`' }) shows/hides it."
 Write-Host "To undo, run remove-autostart.ps1"

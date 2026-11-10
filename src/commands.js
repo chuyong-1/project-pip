@@ -329,7 +329,9 @@ export async function usageCheck() {
 }
 
 
-export async function route(text, source, { confirmSend, item } = {}) {
+// quick: this message skipped the line (skipsQueue). If it turns out to need Claude after all, it joins the line then,
+// so two Claude answers never run at once.
+export async function route(text, source, { confirmSend, item, quick = false } = {}) {
   const lower = text.trim().toLowerCase();
   let m;
   if ((m = text.trim().match(/^\/(?:ask|haiku)\s+([\s\S]+)/i))) {
@@ -359,9 +361,14 @@ export async function route(text, source, { confirmSend, item } = {}) {
       return fast;
     }
   }
-  const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
-  await usageCheck();
-  return reply;
+  const slow = async () => {
+    const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
+    await usageCheck();
+    return reply;
+  };
+  if (!quick) return slow();
+  const waiting = track(text, source);
+  return enqueue(() => (working(waiting), slow())).finally(() => untrack(waiting));
 }
 
 // ---- fast path: common requests answered by code in milliseconds, no AI (see src/fastpath.js) ----
@@ -597,9 +604,17 @@ export function isInstant(text) {
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);
 }
 
+// Doesn't wait in line behind a slow Claude answer: instant commands, and the fast path's quick lookups ("did Ling
+// reply?", "check whatsapp", "battery?", a screenshot, "remind me in 10 min…"), which code answers without AI. Not
+// while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
+export function skipsQueue(text) {
+  if (isInstant(text)) return true;
+  return chatMode() !== "haiku" && !store.getPending() && parseFast(text) !== null;
+}
+
 // Typed in the terminal. Commands run directly; anything else goes to Claude.
 export function ask(text, { confirmSend } = {}) {
-  if (isInstant(text)) return route(text, "terminal", { confirmSend });
+  if (skipsQueue(text)) return route(text, "terminal", { confirmSend, quick: true });
   const item = track(text, "terminal"); // visible on screen right away
   return enqueue(() => route(text, "terminal", { confirmSend, item })).finally(() => untrack(item));
 }

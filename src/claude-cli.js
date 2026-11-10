@@ -113,7 +113,7 @@ export async function withRetry(fn, { tries = 2, waitMs = 1500, label = "Claude"
 // ~370 extra output tokens per message (measured 2026-11-09). At most MAX_WARM wait at once (each is a Claude Code
 // process in memory): the core one ("hi pip", questions) always, plus the area set used most recently.
 const WARM_MAX_AGE_MS = 10 * 60_000; // refreshed every 10 minutes so a stale sign-in never bites
-const MAX_WARM = 2;
+const MAX_WARM = 3; // core + your two most-used area sets (2026-11-10: with only one, 14 of 17 calls started cold)
 const warm = new Map(); // key (system + schema) → process; oldest first
 let pinnedKey = null;
 const warmKey = (system, schema) => JSON.stringify([system, schema]);
@@ -125,7 +125,7 @@ function spawnWarm(system, schema) {
     "--system-prompt", system, "--tools", "", "--model", MODEL, "--effort", "medium", "--no-session-persistence",
     "--setting-sources", "", "--strict-mcp-config", "--json-schema", JSON.stringify(schema)];
   const child = spawn(exe, args, { env: cliEnv(), cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  const w = { child, born: Date.now(), dead: false, onResult: null, buf: "" };
+  const w = { child, born: Date.now(), dead: false, onResult: null, buf: "", system, schema };
   child.stdout.on("data", (d) => {
     w.buf += d;
     const lines = w.buf.split("\n");
@@ -177,6 +177,36 @@ export function prewarm(system, schema, { pin = false } = {}) {
   }
 }
 
+// Which area sets to keep waiting (core first, pinned), chosen by brain.js from what you use most. Others are let go,
+// and a refresh timer restarts any that would go stale, so one is ready even after a quiet 10 minutes.
+let wanted = new Map(); // key → { system, schema }
+let refreshTimer = null;
+export function keepWarm(list) {
+  wanted = new Map(list.map((x) => [warmKey(x.system, x.schema), x]));
+  if (list[0]) pinnedKey = warmKey(list[0].system, list[0].schema);
+  for (const [k, w] of warm) {
+    if (wanted.has(k)) continue;
+    warm.delete(k);
+    w.child.stdin.end();
+  }
+  for (const x of wanted.values()) prewarm(x.system, x.schema);
+  if (!refreshTimer) {
+    refreshTimer = setInterval(() => {
+      for (const [k, x] of wanted) {
+        const w = warm.get(k);
+        if (w && !w.dead && Date.now() - w.born < WARM_MAX_AGE_MS - 90_000) continue;
+        if (w) {
+          warm.delete(k);
+          w.child.stdin.end();
+        }
+        prewarm(x.system, x.schema);
+      }
+    }, 60_000);
+    refreshTimer.unref();
+  }
+}
+const isWanted = (key) => !wanted.size || wanted.has(key); // before keepWarm is first called: old behaviour
+
 // How many are waiting (for /doctor and tests).
 export const warmCount = () => [...warm.values()].filter((w) => !w.dead).length;
 
@@ -186,7 +216,7 @@ function askWarm(system, prompt, schema) {
   const w = warm.get(key);
   if (!w || w.dead || Date.now() - w.born > WARM_MAX_AGE_MS) return null;
   warm.delete(key); // one message per process
-  setTimeout(() => prewarm(system, schema), 500); // the next one starts warming behind it
+  if (isWanted(key)) setTimeout(() => prewarm(system, schema), 500); // the next one starts warming behind it
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -212,7 +242,7 @@ function askWarm(system, prompt, schema) {
 export async function askViaCli(system, prompt, schema, { warm: useWarm = false } = {}) {
   const viaWarm = useWarm ? askWarm(system, prompt, schema) : null;
   // No Claude was waiting for this area set: start one now so the next message in this area is fast.
-  if (useWarm && !viaWarm) prewarm(system, schema);
+  if (useWarm && !viaWarm && isWanted(warmKey(system, schema))) prewarm(system, schema);
   if (viaWarm) {
     try {
       return await viaWarm;
