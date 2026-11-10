@@ -24,6 +24,7 @@ import { noteReminder, tomorrowText, REMINDER_HINT } from "./reminders.js";
 import { getPick, extOf } from "./picks.js";
 import { initDelivery, onAck } from "./delivery.js";
 import { shouldWarnDown, showPopup, downText } from "./popup.js";
+import { waitingOnThem, isQuiet } from "./followups.js";
 import { warmUp } from "./brain.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
@@ -86,7 +87,9 @@ async function tick() {
       state.lastDigest = today;
       store.saveState(state);
       // Every day, even with nothing on your list (src/morning.js): silence never looks like Pip being broken.
-      const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "" });
+      // "No reply yet" lines: who hasn't answered a message you sent (src/followups.js), unless you said /quiet.
+      const waitingOn = isQuiet() ? [] : waitingOnThem(now.getTime());
+      const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn });
       store.addNotice("digest", text);
       core.emit("notice", text);
       await tellMe(text, { keep: "digest" });
@@ -94,7 +97,7 @@ async function tick() {
   }
   // 9 pm: what's on tomorrow (only if something is). Sent while WhatsApp is connected that evening, not kept for
   // later: by the next morning the morning message covers it.
-  if (/^\d{1,2}:\d{2}$/.test(TOMORROW_TIME) && status.whatsapp === "ready") {
+  if (/^\d{1,2}:\d{2}$/.test(TOMORROW_TIME) && status.whatsapp === "ready" && !isQuiet()) {
     const now = new Date();
     const today = store.formatLocal(now, false);
     const [h, m] = TOMORROW_TIME.split(":").map(Number);

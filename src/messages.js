@@ -306,3 +306,13 @@ export function describe(m) {
   const text = what.length > 160 ? what.slice(0, 157) + "..." : what;
   return `[${when}] ${m.chatName}${m.isGroup ? ` · ${m.from}` : m.fromMe ? " · You" : ""}: ${text}`;
 }
+
+// Did anyone else write in this chat since then? (Only whether, never what: used for "no reply yet" in the morning
+// message, src/followups.js.)
+export function repliedSince(chatId, sinceSec) {
+  for (let i = docs.length - 1; i >= 0; i--) {
+    const d = docs[i];
+    if (d.chatId === chatId && !d.fromMe && d.ts >= sinceSec) return true;
+  }
+  return false;
+}

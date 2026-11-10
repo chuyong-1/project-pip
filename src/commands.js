@@ -22,6 +22,7 @@ import { DEADLINES_ASK, findDeadlines, deadlinesQuestion, parseDeadlinesAnswer, 
 import * as docsearch from "./docsearch.js";
 import { isStudyRequest } from "./study.js";
 import { parseApplied, addApp, parseUpdate, applyUpdate, appsText, appsCommand, proposalsFrom } from "./apps.js";
+import { setQuiet } from "./followups.js";
 import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
@@ -560,7 +561,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // Your own commands. These never go to the AI, so only you can approve a draft.
 // `confirmed` is false for the terminal until you answer the y/n question.
@@ -696,6 +697,16 @@ export async function command(text, { confirmSend } = {}) {
   // (src/study.js). It's a laptop job, so it waits for your yes like any job.
   if (isStudyRequest(text) && text.trim().length < 200) return laptopAction("task", text.trim(), { confirmSend });
 
+  // /quiet: no "no reply yet" lines and no 9 pm list (reminders and the morning message still come). /quiet off undoes it.
+  if (lower === "/quiet" || lower === "/quiet on") {
+    setQuiet(true);
+    return "🤫 Quiet: no “no reply yet” lines and no 9 pm list. Reminders and the morning message still come. */quiet off* to undo.";
+  }
+  if (lower === "/quiet off" || lower === "/unquiet") {
+    setQuiet(false);
+    return "🔔 Back on: “no reply yet” lines in the morning and the 9 pm list of tomorrow.";
+  }
+
   // Internship / job tracker (src/apps.js), all from your own typed words.
   if (lower === "/apps") return appsText();
   if (lower === "/apps check") return appsCheck();
@@ -806,7 +817,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

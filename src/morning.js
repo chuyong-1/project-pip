@@ -20,7 +20,8 @@ function lastBackupDay() {
 }
 
 // Pure: everything it needs is passed in (tested in test/morning.test.js).
-export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null } = {}) {
+// waitingOn: messages you sent that have no reply yet, [{ id, name, at }] (src/followups.js; names only).
+export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null, waitingOn = [] } = {}) {
   const today = store.formatLocal(now, false);
   const yesterday = store.formatLocal(new Date(now.getTime() - DAY), false);
   const open = tasks.filter((t) => !t.done);
@@ -44,6 +45,11 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
   if (unsent.length) {
     const list = unsent.slice(-4).map((d) => `#${d.id} to ${d.toName}`).join(", ");
     parts.push(`📝 *${unsent.length === 1 ? "1 draft" : `${unsent.length} drafts`} not sent:* ${list}${unsent.length > 4 ? ", …" : ""}. Say *send #N* or *discard #N* (*/drafts* shows them).`);
+  }
+
+  if (waitingOn.length) {
+    const ago = (at) => new Date(at).toLocaleDateString("en-GB", { weekday: "short" });
+    parts.push(`⏳ *No reply yet*\n${waitingOn.map((w) => `• ${w.name} (your message on ${ago(w.at)})`).join("\n")}\nSay *follow up with ${waitingOn[0].name}* for a polite nudge to approve, or */quiet* to stop these.`);
   }
 
   const recent = jobs.filter((j) => j.at && now - (store.parseLocal(j.at)?.getTime() ?? 0) < DAY);
@@ -72,10 +78,10 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
 }
 
 // Gathers today's numbers from Pip's own files.
-export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "" } = {}) {
+export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "", waitingOn = [] } = {}) {
   let weekPct = null;
   try {
     weekPct = usage.summary(now.getTime()).week.pct;
   } catch {}
-  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct });
+  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct, waitingOn });
 }
