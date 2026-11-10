@@ -52,8 +52,10 @@ async function receiveFile(msg, forwarded = isForwarded(msg)) {
   if (!caption) {
     // Your last file of this kind went somewhere? Offer it: "same" puts it there (src/picks.js).
     const last = getPick("folder", extOf(name));
-    if (last) return tellMe(`📥 Got *${name}*. Where should I save it? Say *same* for *${last.folder}* (where your last ${extOf(name).toUpperCase()} went), or name another folder.`);
-    return tellMe(`📥 Got *${name}*. Where should I save it? e.g. *Desktop/mario*, *Documents/College* or *Downloads*`);
+    // A document might be a syllabus or timetable: say how to turn its dates into tasks (src/deadlines.js).
+    const dates = /^(?:pdf|docx|pptx|txt|md|csv)$/.test(extOf(name)) ? "\n_Syllabus or timetable? Say *add my deadlines* and I'll list its dates._" : "";
+    if (last) return tellMe(`📥 Got *${name}*. Where should I save it? Say *same* for *${last.folder}* (where your last ${extOf(name).toUpperCase()} went), or name another folder.${dates}`);
+    return tellMe(`📥 Got *${name}*. Where should I save it? e.g. *Desktop/mario*, *Documents/College* or *Downloads*${dates}`);
   }
   const item = track(`📎 ${name} — ${caption}`, "whatsapp");
   enqueue(async () => tellMe(await route(caption, "whatsapp", { item }))).finally(() => untrack(item));

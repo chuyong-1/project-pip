@@ -1,4 +1,5 @@
 // Everything you type: your own commands first, then Pip (tasks) or plain Claude Haiku. Plus the actions the AI can use.
+import fs from "fs";
 import Anthropic from "@anthropic-ai/sdk";
 import * as store from "./store.js";
 import * as index from "./messages.js";
@@ -17,6 +18,8 @@ import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 import { answerReminder, isReminderReply } from "./reminders.js";
 import { watchDelivery } from "./delivery.js";
+import { DEADLINES_ASK, findDeadlines, deadlinesQuestion, parseDeadlinesAnswer, addDeadlines, weekText } from "./deadlines.js";
+import * as docsearch from "./docsearch.js";
 import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
@@ -244,6 +247,27 @@ export const actions = {
     return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).${note ? `\n${note}` : ""}`;
   },
 };
+
+// The file you sent to your self-chat → its dates, as a list waiting for your yes. Null if there's no file.
+async function deadlinesFromAttachment() {
+  const att = store.loadState().attachment;
+  if (!att?.path || !fs.existsSync(att.path)) return "📅 Send me the syllabus or timetable first (PDF, Word, PowerPoint or a text file), then say *add my deadlines*.";
+  if (/^image\//.test(att.mimetype || "") || /\.(?:jpe?g|png|webp|heic)$/i.test(att.name)) {
+    return "📷 I can't read dates from a photo yet. Send the PDF or Word file of the timetable, or type the dates to me.";
+  }
+  let text;
+  try {
+    text = await docsearch.readText(att.path);
+  } catch (e) {
+    return `⚠️ I couldn't read *${att.name}*: ${e.message}`;
+  }
+  const items = findDeadlines(text);
+  if (!items.length) return `📅 I didn't find any upcoming dates in *${att.name}*. You can type them to me instead.`;
+  const { prompt, pending } = deadlinesQuestion(att.name, items);
+  store.askPending(pending);
+  log(`Found ${items.length} date(s) in ${att.name}; waiting for your yes.`);
+  return prompt;
+}
 
 // Your answer to a "which one?" question Pip asked (current question only), matched by code: "2", "the second one",
 // "Sam Lee". Finishes what you asked and keeps your pick for next time. Null when it isn't an answer to it.
@@ -497,6 +521,7 @@ Text me anything to do and I'll make tasks. Also:
 • "tell Sam I'm running late" → I draft it, you approve
 • "what did Mia say about the deposit" → I search your chats
 • "send me the lease pdf" → I find the file
+• send your syllabus or timetable, then "add my deadlines" → I list the dates, you say *yes*
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
@@ -505,7 +530,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // Your own commands. These never go to the AI, so only you can approve a draft.
 // `confirmed` is false for the terminal until you answer the y/n question.
@@ -629,6 +654,14 @@ export async function command(text, { confirmSend } = {}) {
     const where = att && getPick("folder", extOf(att.name));
     if (where) return saveFile("ATTACHED", where.folder);
   }
+  // "add my deadlines" about the file you just sent (src/deadlines.js): read on this PC, dates found by code, shown to
+  // you first; nothing is added until your yes.
+  // (A message with its own date, like "add exam on 20 nov", is a normal task: that goes to Claude as before.)
+  if (DEADLINES_ASK.test(text.trim()) && text.trim().length < 100 && !/\d/.test(text)) {
+    const r = await deadlinesFromAttachment();
+    if (r) return r;
+  }
+  if (lower === "/week") return weekText();
 
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
   // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
@@ -646,6 +679,16 @@ export async function command(text, { confirmSend } = {}) {
       return withPromoted(results.join("\n\n"), promoted);
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) return thenNext("Okay, I didn't do that.");
+  }
+  if (waiting?.type === "confirm_deadlines") {
+    const picks = parseDeadlinesAnswer(text, waiting.items.length);
+    if (picks && !picks.length) return thenNext("Okay, I didn't add them.");
+    if (picks) {
+      const promoted = store.nextPending();
+      const added = addDeadlines(picks.map((i) => waiting.items[i]));
+      changed();
+      return withPromoted(`✅ Added ${added.length} task${added.length === 1 ? "" : "s"}:\n${added.map((t) => store.describeTask(t)).join("\n")}\n*/week* shows what's coming up.`, promoted);
+    }
   }
   if (waiting?.type === "confirm_send") {
     if (/^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|send|send it|yes send it|yes please)[\s.!]*$/.test(lower)) {
@@ -691,7 +734,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

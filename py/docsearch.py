@@ -202,11 +202,16 @@ def main() -> None:
     s.add_argument("query")
     s.add_argument("--limit", type=int, default=8)
     sub.add_parser("status")
+    t = sub.add_parser("text")  # the text of one file (e.g. a syllabus you sent Pip), read-only
+    t.add_argument("path")
     args = parser.parse_args()
     if args.cmd == "index":
         out = build_index()
     elif args.cmd == "search":
         out = search(args.query, args.limit)
+    elif args.cmd == "text":
+        _, text, error = extract(args.path)
+        out = {"text": text or "", "error": error}
     else:
         con = connect()
         updated = con.execute("SELECT value FROM meta WHERE key = 'updated'").fetchone()

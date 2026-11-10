@@ -75,3 +75,12 @@ export async function search(query, limit = 6) {
   refresh(); // keep it fresh in the background
   return runPy(["search", String(query), "--limit", String(limit)], 30_000);
 }
+
+// The text inside one file (PDF, Word, PowerPoint, text): used for "add my deadlines" from a syllabus you sent.
+// Read-only, on this PC; the text is never sent to Claude.
+export async function readText(file) {
+  if (!available()) throw new Error("the Python helper isn't set up (see README: .venv + requirements.txt)");
+  const r = await runPy(["text", String(file)], 60_000);
+  if (r.error) throw new Error(r.error);
+  return r.text || "";
+}
