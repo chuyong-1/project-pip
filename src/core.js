@@ -298,9 +298,13 @@ export function start() {
     // Not in the middle of WhatsApp starting up: restarting then broke the start ("Navigating frame was detached",
     // seen 3 times on 2026-11-10). Give it up to 3 minutes; the watchdog handles a start that never finishes.
     if (status.whatsapp === "starting" && Date.now() - startedAt < 180_000) return;
+    // "new window" in the flag: close this window instead (exit code 0 ends start.bat), and the keep-alive opens Pip
+    // again in a fresh one, in Windows Terminal. Used to move Pip out of the classic console window.
+    const fresh = /new window/i.test(fs.readFileSync(flag, "utf8"));
     fs.rmSync(flag, { force: true });
-    log("Restarting to load an update (Pip was idle).");
-    core.emit("fatal", "Restarting for an update…"); // start.bat brings Pip straight back
+    log(fresh ? "Restarting in a new window (Pip was idle)." : "Restarting to load an update (Pip was idle).");
+    status.exitCode = fresh ? 0 : 1;
+    core.emit("fatal", fresh ? "Moving to a new window…" : "Restarting for an update…"); // start.bat (or the keep-alive) brings Pip back
   }, 2000);
 
   // Old files you sent but never placed: clean up after a day.

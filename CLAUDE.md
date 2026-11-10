@@ -106,7 +106,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - **Pip always comes back (owner's choice on 2026-11-10: "Always come back").** Pip writes `data/heartbeat.json`
   every 30 s (`src/uptime.js`). The "Pip keep-alive" scheduled task (`install-keepalive.ps1`, removed by
   `remove-autostart.ps1`) runs `keepalive.ps1` every 3 minutes: it starts Pip if it isn't running (even after its
-  window was closed; at most 4 starts an hour) and ends Pip only when its heartbeat is over 10 minutes old on two
+  window was closed; at most 4 starts an hour; through Explorer like a double-click, so Pip opens in Windows Terminal
+  and isn't part of the task; a classic console window only as a backup, where emoji show as "?") and ends Pip only when its heartbeat is over 10 minutes old on two
   checks in a row (frozen; checks right after the laptop slept don't count), and only the process in `data/pip.lock`
   that is node running `src\index.js`. If `start.bat`'s window is open without Pip on two checks in a row, that window is
   stuck and is closed and started afresh. `start.bat` switches off QuickEdit for Pip's own window

@@ -310,7 +310,7 @@ export function App() {
       pip.say(P, why, 5000);
       setTimeout(async () => {
         await stop();
-        process.exit(1); // start.bat restarts the assistant
+        process.exit(status.exitCode ?? 1); // start.bat restarts the assistant (0: the keep-alive does, in a new window)
       }, 1500);
     };
     core.on("update", onUpdate);

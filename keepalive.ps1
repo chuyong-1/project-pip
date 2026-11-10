@@ -91,14 +91,25 @@ try {
 } catch {}
 Note "Pip wasn't running$lastSeen`: starting it."
 if (-not $DryRun) {
-    # Started through WMI so Pip isn't part of this scheduled task: Windows can end a task's processes when the task
-    # ends or hits its time limit, and Pip must outlive the check that started it. Window: minimised, not focused.
-    $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16] 7 }
     $bat = Join-Path $root 'start.bat'
-    $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /c `"`"$bat`"`""; CurrentDirectory = $root; ProcessStartupInformation = $si }
-    if ($r.ReturnValue -ne 0) {
-        Note "Couldn't start Pip through WMI (code $($r.ReturnValue)); starting it directly."
-        Start-Process -FilePath $bat -WorkingDirectory $root -WindowStyle Minimized
+    # Started by Explorer, like a double-click: Pip isn't part of this scheduled task (Windows can end a task's
+    # processes when the task ends), and it opens in Windows Terminal, which shows Pip's emoji and drawing characters.
+    # (Started through WMI it landed in the classic console, where they all showed as "?": real miss, 2026-11-10.)
+    Start-Process -FilePath explorer.exe -ArgumentList "`"$bat`""
+    $started = $false
+    for ($i = 0; $i -lt 20 -and -not $started; $i++) {
+        Start-Sleep -Milliseconds 500
+        $started = [bool] (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like "*$root*start.bat*" })
+    }
+    if (-not $started) {
+        # Backup: WMI (classic console window, minimised, still outside this task).
+        Note "Explorer didn't start Pip; starting it in a classic console window instead."
+        $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16] 7 }
+        $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /c `"`"$bat`"`""; CurrentDirectory = $root; ProcessStartupInformation = $si }
+        if ($r.ReturnValue -ne 0) {
+            Note "Couldn't start Pip through WMI either (code $($r.ReturnValue)); starting it directly."
+            Start-Process -FilePath $bat -WorkingDirectory $root -WindowStyle Minimized
+        }
     }
 }
 Save

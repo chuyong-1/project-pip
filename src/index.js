@@ -25,8 +25,9 @@ if (other) {
   const { runTui } = await import("./tui.js");
   runTui();
 } else {
-  const { start, core } = await import("./core.js");
+  const { start, core, status } = await import("./core.js");
   const { noteExit } = await import("./uptime.js");
-  core.on("fatal", (why) => (noteExit(String(why || "I restarted")), process.exit(1))); // start.bat restarts the assistant
+  // start.bat restarts the assistant (exit code 0 for "new window": the keep-alive starts it in a fresh window)
+  core.on("fatal", (why) => (noteExit(String(why || "I restarted")), process.exit(status.exitCode ?? 1)));
   start();
 }
