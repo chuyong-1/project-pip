@@ -46,6 +46,17 @@ store.setDone([milk.id], true);
 store.addDraft({ chatId: "sam@c.us", toName: "Sam", text: "Hey Sam, running 10 min late, save me a seat! 🙏" });
 const mia = store.addDraft({ chatId: "mia@c.us", toName: "Mia", text: "Happy birthday Mia!! 🎉 Dinner on me this weekend" });
 store.finishDraft(mia.id, "sent");
+store.markDelivered(mia.id, at(0, 9, 12));
+// Applications (made up) and a question Pip is waiting on, so the Apps tab and the "Waiting for you" line show.
+const apps = await import("../src/apps.js");
+for (const t of ["applied to Zomato for SDE intern", "applied to Razorpay as a backend intern", "applied to Swiggy", "applied to Acme Labs for ML intern"]) {
+  const p = apps.parseApplied(t);
+  apps.addApp(p);
+}
+apps.applyUpdate(1, "interview", at(2, 10));
+apps.applyUpdate(4, "test", at(4, 14));
+apps.applyUpdate(3, "rejected");
+store.askPending({ question: "Send draft #1 to Sam? (waiting for yes/no)", type: "confirm_send", draftId: 1, prompt: "📤 Send draft #1 to Sam?" });
 const say = (you, reply, source = "whatsapp") => store.rememberExchange(you, reply, source, "pip", reply, []);
 say("dentist thu 3pm, submit ML assignment tonight, gym every morning 7am", "Got it, 3 tasks 📝\n✅ #1 Dentist · tomorrow 15:00 ⏰ 14:30\n✅ #2 Submit ML assignment · today 23:59 ⏰ 20:00\n✅ #3 Gym · tomorrow 07:00 ↻ daily");
 say("tell sam i'm running 10 min late", "📝 *Draft #1 to Sam:*\n“Hey Sam, running 10 min late, save me a seat! 🙏”\nNot sent yet. Say *send it* when you're happy (or *discard #1*).");
@@ -183,6 +194,9 @@ await shoot("terminal-tasks", app.lastFrame());
 app.stdin.write("\t"); // Drafts
 await wait(500);
 await shoot("terminal-drafts", app.lastFrame());
+app.stdin.write("\t"); // Apps
+await wait(500);
+await shoot("terminal-apps", app.lastFrame());
 app.stdin.write("\x1b"); // back to Chat
 await wait(300);
 

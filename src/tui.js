@@ -12,8 +12,8 @@ import { noteExit } from "./uptime.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
-const VIEWS = ["chat", "tasks", "drafts", "search", "files", "log"];
-const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", search: "Search", files: "Files", log: "Log" };
+const VIEWS = ["chat", "tasks", "drafts", "apps", "search", "files", "log"];
+const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", search: "Search", files: "Files", log: "Log" };
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 
@@ -128,32 +128,61 @@ function chatLines(data, width, local = [], inflight = []) {
   return out;
 }
 
-function dueStyle(t) {
-  const d = store.parseLocal(t.due);
-  if (!d || t.done) return { dim: true };
-  const now = new Date();
-  if (d < now) return { color: "#ef4444" };
-  if (d.toDateString() === now.toDateString()) return { color: "#f59e0b" };
-  return { dim: true };
+// Days from today to that date (0 = today, 1 = tomorrow, -1 = yesterday).
+const dayOffset = (d, now = new Date()) =>
+  Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000);
+
+// "2026-11-11 15:00" → "tomorrow 15:00", "today 23:59", "Sat 15 Nov 09:00": easier to read than the raw date.
+export function friendly(s, now = new Date()) {
+  const d = store.parseLocal(s);
+  if (!d) return s || "";
+  const time = String(s).length > 10 ? ` ${String(s).slice(11, 16)}` : "";
+  const off = dayOffset(d, now);
+  if (off === 0) return `today${time}`;
+  if (off === 1) return `tomorrow${time}`;
+  if (off === -1) return `yesterday${time}`;
+  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}${time}`;
 }
 
+// Which group a task goes in on the Tasks view.
+export function taskGroup(t, now = new Date()) {
+  const d = store.parseLocal(t.due);
+  if (!d) return "No date";
+  const off = dayOffset(d, now);
+  if (off < 0 || (String(t.due).length > 10 && d < now)) return "Overdue";
+  if (off === 0) return "Today";
+  if (off === 1) return "Tomorrow";
+  if (off < 7) return "This week";
+  return "Later";
+}
+const GROUPS = ["Overdue", "Today", "Tomorrow", "This week", "Later", "No date"];
+const GROUP_COLOR = { Overdue: "#ef4444", Today: "#f59e0b", Tomorrow: TEAL };
+
 function taskLines(data, width) {
+  const now = new Date();
   const open = data.tasks.filter((t) => !t.done);
   const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
   open.sort((a, b) => key(a) - key(b) || a.id - b.id);
-  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (/done N · /del N · or just tell Pip)`, { dim: true }), L("")];
-  if (!open.length) out.push(L("Nothing to do. Nice!", { color: TEAL }));
-  for (const t of open) {
-    const due = t.due ? `  ${store.parseLocal(t.due) < new Date() ? "overdue " : ""}${t.due}` : "";
-    const remind = `${t.remind_at ? `  ⏰ ${t.remind_at}` : ""}${t.repeat ? `  ↻ ${t.repeat}` : ""}`;
-    out.push({ parts: [
-      { text: "● ", color: PRI[t.priority] || PRI.normal },
-      { text: `#${t.id} `, dim: true },
-      { text: t.title, bold: true },
-      { text: due, ...dueStyle(t) },
-      { text: remind, dim: true },
-    ] });
-    if (t.notes) out.push(...block(t.notes, width, { dim: true }, "     "));
+  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (/done N · /del N · /week · or just tell Pip)`, { dim: true })];
+  if (!open.length) out.push(L(""), L("Nothing to do. Nice!", { color: TEAL }));
+  for (const g of GROUPS) {
+    const list = open.filter((t) => taskGroup(t, now) === g);
+    if (!list.length) continue;
+    out.push(L(""), L(`${g} (${list.length})`, { bold: true, color: GROUP_COLOR[g], dim: !GROUP_COLOR[g] }));
+    for (const t of list) {
+      const due = t.due ? `  ${friendly(t.due, now)}` : "";
+      // The reminder's time only, when it's on the same day as the task.
+      const sameDay = t.remind_at && t.due && t.remind_at.slice(0, 10) === t.due.slice(0, 10);
+      const remind = `${t.remind_at ? `  ⏰ ${sameDay ? t.remind_at.slice(11, 16) : friendly(t.remind_at, now)}` : ""}${t.repeat ? `  ↻ ${t.repeat}` : ""}`;
+      out.push({ parts: [
+        { text: "● ", color: PRI[t.priority] || PRI.normal },
+        { text: `#${t.id} `, dim: true },
+        { text: t.title, bold: true },
+        { text: due, color: GROUP_COLOR[g], dim: !GROUP_COLOR[g] },
+        { text: remind, dim: true },
+      ] });
+      if (t.notes) out.push(...block(t.notes, width, { dim: true }, "     "));
+    }
   }
   const done = data.tasks.filter((t) => t.done).slice(-5).reverse();
   if (done.length) {
@@ -168,7 +197,7 @@ function draftLines(data, width) {
   const out = [L("Nothing is sent to anyone until you type /send N and press y.", { color: TEAL }), L("")];
   if (!pending.length) out.push(L("No drafts. Try: tell Sam I'll be 10 minutes late", { dim: true }));
   for (const d of pending) {
-    out.push({ parts: [{ text: `#${d.id} `, dim: true }, { text: `→ ${d.toName}`, bold: true }, { text: `  ${d.created}`, dim: true }] });
+    out.push({ parts: [{ text: `#${d.id} `, dim: true }, { text: `→ ${d.toName}`, bold: true }, { text: `  written ${friendly(d.created)}`, dim: true }] });
     out.push(...block(`“${d.text}”`, width, {}, "   "));
     out.push(L(`   /send ${d.id}   /discard ${d.id}`, { dim: true }), L(""));
   }
@@ -177,7 +206,34 @@ function draftLines(data, width) {
     out.push(L("History", { dim: true, bold: true }));
     for (const d of old) {
       const color = d.status === "sent" ? TEAL : d.status === "failed" ? "#ef4444" : undefined;
-      out.push({ parts: [{ text: `  ${d.status.padEnd(9)} `, color, dim: !color }, { text: `#${d.id} → ${d.toName}: ${d.text}`, dim: true }] });
+      // ✓✓ when WhatsApp says it reached their phone (src/delivery.js), ✓ when it's only sent so far.
+      const tick = d.status === "sent" ? (d.delivered ? ` ✓✓ delivered ${friendly(d.delivered)}` : " ✓") : "";
+      out.push({ parts: [{ text: `  ${d.status}`, color, dim: !color }, { text: tick, color: TEAL }, { text: `  #${d.id} → ${d.toName}: ${d.text}`, dim: true }] });
+    }
+  }
+  return out;
+}
+
+// Your internship / job applications (src/apps.js), by status.
+const APP_ORDER = ["offer", "interview", "test", "applied", "rejected"];
+const APP_STYLE = { offer: ["🎉", "#22c55e"], interview: ["🎤", "#f59e0b"], test: ["📝", "#f59e0b"], applied: ["📨", "#9ca3af"], rejected: ["✖", "#6b7280"] };
+function appLines(data) {
+  const apps = data.apps || [];
+  const out = [L("“applied to Zomato for SDE intern” · “interview at Zomato on 20 Nov 10am” · /apps check (email)", { dim: true })];
+  if (!apps.length) return [...out, L(""), L("No applications logged yet.", { dim: true })];
+  for (const s of APP_ORDER) {
+    const list = apps.filter((a) => a.status === s);
+    if (!list.length) continue;
+    const [icon, color] = APP_STYLE[s];
+    out.push(L(""), L(`${icon} ${s[0].toUpperCase()}${s.slice(1)} (${list.length})`, { bold: true, color }));
+    for (const a of list) {
+      out.push({ parts: [
+        { text: `  #${a.id} `, dim: true },
+        { text: a.company, bold: s !== "rejected", dim: s === "rejected" },
+        { text: a.role ? ` · ${a.role}` : "", dim: true },
+        { text: a.when && ["interview", "test"].includes(s) ? `  ${friendly(a.when)}` : "", color },
+        { text: `  applied ${friendly(a.applied)}`, dim: true },
+      ] });
     }
   }
   return out;
@@ -284,7 +340,15 @@ export function App() {
 
   const reload = () => {
     const state = store.loadState();
-    dataRef.current = { tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, history: state.history };
+    dataRef.current = {
+      tasks: store.loadTasks().tasks,
+      drafts: store.loadDrafts().drafts,
+      history: state.history,
+      apps: store.loadApps().apps,
+      waiting: store.getPending(), // the question Pip is waiting on (asked on WhatsApp too)
+      outbox: store.loadOutbox().length, // messages kept until WhatsApp is back (src/outbox.js)
+      quiet: Boolean(state.quiet),
+    };
   };
   if (!dataRef.current) reload();
 
@@ -431,7 +495,7 @@ export function App() {
     if (lower === "/nap") return pip.react(P, "sleep", 6000, "zzz… (press any key)");
     if (lower === "/help") {
       setView("chat");
-      return note("/new fresh chat · /resume earlier chats · /jobs · Tab: views · ? words (instant search) · /memory · /forget N · /file name · /get N · /send N · /discard N · /done N · /del N · /pet · /quit");
+      return note("/new fresh chat · /resume · /week · /apps · /jobs · Tab: views · ? words (search) · /memory · /picks · /quiet · /file name · /get N · /send N · /done N · /pet · /quit");
     }
     const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log)$/);
     if (viewCmd) return setView(viewCmd[1]);
@@ -472,13 +536,14 @@ export function App() {
       return say(`Found ${items.length} in ${Math.max(1, Math.round(performance.now() - t0))} ms ⚡`, 2500);
     }
 
-    // Commands handled by the engine, and everything else → Claude.
-    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects)\b/i.test(text);
+    // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
+    // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
+    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
@@ -639,6 +704,10 @@ export function App() {
     h(Text, { dimColor: true }, " │ "),
     h(Text, { color: waDot[1] }, waDot[0]),
     h(Text, {}, ` WhatsApp ${status.whatsapp === "ready" ? status.name : status.whatsapp === "qr" ? "· scan QR" : status.whatsapp}`),
+    // Messages kept while WhatsApp was away (they go out, marked late, when it's back) and /quiet: near the front, so
+    // a narrow window never cuts them off.
+    data.outbox ? h(Text, { color: "#f59e0b" }, ` · 📮 ${data.outbox} waiting to send`) : null,
+    data.quiet ? h(Text, { dimColor: true }, " · 🤫 quiet") : null,
     h(Text, { dimColor: true }, " │ "),
     h(Text, {}, status.mode),
     h(Text, { color: "#c4b5fd", bold: true }, status.chatMode === "haiku" ? "  ✦ Haiku chat" : ""),
@@ -655,7 +724,8 @@ export function App() {
       h(Text, { color: "#e5e7eb" }, j.progress || `${j.state} · ${Math.round((Date.now() - j.started) / 60000)} min`)));
 
   // Tabs
-  const badge = { tasks: openTasks, drafts: pendingDrafts };
+  const openApps = (data.apps || []).filter((a) => !["offer", "rejected"].includes(a.status)).length;
+  const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps };
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
     const active = v === view;
     const label = ` ${LABEL[v]}${badge[v] ? ` ${badge[v]}` : ""} `;
@@ -665,12 +735,22 @@ export function App() {
   // Main content
   // Rows: stage + status + tabs + content + prompt (3) + footer, plus one spare row. Filling the very last row makes
   // the terminal scroll, which leaves bits of old frames on screen.
-  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1);
+  // The question Pip is waiting on (e.g. asked on WhatsApp): always in sight above the prompt, with how to answer.
+  const w = data.waiting;
+  const waitingRow = w && !confirm
+    ? h(Text, { key: "waiting", wrap: "truncate" },
+        h(Text, { color: "#fbbf24", bold: true }, " ❓ Waiting for you: "),
+        h(Text, {}, plain(w.question).replace(/\s*\(waiting for yes\/no\)\s*$/, "")),
+        h(Text, { dimColor: true }, String(w.type || "").startsWith("confirm_") ? "  · type yes or no" : "  · type your answer"),
+        w.then?.length ? h(Text, { dimColor: true }, `  · ${w.then.length} more after this`) : null)
+    : null;
+  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1 - (waitingRow ? 1 : 0));
   let lines;
   if (status.qr) lines = qrLines();
   else if (view === "chat") lines = chatLines(data, width, local, status.inflight);
   else if (view === "tasks") lines = taskLines(data, width);
   else if (view === "drafts") lines = draftLines(data, width);
+  else if (view === "apps") lines = appLines(data);
   else if (view === "search") lines = resultLines(search, "Type words to search all your chats (stays on this PC).", width, false);
   else if (view === "files") lines = fileLines(data, fileSearch, width);
   else lines = logLines.slice(-300).flatMap((t) => wrap(t, width).map((x) => L(x, { dim: true })));
@@ -703,7 +783,7 @@ export function App() {
     flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · /resume · ↑↓ history · PgUp/PgDn scroll · /pet · /quit`);
 
   return h(Box, { flexDirection: "column", width: cols },
-    ...stage, statusBar, ...jobRows, tabs, content, promptBox, footer);
+    ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), promptBox, footer);
 }
 
 export function runTui() {

@@ -40,10 +40,15 @@ other people's messages never reach the AI.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/terminal-tasks.png" alt="The Tasks view"><p align="center"><sub><b>Tasks</b>: due today in amber, overdue in red, reminders and repeats</sub></p></td>
+    <td width="50%"><img src="docs/img/terminal-tasks.png" alt="The Tasks view"><p align="center"><sub><b>Tasks</b>: grouped into overdue, today, tomorrow and this week, with friendly dates</sub></p></td>
+    <td width="50%"><img src="docs/img/terminal-apps.png" alt="The Apps view"><p align="center"><sub><b>Apps</b>: your internship and job applications by status</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/terminal-drafts.png" alt="The Drafts view"><p align="center"><sub><b>Drafts</b>: nothing goes out without your yes; ✓✓ when it was delivered</sub></p></td>
     <td width="50%"><img src="docs/img/terminal-thinking.png" alt="Pip thinking with its paw on its chin"><p align="center"><sub><b>Thinking</b>: paw on chin while Claude answers</sub></p></td>
   </tr>
 </table>
+<p align="center"><sub>The yellow <b>❓ Waiting for you</b> line above the input shows the question Pip is waiting on, even one it asked on WhatsApp.</sub></p>
 
 ### Meet Pip
 
