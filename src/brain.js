@@ -385,10 +385,10 @@ export async function checkReplyDraft(ask, { replyTo, situation, request, text }
   return { text, fixed: false };
 }
 
-// Start waiting Claudes for the next message (subscription mode only). Called when Pip starts: one for core-only
-// messages (small talk, questions) that always stays, and one for the areas you used last.
 // Which area sets you use most (your last 40 messages that went to Claude): those two stay warm, plus core.
-export function favouriteLaneSets(history = store.loadState().laneUse || [], n = 2) {
+// Each waiting Claude takes ~250 MB of memory: PIP_WARM_SETS=1 keeps just one besides core, 0 none.
+const WARM_SETS = Math.max(0, Math.min(2, Number(process.env.PIP_WARM_SETS ?? 2)));
+export function favouriteLaneSets(history = store.loadState().laneUse || [], n = WARM_SETS) {
   const count = new Map();
   history.forEach((key, i) => count.set(key, (count.get(key) || 0) + 1 + i / 1000)); // ties: the more recent wins
   return [...count.entries()].filter(([k]) => k).sort((a, b) => b[1] - a[1]).slice(0, n)
@@ -399,11 +399,13 @@ function rememberLaneSet(lanes) {
   st.laneUse = [...(st.laneUse || []), LANES.filter((l) => lanes.includes(l)).join("+")].slice(-40);
   store.saveState(st);
 }
+// Start waiting Claudes for the next message (subscription mode only): at start and after each answer. One for
+// core-only messages (small talk, questions) always stays; plus your most-used area sets.
 export function warmUp() {
   if (process.env.ANTHROPIC_API_KEY) return;
   const sets = favouriteLaneSets();
   const last = (store.loadState().lastLanes || []).filter((l) => LANES.includes(l));
-  if (!sets.length && last.length) sets.push(last); // nothing learned yet: the areas you used last
+  if (!sets.length && last.length && WARM_SETS) sets.push(last); // nothing learned yet: the areas you used last
   keepWarm([[], ...sets].map((l) => ({ system: systemFor(l), schema: schemaFor(l) })));
 }
 
