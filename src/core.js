@@ -208,6 +208,10 @@ export function start() {
     showPopup("Pip: WhatsApp is down", downText(status.whatsapp, minutes));
   }, 60_000);
 
+  // Where WhatsApp Web gets to while it starts (for "logged in but never became ready", 2026-11-11).
+  ctx.wa.on("loading_screen", (percent, message) => log(`WhatsApp loading: ${percent}% ${message || ""}`));
+  ctx.wa.on("change_state", (state) => log(`WhatsApp state: ${state}`));
+
   ctx.wa.on("ready", async () => {
     ctx.myId = normId(ctx.wa.info.wid._serialized);
     await learnMyIds();
