@@ -66,7 +66,8 @@ let f = frame();
 assert.match(f, /Overdue \(1\)[\s\S]*Old thing/);
 assert.match(f, /Today \(1\)[\s\S]*Submit ML assignment {2}today 23:59 {2}⏰ 20:00/, "the reminder's time only, on the same day");
 assert.match(f, /Tomorrow \(1\)[\s\S]*Dentist {2}tomorrow 15:00/);
-assert.ok(f.indexOf("Overdue") < f.indexOf("Today") && f.indexOf("Today") < f.indexOf("Tomorrow"));
+assert.ok(f.indexOf("Overdue (") < f.indexOf("Today (") && f.indexOf("Today (") < f.indexOf("Tomorrow ("));
+assert.match(f, /Today ▱ {2}0 of 1 done/, "today's progress bar");
 
 app.stdin.write("\t"); // Drafts
 await wait(250);

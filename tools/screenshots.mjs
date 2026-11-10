@@ -173,7 +173,8 @@ async function shoot(name, frame) {
   await png(name, svg, W, H);
 }
 
-// The real screen, in a few states.
+// The real screen, in a few states. The README pictures use the daytime scene, whatever time it is now.
+store.saveState({ ...store.loadState(), scene: "day" });
 function tall(app, rows = 40) {
   app.stdout.rows = rows;
   app.stdout.emit("resize");
@@ -214,6 +215,18 @@ core.emit("update");
 await wait(1000);
 await shoot("terminal-thinking", app2.lastFrame());
 app2.unmount();
+
+// Pip's world at four times of day (src/scene.js): just the top of the screen.
+for (const period of ["morning", "day", "evening", "night"]) {
+  store.saveState({ ...store.loadState(), scene: period });
+  const a = render(React.createElement(App));
+  tall(a);
+  await wait(6000); // past the greeting bubble, a few frames in (clouds, stars, leaves move)
+  const top = a.lastFrame().split("\n").slice(0, 12).join("\n");
+  await shoot(`scene-${period}`, top);
+  a.unmount();
+}
+store.saveState({ ...store.loadState(), scene: "day" });
 status.thinking = false;
 status.inflight = [];
 

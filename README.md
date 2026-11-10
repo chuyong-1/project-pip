@@ -50,6 +50,19 @@ other people's messages never reach the AI.
 </table>
 <p align="center"><sub>The yellow <b>❓ Waiting for you</b> line above the input shows the question Pip is waiting on, even one it asked on WhatsApp.</sub></p>
 
+**Pip's little world** follows your clock (and the season: leaves in autumn, snow in winter). `/scene night` (or `morning`, `day`, `evening`, `auto`, `off`) picks one.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/scene-morning.png" alt="Morning scene"><p align="center"><sub><b>Morning</b>: dawn sky, rising sun</sub></p></td>
+    <td width="50%"><img src="docs/img/scene-day.png" alt="Day scene"><p align="center"><sub><b>Day</b>: clouds and birds</sub></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/scene-evening.png" alt="Evening scene"><p align="center"><sub><b>Evening</b>: sunset and fireflies</sub></p></td>
+    <td width="50%"><img src="docs/img/scene-night.png" alt="Night scene"><p align="center"><sub><b>Night</b>: moon, twinkling stars, a shooting star now and then</sub></p></td>
+  </tr>
+</table>
+
 ### Meet Pip
 
 <p align="center"><img src="docs/img/pip-poses.png" alt="Pip's poses: playing with yarn, thinking, working hard, done, being petted, napping" width="100%"></p>

@@ -9,6 +9,7 @@ import { lines as logLines } from "./console-capture.js";
 import * as pip from "./mascot.js";
 import * as usage from "./usage.js";
 import { noteExit } from "./uptime.js";
+import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
@@ -16,6 +17,11 @@ const VIEWS = ["chat", "tasks", "drafts", "apps", "search", "files", "log"];
 const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", search: "Search", files: "Files", log: "Log" };
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
+const TIPS = [
+  "remind me to call mom at 6pm", "tell Sam I'm running late", "#study make flashcards for OS unit 3", "/week",
+  "applied to Zomato for SDE intern", "did Ling reply?", "check whatsapp", "/scene night", "/pet", "/help",
+  "send me the lease pdf", "any internship interviews?", "/clear", "/apps",
+];
 
 // ---- text helpers ----
 
@@ -164,6 +170,15 @@ function taskLines(data, width) {
   const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
   open.sort((a, b) => key(a) - key(b) || a.id - b.id);
   const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (/done N · /del N · /week · or just tell Pip)`, { dim: true })];
+  // Today's progress: tasks due today, and how many are done (a little bar to fill up).
+  const today = store.formatLocal(now, false);
+  const dueToday = data.tasks.filter((t) => String(t.due || "").startsWith(today));
+  if (dueToday.length) {
+    const doneToday = dueToday.filter((t) => t.done).length;
+    const bar = "▰".repeat(doneToday) + "▱".repeat(dueToday.length - doneToday);
+    const cheer = doneToday === dueToday.length ? "  all done for today! 🎉" : doneToday ? "  keep going 💪" : "";
+    out.push({ parts: [{ text: "Today ", bold: true }, { text: bar.slice(0, 20), color: TEAL }, { text: `  ${doneToday} of ${dueToday.length} done${cheer}`, dim: !cheer }] });
+  }
   if (!open.length) out.push(L(""), L("Nothing to do. Nice!", { color: TEAL }));
   for (const g of GROUPS) {
     const list = open.filter((t) => taskGroup(t, now) === g);
@@ -349,6 +364,7 @@ export function App() {
       outbox: store.loadOutbox().length, // messages kept until WhatsApp is back (src/outbox.js)
       quiet: Boolean(state.quiet),
       topic: state.topic || null, // the topic you're in (src/topics.js); null = the main conversation
+      scene: state.scene || "auto", // Pip's background (src/scene.js): auto follows the clock; /scene to change
     };
   };
   if (!dataRef.current) reload();
@@ -435,7 +451,9 @@ export function App() {
     }, 500);
     const timer = setInterval(() => setTick((t) => t + 1), 200);
     const slow = setInterval(reload, 1500); // safety net: the chat never lags more than 1.5 s behind (reads are cached)
-    pip.say(P, "Hi! I'm Pip, your assistant ✻", 5000);
+    // A hello that fits the time of day.
+    const hello = { morning: "Good morning! Ready when you are ☀️", day: "Hi! I'm Pip, your assistant ✻", evening: "Good evening! How was your day? 🌇", night: "Hi, night owl! I'm here ✨" }[periodAt()];
+    pip.say(P, hello, 5000);
     return () => {
       clearInterval(timer);
       clearInterval(sizeTimer);
@@ -504,6 +522,15 @@ export function App() {
     }
     if (lower === "/pet") return pip.react(P, "pet", 2600, PET_LINES[Math.floor(Math.random() * PET_LINES.length)]);
     if (lower === "/dance") return pip.react(P, "happy", 3500, "♪ nya nya ♪");
+    // /scene day | night | evening | morning | auto | off: Pip's background (auto follows your clock).
+    if ((m = lower.match(/^\/scene(?:\s+(\w+))?$/))) {
+      const pickScene = m[1] || "auto";
+      if (![...PERIODS, "auto", "off"].includes(pickScene)) return note("Try /scene morning · day · evening · night · auto · off");
+      store.saveState({ ...store.loadState(), scene: pickScene });
+      reload();
+      const line = { off: "Plain background it is.", auto: "Following your clock again 🕰️", morning: "Good morning! ☀️", day: "What a nice day ☁️", evening: "Ooh, a sunset 🌇", night: "Look at the stars ✨" }[pickScene];
+      return pip.react(P, "happy", 2000, line);
+    }
     if (lower === "/nap") return pip.react(P, "sleep", 6000, "zzz… (press any key)");
     if (lower === "/help") {
       setView("chat");
@@ -659,7 +686,8 @@ export function App() {
   const openTasks = data.tasks.filter((t) => !t.done).length;
 
   // Stage: aura line + 7 sprite rows + ground
-  const cells = pip.toCells(pip.pixels(pip.pose(P, { typing })));
+  const catGrid = pip.pixels(pip.pose(P, { typing }));
+  const cells = pip.toCells(catGrid);
   const aura = pip.aura(P);
   let bubble = P.bubble;
   if (!bubble && status.whatsapp === "qr") bubble = "Scan the QR code to link WhatsApp!";
@@ -683,7 +711,35 @@ export function App() {
   const bubbleTop = 1;
 
   const stage = [];
-  if (showSprite) {
+  const sceneMode = data.scene || "auto";
+  if (showSprite && sceneMode !== "off") {
+    // Pip in its little world (src/scene.js): the scene fills the whole stage, Pip on top, then the aura and the
+    // speech bubble written over it (the bubble on a solid box so it's always easy to read).
+    const auraRows = showAura ? 1 : 0;
+    const period = PERIODS.includes(sceneMode) ? sceneMode : periodAt();
+    const world = overlay(sceneGrid(cols, pip.H + auraRows * 2, P.frame, { period }), catGrid, P.x, auraRows * 2);
+    const rows = pip.toCells(world);
+    const write = (r, x, text, fg, bg) => {
+      if (!rows[r]) return;
+      for (const ch of text) {
+        const w = charWidth(ch);
+        if (x < 0 || x + w > cols) break;
+        const back = bg || rows[r][x]?.bg || rows[r][x]?.fg;
+        rows[r][x] = { ch, fg, bg: back };
+        if (w === 2) rows[r][x + 1] = { ch: "", fg, bg: back };
+        x += w;
+      }
+    };
+    if (auraRows && aura?.text?.trim()) {
+      const lead = aura.text.length - aura.text.trimStart().length;
+      write(0, Math.min(P.x + 13, cols - 4) + lead, aura.text.trim(), aura.color, skyColor(period, 1, pip.H + 2));
+    }
+    if (bubbleRows) {
+      const bx = side === "right" ? P.x + pip.W + 1 : Math.max(0, P.x - bubbleW - 1);
+      bubbleRows.forEach((line, i) => write(auraRows + bubbleTop + i, bx, line, "#e5e7eb", "#1b1e27"));
+    }
+    rows.forEach((row, y) => stage.push(h(Box, { key: y, height: 1, width: cols, overflow: "hidden" }, cellsToRow(row, "s"))));
+  } else if (showSprite) {
     if (showAura) stage.push(h(Text, { key: "aura", color: aura?.color, wrap: "truncate" }, " ".repeat(Math.min(P.x + 13, cols - 4)) + (aura?.text || " ")));
     cells.forEach((row, y) => {
       const bubbleLine = bubbleRows && y >= bubbleTop && y < bubbleTop + bubbleRows.length ? bubbleRows[y - bubbleTop] : null;
@@ -739,9 +795,12 @@ export function App() {
   // Tabs
   const openApps = (data.apps || []).filter((a) => !["offer", "rejected"].includes(a.status)).length;
   const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps };
+  // Little icons on the tabs when there's room for them.
+  const ICON = { chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", search: "🔎", files: "📎", log: "📜" };
+  const icons = cols >= 90;
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
     const active = v === view;
-    const label = ` ${LABEL[v]}${badge[v] ? ` ${badge[v]}` : ""} `;
+    const label = ` ${icons ? `${ICON[v]} ` : ""}${LABEL[v]}${badge[v] ? ` ${badge[v]}` : ""} `;
     return h(Text, { key: v, bold: active, color: active ? "#06201c" : v === "drafts" && badge.drafts ? "#fbbf24" : "#9ca3af", backgroundColor: active ? TEAL : undefined }, label + (i < VIEWS.length - 1 ? "" : ""));
   }), h(Text, { dimColor: true }, "   Tab ⇥ to switch"));
 
@@ -780,8 +839,10 @@ export function App() {
 
   // Prompt
   const haikuMode = status.chatMode === "haiku";
+  // The empty prompt shows a different idea every few seconds, so you find out what Pip can do.
+  const tip = TIPS[Math.floor(Date.now() / 9000) % TIPS.length];
   const placeholder = { search: "Search your chats…", files: "Find a file by name…" }[view] ||
-    (haikuMode ? "Ask Claude Haiku anything… (/pip to go back)" : "Tell Pip what you need… (/help · /ask for plain Haiku)");
+    (haikuMode ? "Ask Claude Haiku anything… (/pip to go back)" : `Tell Pip what you need… try: ${tip}`);
   const promptBox = confirm
     ? h(Box, { borderStyle: "round", borderColor: "#fbbf24", paddingX: 1 },
         confirm.draft.kind === "laptop"
