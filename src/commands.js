@@ -12,7 +12,7 @@ import { tellMe, selfTest, refreshChat, digDeeper, recentChats, syncActiveChats 
 import { saveFile, fetchFile } from "./files.js";
 import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
-import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback } from "./learning.js";
+import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback } from "./learning.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 
@@ -333,6 +333,13 @@ export async function usageCheck() {
 // so two Claude answers never run at once.
 export async function route(text, source, { confirmSend, item, quick = false } = {}) {
   const lower = text.trim().toLowerCase();
+  try {
+    const prev = lastTrace();
+    const why = likelyMistake(text, prev, { pending: store.getPending() });
+    if (why && addFeedback(prev, `(noticed: ${why}) you then said: “${text.trim().slice(0, 200)}”`, { auto: true })) log(`Noted a likely mistake: "${prev.you}" (${why}).`);
+  } catch (e) {
+    log("Couldn't note a likely mistake:", e?.message || e);
+  }
   let m;
   if ((m = text.trim().match(/^\/(?:ask|haiku)\s+([\s\S]+)/i))) {
     working(item);
@@ -543,7 +550,7 @@ export async function command(text, { confirmSend } = {}) {
       store.setPending(null);
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project, screenshot: i.screenshot }));
       return results.join("\n\n");
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) {
@@ -631,6 +638,7 @@ export function doctor() {
     `Last message from your self-chat: ${health.lastSelfMessage || "none yet"}`,
     `Last WhatsApp message seen: ${health.lastAnyMessage || "none yet"}`,
     `Self-test: ${health.selfTest}`,
+    `WhatsApp Web parts Pip uses: ${health.waParts || "not checked yet"}`,
     `Watchdog: ${health.watchdog || "all good"}${health.lastWatchdogCheck ? ` (last check ${health.lastWatchdogCheck})` : ""}`,
     `Claude: ${useApi ? "API key" : claude ? `Claude Code (${claude}) · ${warmCount()} ready and waiting` : "Claude Code NOT FOUND"}`,
     `Search index: ${index.count().toLocaleString()} messages${status.indexing ? ` (indexing ${status.indexing.done}/${status.indexing.total})` : ""}`,
@@ -638,5 +646,6 @@ export function doctor() {
     `Chat mode: ${chatMode()}`,
     `Gmail: only when you ask · ${status.mail || "not checked yet"}`,
     `Laptop jobs running: ${status.jobsRunning || 0}`,
+    `Mistakes kept to learn from: ${(() => { const f = listFeedback(); const auto = f.filter((e) => e.auto).length; return `${f.length}${auto ? ` (${auto} I noticed myself)` : ""}`; })()}`,
   ].join("\n");
 }

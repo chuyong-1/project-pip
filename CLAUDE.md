@@ -177,6 +177,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   While Pip waits for an answer, only 👎 counts ("wrong one" answers the question). `npm run feedback` replays the
   saved mistakes against today's Pip in a throwaway folder (actions only recorded), sending only the owner's own words
   to Haiku. Real mistakes found this way become evals in `test/evals.test.js`.
+- Pip also notices likely mistakes itself (`likelyMistake` in `src/learning.js`): when the owner's next message, within
+  3 minutes, reads like a correction ("it should be a pdf", "no I meant…", "use chrome") or retries after an answer
+  that failed. That note is saved with `auto: true`, silently (the reply doesn't change), never while Pip was waiting
+  for the owner's yes/no. `/doctor` shows how many are kept.
 - Like everything in `data/`, these never leave the PC and are never committed.
 
 ## 4b. Context lanes (owner's request, 2026-11-09: "whatsapp context should stay in whatsapp, gmail in gmail,

@@ -20,6 +20,8 @@ LAPTOP ACTIONS — put each in "laptop" as {action, target, planner, builder}
 - planner / builder (task only): a model ONLY if the user named it. Codex models: "sol" ("use codex" = sol), "terra",
   "astra". Claude models: "haiku", "sonnet", "opus". "use astra" → builder "astra"; "use opus to plan and sonnet to
   code" → planner "opus", builder "sonnet". Otherwise both null: the app picks (Codex Sol). Never pick one yourself.
+- "make X … and take a screenshot": only the task (with "then open it" if they asked). The app takes the screenshot
+  itself when the job is done, so don't add a "screenshot" action and don't tell them to ask for it later.
 - Write the task target so the job can finish it alone, with no questions: what to make or change, where (full
   folder path), anything the user said about how it should look or work, and "then open/run it" if they asked.
 - WhatsApp files ("the pdf Ling sent") are not on the laptop yet: that's the WhatsApp skill, not send_file.

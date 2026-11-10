@@ -74,9 +74,11 @@ export function parseFeedback(text) {
   return { note: (m[1] || "").trim(), thumbsDown: t.startsWith("👎") };
 }
 
-export function addFeedback(trace, note = "") {
+// auto: noticed by Pip (see likelyMistake), not flagged by you.
+export function addFeedback(trace, note = "", { auto = false } = {}) {
   const all = readLines(FEEDBACK);
-  const entry = { id: (all.at(-1)?.id || 0) + 1, at: formatLocal(new Date()), note: clip(note, 400), trace };
+  if (auto && all.some((e) => e.trace?.ts && e.trace.ts === trace?.ts)) return null; // already noted
+  const entry = { id: (all.at(-1)?.id || 0) + 1, at: formatLocal(new Date()), note: clip(note, 400), ...(auto ? { auto: true } : {}), trace };
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.appendFileSync(FEEDBACK, JSON.stringify(entry) + "\n");
@@ -85,3 +87,20 @@ export function addFeedback(trace, note = "") {
 }
 
 export const listFeedback = () => readLines(FEEDBACK);
+
+// ---- noticing mistakes without a 👎 ----
+// You've corrected Pip in words far more often than with 👎 ("it should be a pdf", "no I meant Ling", "use chrome"
+// after "I can't search the web"). When your next message, within 3 minutes, reads like a correction, or follows an
+// answer that failed, the previous answer is kept as a likely mistake (auto: true) for npm run feedback. Silent: it
+// changes nothing about the reply. Never while Pip was waiting for your answer: "no" to "Send draft #3?" is an answer.
+const CORRECTION = /^(?:no+\b|nope\b|nah\b|nahi\b|not (?:that|this|the)\b|wrong one\b|i (?:said|meant|wanted|asked(?: for)?)\b|it should(?:'?ve| have)? be(?:en)?\b|it'?s (?:a|an|in|on|from|called)\b|that'?s not\b|you (?:didn'?t|did not|missed|forgot|got)\b|try again\b|still (?:not|no|wrong|nothing)\b|again\??$|use \S+(?: instead)?\s*$|instead\b|are you sure\b|it'?s there\b|it exists\b|check again\b)/i;
+const FAILED = /⚠️|couldn[’']?t|can[’']?t|cannot|no file|not found|didn[’']?t find|nothing found|no (?:chat|document|project) (?:called|matching|like)|isn[’']?t connected/i;
+export const LIKELY_WITHIN_MS = 3 * 60_000;
+export function likelyMistake(text, prev, { pending = null, now = Date.now() } = {}) {
+  const t = String(text || "").trim();
+  if (!prev?.ts || pending || now - prev.ts > LIKELY_WITHIN_MS || t.startsWith("/") || parseFeedback(t)) return null;
+  if (prev.via === "command" && !FAILED.test(prev.answer || "")) return null; // "send it" → "Sent" and then "no": not about that
+  if (CORRECTION.test(t)) return "you corrected it";
+  if (FAILED.test(prev.answer || "") && t.split(/\s+/).length <= 12) return "it failed and you tried again";
+  return null;
+}

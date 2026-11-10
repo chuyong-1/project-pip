@@ -68,6 +68,21 @@ if ($st.starts.Count -ge 4) {
     exit
 }
 $st.starts += $now
-Note 'Pip wasn''t running: starting it.'
-if (-not $DryRun) { Start-Process -FilePath (Join-Path $root 'start.bat') -WorkingDirectory $root -WindowStyle Minimized }
+$lastSeen = ''
+try {
+    $b = Get-Content (Join-Path $data 'heartbeat.json') -Raw | ConvertFrom-Json
+    $lastSeen = " (last sign of life $([DateTimeOffset]::FromUnixTimeMilliseconds([long] $b.at).LocalDateTime.ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)))"
+} catch {}
+Note "Pip wasn't running$lastSeen`: starting it."
+if (-not $DryRun) {
+    # Started through WMI so Pip isn't part of this scheduled task: Windows can end a task's processes when the task
+    # ends or hits its time limit, and Pip must outlive the check that started it. Window: minimised, not focused.
+    $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16] 7 }
+    $bat = Join-Path $root 'start.bat'
+    $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "cmd.exe /c `"`"$bat`"`""; CurrentDirectory = $root; ProcessStartupInformation = $si }
+    if ($r.ReturnValue -ne 0) {
+        Note "Couldn't start Pip through WMI (code $($r.ReturnValue)); starting it directly."
+        Start-Process -FilePath $bat -WorkingDirectory $root -WindowStyle Minimized
+    }
+}
 Save

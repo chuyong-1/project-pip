@@ -129,6 +129,38 @@ export async function sendMediaToMe(media, caption, asDocument) {
 }
 
 
+// ---- early warning: is WhatsApp Web still built the way Pip expects? ----
+// Pip uses some of WhatsApp Web's own hidden parts (downloads, the chat list, loading older messages, your ids).
+// When WhatsApp updates its site, one can vanish and a feature breaks quietly (2026-11-10: photo downloads). This
+// checks they're all still there (read-only: it only looks), so you hear about it before you hit the error.
+export const WA_PARTS = {
+  "WAWebCollections.Chat": "reading your chats",
+  "WAWebCollections.Msg": "finding messages and files",
+  "WAWebDownloadManager.downloadManager.downloadAndMaybeDecrypt": "downloading files people sent",
+  "WAWebChatLoadMessages.loadEarlierMsgs": "searching further back in a chat",
+  "WAWebUserPrefsMeUser.getMaybeMePnUser": "knowing which chat is your own",
+  "WAWebUserPrefsMeUser.getMaybeMeLidUser": "knowing which chat is your own",
+  "WWebJS.processMediaData": "sending files and screenshots to you",
+};
+export function checkPartsInPage(paths) {
+  const missing = [];
+  for (const p of paths) {
+    const [mod, ...rest] = p.split(".");
+    try {
+      let v = mod === "WWebJS" ? window.WWebJS : window.require(mod);
+      for (const k of rest) v = v?.[k];
+      if (v === undefined || v === null) missing.push(p);
+    } catch {
+      missing.push(p);
+    }
+  }
+  return missing;
+}
+export async function checkWhatsAppParts() {
+  const missing = await ctx.wa.pupPage.evaluate(checkPartsInPage, Object.keys(WA_PARTS));
+  return { missing, broken: [...new Set(missing.map((p) => WA_PARTS[p]))] };
+}
+
 // ---- who am I? (phone-number id + hidden LID) ----
 
 export async function learnMyIds() {

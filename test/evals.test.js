@@ -163,6 +163,11 @@ const cases = [
     check: ({ did }) => (did.readChat.length === 1 && /^(all|everyone|everything|whatsapp)$/i.test(did.readChat[0]) && !did.drafts.length) || JSON.stringify(did),
   },
   {
+    name: "'make X, open it and take a screenshot': the screenshot waits for the job",
+    text: "Make a tic tac toe game And open it and take a screenshot",
+    check: ({ did }) => (did.laptop.some((l) => l.action === "task" && l.screenshot) && !did.laptop.some((l) => l.action === "screenshot")) || `laptop: ${JSON.stringify(did.laptop)}`,
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),

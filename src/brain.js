@@ -248,6 +248,8 @@ export function limitForwarded(plan) {
 // A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
 export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?)\b/i;
 
+const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
+
 export async function applyPlan(plan, actions, lastUserText = "") {
   const lines = [];
   for (const t of store.addTasks((plan.add || []).map((a) => ({ ...a, title: a.title || "Untitled task" })))) {
@@ -284,13 +286,19 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   }
   // The AI can only *ask* to send; the app always gets your final yes/no before anything goes out.
   for (const id of plan.send_drafts || []) extras.push(await actions.requestSend(id));
+  // "make X … and take a screenshot": the screenshot is taken when the job is done (decided by code from your words),
+  // not straight away, when it would only show what's on screen now (real miss, 2026-11-10).
+  const shotAfter = SCREENSHOT_WORDS.test(lastUserText) && (plan.laptop || []).some((j) => j.action === "task");
   for (const job of plan.laptop || []) {
+    if (shotAfter && job.action === "screenshot") continue;
     // A model is used only when YOU named it in this very message (never chosen by the AI on its own); otherwise the
     // job uses the default (Codex Sol, see chooseModels in src/laptop.js). "codex" on its own means Sol.
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
     // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
     const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
-    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome }));
+    const screenshot = shotAfter && job.action === "task";
+    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screenshot ? { screenshot } : {}) }));
+    if (screenshot) extras.push("📸 I'll send you a screenshot when it's done.");
   }
   if (plan.mail_question && actions.mail) extras.push(await actions.mail(plan.mail_question));
   if (plan.save_file?.query && actions.saveFile) {

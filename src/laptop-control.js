@@ -81,11 +81,13 @@ export function announce(text, label) {
   tellMe(text);
 }
 
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null } = {}) {
+// screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
+// is done (a safe action), so it shows the finished thing instead of an empty screen.
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false } = {}) {
   if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already running. Wait for one to finish, or */stop N* one (see */jobs*).`;
   // Project jobs bring their model already chosen (laptop.projectModel); other jobs pick theirs here.
   const m = project ? { planner: null, builder } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   jobs.set(job.id, job);
   watchProgress(job);
   jobsChanged();
@@ -108,6 +110,13 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
+      if (job.screenshot && !job.question) {
+        // A moment for anything the job opened to appear on screen.
+        setTimeout(async () => {
+          const r = await runLaptop("screenshot", `Screenshot after job #${job.id}`);
+          log(`Screenshot after job #${job.id}: ${r.split("\n")[0]}`);
+        }, 4000);
+      }
     } catch (e) {
       log(`Job #${job.id} failed:`, e?.stack || e);
       store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.cancelled ? "stopped" : "failed", result: job.cancelled ? "" : String(e.message).slice(0, 200) });
@@ -246,7 +255,7 @@ export async function runLaptop(action, target, opts = {}) {
       case "screenshot": {
         const file = await laptop.screenshot();
         try {
-          const ok = await sendLaptopFileToMe(file, "Screenshot", false);
+          const ok = await sendLaptopFileToMe(file, /^Screenshot/.test(target || "") ? target : "Screenshot", false);
           return ok ? "📸 Screenshot sent to your chat." : "📸 WhatsApp isn't connected, so I couldn't send the screenshot.";
         } finally {
           fs.rmSync(file, { force: true }); // never keep screenshots on disk
@@ -277,8 +286,8 @@ export async function runLaptop(action, target, opts = {}) {
   }
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null } = {}) {
-  const opts = { planner, builder, chrome, project };
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false } = {}) {
+  const opts = { planner, builder, chrome, project, screenshot };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -289,7 +298,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // Several actions in one answer ("open VS Code and make the folder"): one yes approves them all, in order.
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   const prev = store.getPending();
-  const items = [...(prev?.type === "confirm_laptop" ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, label }];
+  const items = [...(prev?.type === "confirm_laptop" ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, label }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   store.setPending({ question: `${question} (waiting for yes/no)`, type: "confirm_laptop", items });
   return items.length > 1

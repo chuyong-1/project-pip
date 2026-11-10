@@ -11,7 +11,7 @@ import * as index from "./messages.js";
 import { findClaude } from "./claude-cli.js";
 import { registerSelfChat } from "./whatsapp-guard.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
-import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages } from "./wa.js";
+import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
 import { runLaptop, interruptedJobs } from "./laptop-control.js";
@@ -83,6 +83,22 @@ async function tick() {
 }
 
 // ---- start ----
+
+// WhatsApp Web changed under Pip? Checked a minute after connecting and then daily; you hear about it once a day.
+async function checkParts() {
+  if (status.whatsapp !== "ready") return;
+  const r = await checkWhatsAppParts();
+  health.waParts = r.missing.length ? `changed: ${r.broken.join(", ")} may not work` : `all there (${new Date().toTimeString().slice(0, 5)})`;
+  changed();
+  if (!r.missing.length) return;
+  log(`WhatsApp Web parts missing: ${r.missing.join(", ")}`);
+  const st = store.loadState();
+  const today = store.formatLocal(new Date(), false);
+  if (st.waPartsWarned === today) return;
+  st.waPartsWarned = today;
+  store.saveState(st);
+  await tellMe(`⚠️ WhatsApp Web changed something, so these may not work until I'm updated: ${r.broken.join(", ")}. Everything else still works.`);
+}
 
 // Was Pip off before this start? Then, once WhatsApp is ready, say for how long and list what you typed meanwhile.
 async function tellDowntime(down, startedAt) {
@@ -182,6 +198,8 @@ export function start() {
       setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`), 4000);
     }
     if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
+    setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);
+    setInterval(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 24 * 3600_000);
     backfill(); // background; never delays your messages
     docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
     warmUp(); // a Claude waits ready for your next message (~1.5 s faster replies)
