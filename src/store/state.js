@@ -1,0 +1,65 @@
+// Pip's own state (data/state.json): the recent conversation, notices, laptop job history and other small things.
+import { readJson, writeJson, formatLocal } from "./json.js";
+
+// ---- bot state (which chat to use, recent conversation, digest date) ----
+
+export function loadState() {
+  return readJson("state.json", { chatId: null, history: [], lastDigest: null });
+}
+
+export function saveState(state) {
+  writeJson("state.json", state);
+}
+
+// botText is what you see; forAi (if given) is the version Claude may see later (without other people's messages).
+// lanes: which skills the exchange used (["whatsapp"], ["laptop", "tasks"], ["haiku"]…), so other areas can hide it.
+export function rememberExchange(userText, botText, source = "whatsapp", who = "pip", forAi = null, lanes = null) {
+  const state = loadState();
+  const entry = { at: formatLocal(new Date()), ts: Date.now(), you: userText, assistant: botText, source, who };
+  if (Array.isArray(lanes)) entry.lanes = lanes;
+  if (forAi !== null && forAi !== botText) entry.forAi = forAi;
+  state.history.push(entry);
+  state.history = state.history.slice(-200); // older exchanges get summarised into summary.md (see brain.js)
+  saveState(state);
+}
+
+// Short context for Claude: only the last few exchanges.
+export function recentHistory(n = 6) {
+  return loadState().history.slice(-n);
+}
+
+export function trimHistory(keep) {
+  const state = loadState();
+  state.history = keep > 0 ? state.history.slice(-keep) : [];
+  saveState(state);
+}
+// Reminders and summaries shown in the dashboard.
+// ---- laptop job history: so Pip knows what its jobs already did ("run it", "open the folder") ----
+
+export function recordJob(job) {
+  const state = loadState();
+  const list = (state.jobs || []).filter((j) => j.id !== job.id);
+  state.jobs = [...list, { ...job, at: formatLocal(new Date()) }].slice(-10);
+  saveState(state);
+}
+
+export function recentJobs() {
+  return loadState().jobs || [];
+}
+
+// After a restart nothing is running any more: anything still marked running was cut off.
+// Returns the jobs that were cut off, so Pip can tell you (and you can /rerun them).
+export function markJobsInterrupted() {
+  const state = loadState();
+  const cut = (state.jobs || []).filter((j) => j.state === "running");
+  if (!cut.length) return [];
+  state.jobs = state.jobs.map((j) => (j.state === "running" ? { ...j, state: "interrupted (Pip restarted)" } : j));
+  saveState(state);
+  return cut;
+}
+
+export function addNotice(kind, text) {
+  const state = loadState();
+  state.notices = [...(state.notices || []), { at: formatLocal(new Date()), kind, text }].slice(-50);
+  saveState(state);
+}
