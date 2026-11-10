@@ -295,6 +295,9 @@ export function start() {
     const flag = path.join(store.DATA_DIR, "restart.flag");
     if (!fs.existsSync(flag)) return;
     if (status.inflight.length || status.thinking || (status.jobsRunning || 0) || ctx.mailBusy) return; // wait — you're using it
+    // Not in the middle of WhatsApp starting up: restarting then broke the start ("Navigating frame was detached",
+    // seen 3 times on 2026-11-10). Give it up to 3 minutes; the watchdog handles a start that never finishes.
+    if (status.whatsapp === "starting" && Date.now() - startedAt < 180_000) return;
     fs.rmSync(flag, { force: true });
     log("Restarting to load an update (Pip was idle).");
     core.emit("fatal", "Restarting for an update…"); // start.bat brings Pip straight back

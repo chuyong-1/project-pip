@@ -108,7 +108,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   `remove-autostart.ps1`) runs `keepalive.ps1` every 3 minutes: it starts Pip if it isn't running (even after its
   window was closed; at most 4 starts an hour) and ends Pip only when its heartbeat is over 10 minutes old on two
   checks in a row (frozen; checks right after the laptop slept don't count), and only the process in `data/pip.lock`
-  that is node running `src\index.js`. Only `/quit` or Ctrl+C twice in Pip's screen stops Pip for real
+  that is node running `src\index.js`. If `start.bat`'s window is open without Pip on two checks in a row, that window is
+  stuck and is closed and started afresh. `start.bat` switches off QuickEdit for Pip's own window
+  (`tools/no-quickedit.ps1`): in a classic console, one click or text selection pauses the program inside it (Pip froze
+  for 15+ minutes on 2026-11-10). Only `/quit` or Ctrl+C twice in Pip's screen stops Pip for real
   (`data/stopped.flag`, cleared when Pip starts again). When Pip comes back after 3+ minutes off, it tells the owner
   for how long and lists what they typed meanwhile, **without running it** (a late "yes" must not fire by itself).
 - After changing a skill or `src/brain.js`, run `npm test` and `npm run evals` (real mistakes, against Haiku), and

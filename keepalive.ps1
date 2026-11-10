@@ -19,12 +19,13 @@ if (-not (Test-Path $data)) { exit }
 if (Test-Path (Join-Path $data 'stopped.flag')) { if ($DryRun) { Write-Output 'stopped on purpose: leaving it off' }; exit }
 
 $statePath = Join-Path $data 'keepalive.json'
-$st = [ordered]@{ lastRun = 0; strikes = 0; starts = @() }
+$st = [ordered]@{ lastRun = 0; strikes = 0; launcherWait = 0; starts = @() }
 if (Test-Path $statePath) {
     try {
         $j = Get-Content $statePath -Raw | ConvertFrom-Json
         $st.lastRun = [double] $j.lastRun
         $st.strikes = [int] $j.strikes
+        $st.launcherWait = [int] $j.launcherWait
         $st.starts = @($j.starts | ForEach-Object { [double] $_ })
     } catch {}
 }
@@ -42,6 +43,7 @@ if ($pipPid) {
 }
 
 if ($proc) {
+    $st.launcherWait = 0
     $beat = $null
     try { $beat = Get-Content (Join-Path $data 'heartbeat.json') -Raw | ConvertFrom-Json } catch {}
     $age = if ($beat.at) { $now - [double] $beat.at } else { 0 }
@@ -57,8 +59,20 @@ if ($proc) {
 $st.strikes = 0
 
 # Not running. If start.bat is already open it's about to start Pip again (it waits 10 s after a crash): leave it.
-$launcher = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like "*$root*start.bat*" }
-if ($launcher) { if ($DryRun) { Write-Output 'start.bat is already bringing it back' }; Save; exit }
+$launcher = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -like "*$root*start.bat*" })
+if ($launcher.Count) {
+    # Normally start.bat brings Pip back within ~10 s. Still no Pip on the next check means its window is stuck (real
+    # miss, 2026-11-10: a text selection in the window paused start.bat itself), so close that window and start afresh.
+    $st.launcherWait = [int] $st.launcherWait + 1
+    if ($st.launcherWait -lt 2) {
+        if ($DryRun) { Write-Output 'start.bat is already bringing it back' }
+        Save
+        exit
+    }
+    Note "start.bat has been open without Pip for two checks: its window is stuck, closing it to start afresh."
+    if (-not $DryRun) { foreach ($l in $launcher) { & taskkill.exe /pid $l.ProcessId /T /F | Out-Null } }
+}
+$st.launcherWait = 0
 
 $st.starts = @($st.starts | Where-Object { $now - $_ -lt 3600000 })
 if ($st.starts.Count -ge 4) {
@@ -71,7 +85,9 @@ $st.starts += $now
 $lastSeen = ''
 try {
     $b = Get-Content (Join-Path $data 'heartbeat.json') -Raw | ConvertFrom-Json
-    $lastSeen = " (last sign of life $([DateTimeOffset]::FromUnixTimeMilliseconds([long] $b.at).LocalDateTime.ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)))"
+    if ([double] $b.at -gt 0) {
+        $lastSeen = " (last sign of life $([DateTimeOffset]::FromUnixTimeMilliseconds([long] $b.at).LocalDateTime.ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)))"
+    }
 } catch {}
 Note "Pip wasn't running$lastSeen`: starting it."
 if (-not $DryRun) {

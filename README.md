@@ -234,6 +234,10 @@ It can't send, draft, forward, label or delete, and email content is treated as 
 - **Keep-alive.** Every 3 minutes Windows checks that Pip is running and starts it again if not, even if its window
   was closed. If Pip freezes for over 10 minutes, it's restarted. `/quit` (or Ctrl+C twice) is the only way to really
   stop it. Set up with `install-keepalive.ps1` (part of `install-autostart.ps1`); undo with `remove-autostart.ps1`.
+- **Clicking in Pip's window is safe.** In a classic console window, a click or a text selection used to pause Pip
+  until you pressed Esc. `start.bat` switches that ("QuickEdit") off for Pip's window, and if the window ever gets
+  stuck anyway, the keep-alive closes it and starts a fresh one. Pip uses the full window (no endless scrollback);
+  PgUp/PgDn scroll the chat.
 - **"I was off" note.** When Pip comes back after 3+ minutes, it tells you for how long and why, and lists what you
   sent meanwhile, without running it (a late "yes" must never fire by itself).
 - **Self-healing.** A watchdog restarts Pip (once it's idle) if WhatsApp gets stuck or its page closes, at most 3
