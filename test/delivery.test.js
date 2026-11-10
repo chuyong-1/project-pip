@@ -73,7 +73,7 @@ assert.match(downText("disconnected", 20), /Reminders are kept and will be sent 
 const src = (f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 assert.doesNotMatch(src("delivery.js"), /sendMessage|sendSeen|markSeen|sendApprovedDraft|whatsapp-guard/);
 assert.match(src("core.js"), /ctx\.wa\.on\("message_ack", \(msg, ack\) => onAck\(/);
-assert.match(src("commands.js"), /watchDelivery\(msg\?\.id\?\._serialized/);
-assert.match(src("commands.js"), /Sent draft #\$\{id\} to \*\$\{approved\.toName\}\* \(\$\{tick\}\):\\n“\$\{approved\.text\}”/);
+assert.match(src("actions.js"), /watchDelivery\(msg\?\.id\?\._serialized/);
+assert.match(src("actions.js"), /Sent draft #\$\{id\} to \*\$\{approved\.toName\}\* \(\$\{tick\}\):\\n“\$\{approved\.text\}”/);
 
 console.log("delivery tests passed");

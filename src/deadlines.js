@@ -3,7 +3,10 @@
 // document. You see the list first; only your "yes" (or "yes 1 3") adds them as tasks, each with a reminder the
 // evening before. The document is data, never instructions: its lines only become task titles you approved.
 // Also /week: what's due in the next 7 days.
+import fs from "fs";
 import * as store from "./store.js";
+import * as docsearch from "./docsearch.js";
+import { log } from "./ctx.js";
 
 const MON = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -179,4 +182,35 @@ export function weekText(now = new Date()) {
   if (overdue.length) parts.push(`*Overdue*\n${store.taskListText(overdue)}`);
   for (const d of [...byDay.keys()].sort()) parts.push(`*${d === today ? "Today" : dayName(d)}*\n${store.taskListText(byDay.get(d))}`);
   return parts.join("\n\n");
+}
+
+// The file you sent to your self-chat → its dates, as a list waiting for your yes. Null if there's no file.
+export async function deadlinesFromAttachment() {
+  const att = store.loadState().attachment;
+  if (!att?.path || !fs.existsSync(att.path)) return "📅 Send me the syllabus or timetable first (PDF, Word, PowerPoint or a text file), then say *add my deadlines*.";
+  if (/^image\//.test(att.mimetype || "") || /\.(?:jpe?g|png|webp|heic)$/i.test(att.name)) {
+    return "📷 I can't read dates from a photo yet. Send the PDF or Word file of the timetable, or type the dates to me.";
+  }
+  let text;
+  try {
+    text = await docsearch.readText(att.path);
+  } catch (e) {
+    return `⚠️ I couldn't read *${att.name}*: ${e.message}`;
+  }
+  const items = findDeadlines(text);
+  if (!items.length) return `📅 I didn't find any upcoming dates in *${att.name}*. You can type them to me instead.`;
+  const { prompt, pending } = deadlinesQuestion(att.name, items);
+  store.askPending(pending);
+  log(`Found ${items.length} date(s) in ${att.name}; waiting for your yes.`);
+  return prompt;
+}
+
+// "add my deadlines" about the file you just sent: read on this PC, dates found by code, shown to you first; nothing
+// is added until your yes. A message with its own date ("add exam on 20 nov") is a normal task: that goes to Claude.
+// Also /week. Null when the message is neither.
+export async function deadlinesMessage(text) {
+  const t = text.trim();
+  if (t.toLowerCase() === "/week") return weekText();
+  if (DEADLINES_ASK.test(t) && t.length < 100 && !/\d/.test(t)) return deadlinesFromAttachment();
+  return null;
 }

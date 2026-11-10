@@ -63,7 +63,7 @@ assert.equal(st.studyOutput(null), null);
 const lc = fs.readFileSync(new URL("../src/laptop-control.js", import.meta.url), "utf8");
 assert.match(lc, /studyOutput\(job\.study\)/);
 assert.match(lc, /sendLaptopFileToMe\(pack, `📚 Study pack: /);
-assert.match(fs.readFileSync(new URL("../src/commands.js", import.meta.url), "utf8"), /screenshot: i\.screenshot, study: i\.study/);
+assert.match(fs.readFileSync(new URL("../src/answers.js", import.meta.url), "utf8"), /screenshot: i\.screenshot, study: i\.study/);
 
 // 6. Typed by you, a study request goes straight to the study-pack job (decided by code, not by the AI), with the yes.
 const { command } = await import("../src/commands.js");

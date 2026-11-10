@@ -7,7 +7,13 @@
 //                                                   (only when you type it, Primary + Updates only); you see what it
 //                                                   found and your "yes" applies it. Emails never change anything alone.
 import * as store from "./store.js";
+import * as gmail from "./gmail.js";
+import { ctx, changed } from "./ctx.js";
+import { privateBlock } from "./private.js";
 import { dateTimeIn, reminderFor } from "./deadlines.js";
+
+// Messages that mention a company and "interview" but aren't news about it: questions, reminders, messages to people.
+const NOT_AN_UPDATE = /^\s*(?:when|what|did|do|does|is|are|any|has|have|remind|kab|kya|tell|reply|message|text|email|mail|write|draft|send|ask|search|find|check)\b/i;
 
 export const STATUSES = ["applied", "test", "interview", "offer", "rejected"];
 const ICON = { applied: "📨", test: "📝", interview: "🎤", offer: "🎉", rejected: "✖️" };
@@ -140,4 +146,63 @@ export function proposalsFrom(updates, apps = store.loadApps().apps) {
     out.push({ id: app.id, status: u.kind, when, line: `${label(app)} → ${u.kind}${when ? ` on ${whenText(when)}` : ""}` });
   }
   return out;
+}
+
+// "/apps check": the read-only Gmail helper looks for news about the companies you logged (only now, because you
+// typed it). What it found is shown to you (and kept out of Claude's copy of the chat); your yes applies it.
+export async function appsCheck() {
+  const { apps } = store.loadApps();
+  const open = apps.filter((a) => !["offer", "rejected"].includes(a.status));
+  if (!open.length) return apps.length ? "💼 All your applications are already settled (offer or rejected). */apps* shows them." : appsText();
+  ctx.mailBusy = true;
+  let updates;
+  try {
+    updates = await gmail.checkApplications(open.map((a) => a.company));
+  } catch (e) {
+    return gmail.state.needsAuth ? gmail.SIGN_IN_HELP : `⚠️ Couldn't check Gmail: ${e.message}`;
+  } finally {
+    ctx.mailBusy = false;
+  }
+  const known = updates.filter((u) => open.some((a) => a.company.toLowerCase() === String(u.company).toLowerCase()));
+  const seen = known.map((u) => `• *${u.company}*: ${u.kind}${u.when ? ` (${u.when})` : ""} · “${String(u.subject).slice(0, 70)}”`).join("\n");
+  const props = proposalsFrom(known);
+  if (!props.length) {
+    return privateBlock(`application email check: ${known.length} email(s), nothing to update`, known.length ? `💼 *In your email:*\n${seen}\nNothing new to update.` : `💼 No news about your ${open.length} open application${open.length === 1 ? "" : "s"} in your email (last 30 days).`);
+  }
+  const prompt = `💼 *Update ${props.length === 1 ? "this" : "these"}?*\n${props.map((p, i) => `${i + 1}) ${p.line}`).join("\n")}\nReply *yes*, *yes 1 2* for some, or *no*.`;
+  store.askPending({ question: `Apply ${props.length} application update(s) found in the user's email? (waiting for yes/no)`, type: "confirm_apps", items: props, prompt });
+  return privateBlock(`application email check: ${props.length} update(s) waiting for the user's yes`, `💼 *In your email:*\n${seen}\n\n${prompt}`);
+}
+
+// Your typed messages about applications: /apps, /apps check, /apps 3 offer, "applied to X", "interview at X on…".
+// Null when the message isn't about one (questions, reminders and messages to people go to Claude as before).
+export async function appsMessage(text) {
+  const t = text.trim();
+  const lower = t.toLowerCase();
+  let m;
+  if (lower === "/apps") return appsText();
+  if (lower === "/apps check") return appsCheck();
+  if ((m = t.match(/^\/apps\s+(.+)$/i))) {
+    const r = appsCommand(m[1].trim());
+    if (r) {
+      changed();
+      return r;
+    }
+  }
+  const applied = parseApplied(t);
+  if (applied) {
+    const { app, existed } = addApp(applied);
+    changed();
+    return existed
+      ? `💼 You already have ${app.company}${app.role ? ` (${app.role})` : ""} in your list (#${app.id}, ${app.status}). */apps* shows them all.`
+      : `💼 Logged #${app.id}: *${app.company}*${app.role ? ` (${app.role})` : ""}, applied today. Good luck! 🍀\n_Tell me when you hear back (“interview at ${app.company} on 20 Nov 10am”). */apps* shows them all._`;
+  }
+  // "got an interview at Zomato on 20 Nov 10am", "Swiggy rejected me" (not a question, not a "remind me…").
+  // Not "tell Zomato HR I'll attend the interview" either: messages to someone are drafts, for Claude as before.
+  if (/\?\s*$/.test(t) || NOT_AN_UPDATE.test(t) || /\bremind me\b/i.test(t)) return null;
+  const u = parseUpdate(t);
+  if (!u) return null;
+  const r = applyUpdate(u.app.id, u.status, u.when);
+  changed();
+  return u.status === "interview" && !u.when ? `${r}\n_When is it? Tell me (“Zomato interview on 20 Nov 10am”) and I'll remind you._` : r;
 }

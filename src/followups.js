@@ -30,3 +30,18 @@ export function setQuiet(on) {
   state.quiet = Boolean(on);
   store.saveState(state);
 }
+
+// /quiet: no "no reply yet" lines and no 9 pm list (reminders and the morning message still come). /quiet off undoes
+// it. Null for anything else.
+export function quietCommand(text) {
+  const lower = text.trim().toLowerCase();
+  if (lower === "/quiet" || lower === "/quiet on") {
+    setQuiet(true);
+    return "🤫 Quiet: no “no reply yet” lines and no 9 pm list. Reminders and the morning message still come. */quiet off* to undo.";
+  }
+  if (lower === "/quiet off" || lower === "/unquiet") {
+    setQuiet(false);
+    return "🔔 Back on: “no reply yet” lines in the morning and the 9 pm list of tomorrow.";
+  }
+  return null;
+}

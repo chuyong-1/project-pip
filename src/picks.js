@@ -80,3 +80,13 @@ export function choose(answer, names) {
 // "same" / "same folder" / "wahi": put the file you just sent where the last file of that kind went.
 export const SAME_FOLDER = /^(?:same|same place|same folder|same as (?:last time|before)|like last time|wahi|wahin|wahi pe|usi me|usi mein)[\s.!]*$/i;
 export const extOf = (name) => (String(name || "").match(/\.([a-z0-9]{1,6})$/i)?.[1] || "").toLowerCase();
+
+// /picks and /unpick name. Null for anything else.
+export function picksCommand(text) {
+  const t = text.trim();
+  if (t.toLowerCase() === "/picks") return describePicks();
+  const m = t.match(/^\/unpick\s+(.+)$/i);
+  if (!m) return null;
+  const gone = forgetPick(m[1]);
+  return gone.length ? `📌 Forgot: ${gone.join("; ")}. I'll ask again next time.` : `📌 No pick called “${m[1].trim()}”. */picks* shows them.`;
+}

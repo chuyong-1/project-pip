@@ -57,7 +57,7 @@ assert.ok(isInstant("/quiet") && isInstant("/quiet off"));
 // 5. Wiring: the morning message gets the list unless quiet; the 9 pm list respects quiet; nothing is sent to anyone.
 const core = fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8");
 assert.match(core, /const waitingOn = isQuiet\(\) \? \[\] : waitingOnThem\(now\.getTime\(\)\)/);
-assert.match(core, /TOMORROW_TIME\) && status\.whatsapp === "ready" && !isQuiet\(\)/);
+assert.match(core, /pm >= 0 && ready && !isQuiet\(\) && claimToday\("lastTomorrow", now\)/);
 const src = fs.readFileSync(new URL("../src/followups.js", import.meta.url), "utf8");
 assert.doesNotMatch(src, /sendMessage|sendApprovedDraft|tellMe|\.body/, "only whether they replied, never what; never sends");
 

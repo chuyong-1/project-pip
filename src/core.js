@@ -65,53 +65,56 @@ async function receiveFile(msg, forwarded = isForwarded(msg)) {
 
 // ---- reminders and daily summary: to your self-chat and the terminal ----
 
+// A message from Pip on its own (a reminder, the morning message…): on the screen and in your self-chat.
+async function notify(kind, text, opts) {
+  store.addNotice(kind, text);
+  core.emit("notice", text);
+  return tellMe(text, opts);
+}
+
+// Minutes past a daily "HH:MM" time today (negative before it), or null when that time is switched off.
+function minutesPast(time, now) {
+  if (!/^\d{1,2}:\d{2}$/.test(time)) return null;
+  const [h, m] = time.split(":").map(Number);
+  return now.getHours() * 60 + now.getMinutes() - (h * 60 + m);
+}
+
+// A once-a-day message: true (and marked as done for today) only the first time it's claimed each day.
+function claimToday(key, now) {
+  const today = store.formatLocal(now, false);
+  const state = store.loadState();
+  if (state[key] === today) return false;
+  state[key] = today;
+  store.saveState(state);
+  return true;
+}
+
 async function tick() {
   // Anything that couldn't go out earlier (WhatsApp was reconnecting) goes first, marked late.
   await deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e));
   for (const t of store.takeDueReminders()) {
     const text = `⏰ *Reminder*\n${store.describeTask(t)}${t.notes ? `\n_${t.notes}_` : ""}\n${REMINDER_HINT}`;
-    store.addNotice("reminder", text);
-    core.emit("notice", text);
     noteReminder([t.id]); // "10m", "tmrw" or "done" in the next hour act on this task (src/reminders.js)
-    await tellMe(text, { keep: "reminder", meta: { taskIds: [t.id] } });
+    await notify("reminder", text, { keep: "reminder", meta: { taskIds: [t.id] } });
   }
-  if (/^\d{1,2}:\d{2}$/.test(DIGEST_TIME)) {
-    const now = new Date();
-    const today = store.formatLocal(now, false);
-    const [h, m] = DIGEST_TIME.split(":").map(Number);
-    const state = store.loadState();
-    const late = now.getHours() * 60 + now.getMinutes() - (h * 60 + m); // minutes past the morning-message time
-    // WhatsApp still connecting (e.g. the laptop just woke up)? Wait up to 30 minutes for it, so the message isn't
-    // built while it would only say "WhatsApp is starting"; after that it's made anyway and kept until WhatsApp is back.
-    if (state.lastDigest !== today && late >= 0 && (status.whatsapp === "ready" || late >= 30)) {
-      state.lastDigest = today;
-      store.saveState(state);
-      // Every day, even with nothing on your list (src/morning.js): silence never looks like Pip being broken.
-      // "No reply yet" lines: who hasn't answered a message you sent (src/followups.js), unless you said /quiet.
-      const waitingOn = isQuiet() ? [] : waitingOnThem(now.getTime());
-      const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn });
-      store.addNotice("digest", text);
-      core.emit("notice", text);
-      await tellMe(text, { keep: "digest" });
-    }
+  const now = new Date();
+  const ready = status.whatsapp === "ready";
+  // The morning message, every day, even with nothing on your list (src/morning.js): silence never looks like Pip
+  // being broken. WhatsApp still connecting (e.g. the laptop just woke up)? It waits up to 30 minutes for it, so it
+  // isn't built while it would only say "WhatsApp is starting"; after that it's made anyway and kept until it's back.
+  const late = minutesPast(DIGEST_TIME, now);
+  if (late !== null && late >= 0 && (ready || late >= 30) && claimToday("lastDigest", now)) {
+    // "No reply yet" lines: who hasn't answered a message you sent (src/followups.js), unless you said /quiet.
+    const waitingOn = isQuiet() ? [] : waitingOnThem(now.getTime());
+    const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn });
+    await notify("digest", text, { keep: "digest" });
   }
-  // 9 pm: what's on tomorrow (only if something is). Sent while WhatsApp is connected that evening, not kept for
-  // later: by the next morning the morning message covers it.
-  if (/^\d{1,2}:\d{2}$/.test(TOMORROW_TIME) && status.whatsapp === "ready" && !isQuiet()) {
-    const now = new Date();
-    const today = store.formatLocal(now, false);
-    const [h, m] = TOMORROW_TIME.split(":").map(Number);
-    const state = store.loadState();
-    if (state.lastTomorrow !== today && now.getHours() * 60 + now.getMinutes() >= h * 60 + m) {
-      state.lastTomorrow = today;
-      store.saveState(state);
-      const text = tomorrowText(now);
-      if (text) {
-        store.addNotice("tomorrow", text);
-        core.emit("notice", text);
-        await tellMe(text);
-      }
-    }
+  // 9 pm: what's on tomorrow (only if something is), unless you said /quiet. Sent while WhatsApp is connected that
+  // evening, not kept for later: by the next morning the morning message covers it.
+  const pm = minutesPast(TOMORROW_TIME, now);
+  if (pm !== null && pm >= 0 && ready && !isQuiet() && claimToday("lastTomorrow", now)) {
+    const text = tomorrowText(now);
+    if (text) await notify("tomorrow", text);
   }
   changed();
 }

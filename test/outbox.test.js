@@ -68,8 +68,9 @@ store.takeOutbox();
 // 6. Wiring: reminders, the summary and job results are kept; the outbox is emptied on connect and every tick.
 const src = (f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 const core = src("core.js");
-assert.match(core, /tellMe\(text, \{ keep: "reminder"/);
-assert.match(core, /tellMe\(text, \{ keep: "digest" \}\)/);
+assert.match(core, /notify\("reminder", text, \{ keep: "reminder"/);
+assert.match(core, /notify\("digest", text, \{ keep: "digest" \}\)/);
+assert.match(core, /async function notify\(kind, text, opts\) \{[\s\S]*?return tellMe\(text, opts\);/);
 assert.match(core, /async function tick\(\) \{[\s\S]*?deliverKept\(\)/);
 assert.match(core, /on\("ready"[\s\S]*?deliverKept\(\)[\s\S]*?if \(readyOnce\) return/);
 assert.match(src("laptop-control.js"), /tellMe\(text, \{ keep: "job" \}\)/);

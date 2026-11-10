@@ -78,6 +78,7 @@ assert.doesNotMatch(imports, /gmail|messages\.js|wa\.js/i, "no email and no othe
 const core = fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8");
 assert.match(core, /buildMorning\(/);
 assert.doesNotMatch(core, /if \(open\.length\)/);
-assert.match(core, /status\.whatsapp === "ready" \|\| late >= 30/);
+assert.match(core, /const ready = status\.whatsapp === "ready";/);
+assert.match(core, /late >= 0 && \(ready \|\| late >= 30\) && claimToday\("lastDigest", now\)/);
 
 console.log("morning tests passed");
