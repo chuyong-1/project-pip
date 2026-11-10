@@ -175,8 +175,9 @@ export async function projectAction(p, { confirmSend } = {}) {
   if (!best) return `🤔 I couldn't find a project like “${p.query}”.\n${projects.describeProjects(list, 6)}`;
   if (!sure && p.query) {
     const options = [best, ...others].slice(0, 4);
-    store.setPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}` });
-    return `🤔 Which project?\n${options.map((o, i) => `${i + 1}) ${projects.projectLabel(o)}`).join("\n")}`;
+    const prompt = `🤔 Which project?\n${options.map((o, i) => `${i + 1}) ${projects.projectLabel(o)}`).join("\n")}`;
+    store.askPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}`, prompt });
+    return prompt;
   }
   // The project you're on now: "open pixelscrive in vscode", then "add a login page" carries on with pixelscrive.
   store.saveState({ ...store.loadState(), lastProject: { name: best.name, cwd: best.cwd, at: Date.now(), opened: p.action === "open" } });
@@ -308,10 +309,15 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   }
   // Several actions in one answer ("open VS Code and make the folder"): one yes approves them all, in order.
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
-  const prev = store.getPending();
-  const items = [...(prev?.type === "confirm_laptop" ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, label }];
+  // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
+  const prev = store.pendingOfType("confirm_laptop");
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, label }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
-  store.setPending({ question: `${question} (waiting for yes/no)`, type: "confirm_laptop", items });
+  const prompt = items.length > 1
+    ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`
+    : `🖥️ *${label}?*\nReply *yes* to go ahead, or *no*.`;
+  const now = store.askPending({ question: `${question} (waiting for yes/no)`, type: "confirm_laptop", items, prompt }, { replace: "confirm_laptop" });
+  if (!now) return `🖥️ *Also on the laptop: ${label}.* I'll ask about it after you answer the question above.`;
   return items.length > 1
     ? `🖥️ *And then: ${label}?*\nOne *yes* does all ${items.length}, in order. *no* cancels them.`
     : `🖥️ *${label}?*\nReply *yes* to go ahead, or *no*.`;

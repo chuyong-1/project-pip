@@ -161,7 +161,8 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
     want("open_tasks") ? data("open_tasks", JSON.stringify(tasks.filter((t) => !t.done).map(slim))) : "",
     want("recently_finished") ? data("recently_finished", JSON.stringify(tasks.filter((t) => t.done).slice(-5).map(slim))) : "",
     drafts.length ? data("pending_drafts_not_sent", JSON.stringify(drafts.map((d) => ({ id: d.id, to: d.toName, text: d.text })))) : "",
-    pendingVisible ? data("pip_is_waiting_for_an_answer_to", pending.question) : "",
+    // Questions asked in the same answer wait their turn (store.askPending); each shows only in its own skill set.
+    pendingVisible ? data("pip_is_waiting_for_an_answer_to", [pending.question, ...(pending.then || []).filter((q) => !laneOfPending(q) || lanes.includes(laneOfPending(q))).map((q) => `(asked next) ${q.question}`)].join("\n")) : "",
     attachment ? data("file_you_just_sent", `${attachment.name} — waiting for the user to say where to save it`) : "",
     jobs.length ? data("laptop_jobs", jobs.join("\n")) : "",
     // Project names, apps and dates only (what a session says stays in that session).

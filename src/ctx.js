@@ -50,7 +50,6 @@ export const chatIdOf = (msg) => {
 
 // Fresh-chat phrases: "/new", "/clear", "clear my screen", "new chat", "start fresh"…
 export const FRESH_CHAT = /^(?:\/new|\/clear|(?:please\s+)?clear(?:\s+(?:the|my|this))?\s+(?:screen|chat|terminal|history)|new\s+chat|start\s+(?:a\s+)?(?:fresh|new|over)(?:\s+chat)?|fresh\s+(?:start|chat))[\s.!]*$/;
-export const PENDING_MAX_AGE = 10 * 60 * 1000; // a yes/no question expires after 10 minutes
 
 // One job at a time, in order.
 let queue = Promise.resolve();

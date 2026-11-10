@@ -6,7 +6,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "test": "node test/store.test.js && node test/rules.test.js && node test/smart.test.js && node test/layout.test.js && node test/lanes.test.js && node test/watchdog.test.js && node test/fastpath.test.js && node test/jobs.test.js && node test/learning.test.js && node test/misses.test.js && node test/uptime.test.js && node test/followthrough.test.js && node test/incoming.test.js && node test/outbox.test.js && node test/smoke.test.js && node test/screen.test.js",
+    "test": "node test/store.test.js && node test/rules.test.js && node test/smart.test.js && node test/layout.test.js && node test/lanes.test.js && node test/watchdog.test.js && node test/fastpath.test.js && node test/jobs.test.js && node test/learning.test.js && node test/misses.test.js && node test/uptime.test.js && node test/followthrough.test.js && node test/incoming.test.js && node test/outbox.test.js && node test/pending.test.js && node test/smoke.test.js && node test/screen.test.js",
     "lint": "eslint src test tools",
     "evals": "node test/evals.test.js",
     "test:all": "npm run lint && npm test",

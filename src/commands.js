@@ -7,7 +7,7 @@ import * as gmail from "./gmail.js";
 import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
 import { findClaude, warmCount } from "./claude-cli.js";
 import { sendApprovedDraft, deleteSessionTexts } from "./whatsapp-guard.js";
-import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
+import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest, refreshChat, digDeeper, recentChats, syncActiveChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
 import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
@@ -78,8 +78,9 @@ function notFound(name, question) {
   const near = index.suggestChats(name);
   if (!near.length) return `⚠️ I couldn't find a chat called “${name}”. Try their name as it's saved in WhatsApp.`;
   const names = near.map((c) => c.name);
-  store.setPending({ question: `${question} No chat is called that exactly. Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}` });
-  return `🤔 No chat called “${name}”. Did you mean:\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+  const prompt = `🤔 No chat called “${name}”. Did you mean:\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+  store.askPending({ question: `${question} No chat is called that exactly. Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}`, prompt });
+  return prompt;
 }
 
 // Not a chat name: "all", "whatsapp", "everyone"… (real miss, 2026-11-10: "All Over whatsapp" opened "All india
@@ -198,8 +199,9 @@ export const actions = {
     if (matches.length > 1) {
       const names = matches.slice(0, 6).map((c) => c.name);
       // Remember the question so a reply like "the second one" or "Sam Lee" finishes the draft.
-      store.setPending({ question: `Which "${to}" should get the draft "${text}"? Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}` });
-      return `🤔 Which “${to}” do you mean?\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+      const prompt = `🤔 Which “${to}” do you mean?\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
+      store.askPending({ question: `Which "${to}" should get the draft "${text}"? Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}`, prompt });
+      return prompt;
     }
     rememberLastChat(matches[0]);
     const d = store.addDraft({ chatId: matches[0].id, toName: matches[0].name, text });
@@ -245,8 +247,10 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
         core.emit("thinking", false);
         return (await confirmSend(d)) ? (await sendDraftNow(id)).text : `Okay, draft #${id} was not sent.`;
       }
-      store.setPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id });
-      return `📤 Send draft #${id} to *${d.toName}*?\n“${d.text}”\nReply *yes* to send it, or *no*.`;
+      const prompt = `📤 Send draft #${id} to *${d.toName}*?\n“${d.text}”\nReply *yes* to send it, or *no*.`;
+      // Each draft gets its own yes: a second one in the same answer waits its turn instead of replacing the first.
+      const now = store.askPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id, prompt });
+      return now ? prompt : `📝 Draft #${id} to *${d.toName}* is ready too. I'll ask about it after you answer the question above.`;
     };
     const laptopJob = (action, target, models = {}) => laptopAction(action, target, { confirmSend, ...models });
     // Only for your own typed request to reply to someone — never for forwarded content.
@@ -380,9 +384,10 @@ export async function route(text, source, { confirmSend, item, quick = false } =
 
 // ---- fast path: common requests answered by code in milliseconds, no AI (see src/fastpath.js) ----
 // Only for your own typed messages (route is never used for forwarded content), and never while Pip is waiting for
-// your answer to a question. Anything unclear returns null and goes to Claude as usual.
+// your yes/no (that answer must stay in order). A "which one?" question waiting doesn't slow quick lookups down: it
+// stays waiting for your answer. Anything unclear returns null and goes to Claude as usual.
 export async function fastPath(text, source) {
-  if (store.getPending()) return null;
+  if (store.isConfirm(store.getPending())) return null;
   const f = parseFast(text);
   if (!f) return null;
   let reply = null;
@@ -540,33 +545,28 @@ export async function command(text, { confirmSend } = {}) {
   if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
 
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
-  let waiting = store.getPending();
-  if (waiting?.type?.startsWith("confirm_") && Date.now() - (store.parseLocal(waiting.at)?.getTime() || 0) > PENDING_MAX_AGE) {
-    store.setPending(null); // too old: a late "yes" must not trigger anything
-    waiting = null;
-  }
+  // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
+  // Once one is answered, the next question waiting its turn (store.askPending) is asked.
+  const waiting = store.getPending();
+  // Shows the question that moved up, if it's still the one being asked.
+  const withPromoted = (text, promoted) => (promoted && store.getPending()?.question === promoted.question ? `${text}\n\n${promoted.prompt || promoted.question}` : text);
+  const thenNext = (text) => withPromoted(text, store.nextPending());
   if (waiting?.type === "confirm_laptop") {
     if (/^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|yes please|confirm)[\s.!]*$/.test(lower)) {
-      store.setPending(null);
+      const promoted = store.nextPending(); // before running, so a question a job asks waits behind it
       const items = waiting.items || [waiting];
       const results = [];
       for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project, screenshot: i.screenshot }));
-      return results.join("\n\n");
+      return withPromoted(results.join("\n\n"), promoted);
     }
-    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) {
-      store.setPending(null);
-      return "Okay, I didn't do that.";
-    }
+    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) return thenNext("Okay, I didn't do that.");
   }
   if (waiting?.type === "confirm_send") {
     if (/^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|send|send it|yes send it|yes please)[\s.!]*$/.test(lower)) {
-      store.setPending(null);
-      return (await sendDraftNow(waiting.draftId)).text;
+      const promoted = store.nextPending(); // before sending, so the next question is up even if this send fails
+      return withPromoted((await sendDraftNow(waiting.draftId)).text, promoted);
     }
-    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|dont send|no thanks)[\s.!]*$/.test(lower)) {
-      store.setPending(null);
-      return `Okay, draft #${waiting.draftId} was not sent.`;
-    }
+    if (/^(?:n|no|nope|nah|cancel|stop|don'?t|dont send|no thanks)[\s.!]*$/.test(lower)) return thenNext(`Okay, draft #${waiting.draftId} was not sent.`);
   }
   // Plain-language approval typed by YOU ("send it", "yes send", "ok send the message") → your latest pending draft.
   // Matched here in code, never by the AI, so only your own typed words can approve a draft.
@@ -616,7 +616,7 @@ export function isInstant(text) {
 // while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
 export function skipsQueue(text) {
   if (isInstant(text)) return true;
-  return chatMode() !== "haiku" && !store.getPending() && parseFast(text) !== null;
+  return chatMode() !== "haiku" && !store.isConfirm(store.getPending()) && parseFast(text) !== null;
 }
 
 // Typed in the terminal. Commands run directly; anything else goes to Claude.
