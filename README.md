@@ -288,6 +288,7 @@ Copy `.env.example` to `.env` (all optional).
 | `LAPTOP_PROGRESS_MIN` | Minutes between job updates in your chat (default 2) |
 | `PIP_WARM_SETS` | Waiting Claudes besides general chat: 2 (default), 1 or 0 (~250 MB each) |
 | `PIP_VSCODE_LIVE=0` | Don't follow a project job's changes in VS Code |
+| `PIP_ALT_SCREEN=0` | Draw Pip in the normal terminal screen instead of full screen (then the window keeps scrollback) |
 | `PLAN_5H_BUDGET_USD` · `PLAN_WEEK_BUDGET_USD` | Rough plan size for the usage estimate |
 
 </details>

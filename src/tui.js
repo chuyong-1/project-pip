@@ -271,6 +271,7 @@ export function App() {
   const [history, setHistory] = useState([]);
   const [histPos, setHistPos] = useState(-1);
   const [scroll, setScroll] = useState(0);
+  const maxScrollRef = useRef(0); // how far up the current view can go (PgUp stops at the top)
   const [confirm, setConfirm] = useState(null);
   const [search, setSearch] = useState(null);
   const [fileSearch, setFileSearch] = useState(null);
@@ -520,7 +521,8 @@ export function App() {
       setView("chat");
       return;
     }
-    if (key.pageUp) return setScroll((s) => s + 8);
+    // PgUp stops at the top of the chat: it used to keep counting, so coming back down took just as many PgDn presses.
+    if (key.pageUp) return setScroll((s) => Math.min(maxScrollRef.current, s + 8));
     if (key.pageDown) return setScroll((s) => Math.max(0, s - 8));
     if (key.upArrow) {
       if (!history.length) return;
@@ -675,6 +677,7 @@ export function App() {
 
   const anchorBottom = view === "chat" || view === "log";
   const maxScroll = Math.max(0, lines.length - contentH);
+  maxScrollRef.current = maxScroll;
   const s = Math.min(scroll, maxScroll);
   const visible = anchorBottom
     ? lines.slice(Math.max(0, lines.length - contentH - s), lines.length - s)
@@ -704,6 +707,17 @@ export function App() {
 }
 
 export function runTui() {
+  // Full screen, like vim or htop: Pip draws on the terminal's alternate screen, which has no scrollback, so old frames
+  // no longer pile up above it (owner, 2026-11-10: "why can i scroll infinitely"). The normal screen comes back when
+  // Pip closes. PgUp/PgDn scroll the chat inside Pip. PIP_ALT_SCREEN=0 turns this off.
+  if (process.stdout.isTTY && process.env.PIP_ALT_SCREEN !== "0") {
+    process.stdout.write("\x1b[?1049h\x1b[2J\x1b[H");
+    process.on("exit", () => {
+      try {
+        process.stdout.write("\x1b[?1049l");
+      } catch {}
+    });
+  }
   start();
   render(h(App), { exitOnCtrlC: false, patchConsole: false });
 }

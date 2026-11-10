@@ -194,7 +194,30 @@ export function vscodeTarget(target) {
   return p;
 }
 // VS Code always gets the project's whole folder (topFolder); a file opens inside that folder's window.
-let launchVscode = (args) => spawn("cmd", ["/c", findVscode(), ...args], { cwd: HOME, windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+// The whole command goes to cmd as ONE quoted line ("/s /c" + verbatim): with separate arguments, cmd stripped the
+// quotes when both VS Code's path and the folder had spaces, so "Desktop\Tic Tac Toe" never opened while Pip said it
+// did (real miss, 2026-11-10). Resolves { ok, why } once VS Code's launcher answers, so failures are reported.
+export function vscodeCommandLine(args, exe = findVscode()) {
+  const q = (a) => `"${String(a).replace(/"/g, "")}"`;
+  return `"${[exe, ...args].map(q).join(" ")}"`;
+}
+let launchVscode = (args) =>
+  new Promise((resolve) => {
+    let settled = false;
+    let err = "";
+    const done = (ok, why = "") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ok, why });
+    };
+    const timer = setTimeout(() => done(true), 20_000); // still starting up: it's on its way
+    timer.unref?.();
+    const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", vscodeCommandLine(args)], { cwd: HOME, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", (e) => done(false, e.message));
+    child.on("exit", (code) => done(code === 0, err.trim().split(/\r?\n/)[0] || `exit code ${code}`));
+  });
 export const __setVscodeLauncher = (fn) => (launchVscode = fn); // tests
 export async function open(target) {
   const t = String(target).trim();
@@ -203,7 +226,8 @@ export async function open(target) {
   if (p) {
     const file = fs.statSync(p).isFile() ? p : null;
     const top = topFolder(file ? path.dirname(p) : p);
-    launchVscode(file ? [top, file] : [top]);
+    const r = await launchVscode(file ? [top, file] : [top]);
+    if (r && r.ok === false) throw new Error(`VS Code didn't open ${path.basename(top)} (${r.why})`);
     return `🚀 Opened the whole ${path.basename(top)} folder in VS Code${file ? `, at ${path.basename(file)}` : ""}.`;
   }
   await ps(`Start-Process -FilePath '${t.replace(/'/g, "''")}'`);
@@ -217,7 +241,7 @@ export async function open(target) {
 export function liveVscode(dir) {
   if (process.env.PIP_VSCODE_LIVE === "0") return null;
   const top = topFolder(dir);
-  launchVscode([top]);
+  Promise.resolve(launchVscode([top])).then((r) => r && r.ok === false && console.log(`Couldn't open ${top} in VS Code: ${r.why}`));
   const shown = new Set();
   let last = 0;
   let next = null;
@@ -232,7 +256,7 @@ export function liveVscode(dir) {
     next = f;
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (next && fs.existsSync(next)) launchVscode([top, next]);
+      if (next && fs.existsSync(next)) Promise.resolve(launchVscode([top, next])).catch(() => {});
       last = Date.now();
     }, Math.max(1000, last + 4000 - Date.now()));
     timer.unref?.();
