@@ -697,7 +697,7 @@ export function App() {
           ...promptParts(edit, placeholder, Math.max(10, cols - 8))));
 
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
-    flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · /resume · ↑↓ history · PgUp/PgDn scroll · /pet · Ctrl+C quit`);
+    flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · /resume · ↑↓ history · PgUp/PgDn scroll · /pet · /quit`);
 
   return h(Box, { flexDirection: "column", width: cols },
     ...stage, statusBar, ...jobRows, tabs, content, promptBox, footer);
