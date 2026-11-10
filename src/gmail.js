@@ -155,6 +155,51 @@ promotions, social notifications, automated digests. If there are no new emails,
   return result.structured_output?.emails || [];
 }
 
+// "/apps check" (src/apps.js): news about the applications you logged, only when you type it. Only these company
+// names are looked for, and only a fixed kind of answer comes back (company, kind, date), so an email can't add
+// anything else. → [{ company, kind, when, subject }]
+const APPS_SCHEMA = {
+  type: "object",
+  properties: {
+    updates: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          company: { type: "string" },
+          kind: { type: "string", enum: ["interview", "test", "offer", "rejected", "other"] },
+          when: { type: ["string", "null"] },
+          subject: { type: "string" },
+        },
+        required: ["company", "kind", "when", "subject"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["updates"],
+  additionalProperties: false,
+};
+export async function checkApplications(companies, days = 30) {
+  const t = await tools();
+  if (!t.readOnly.length) throw new Error("no read-only Gmail tools found");
+  const list = companies.map((c) => String(c).replace(/["\n]/g, " ").slice(0, 60));
+  const { result } = await run(
+    `${RULES}
+
+The owner applied for internships/jobs at these companies: ${list.map((c) => `"${c}"`).join(", ")}.
+Find emails from the last ${days} days (searches must include ${SCOPE} and newer_than:${days}d) that are about one of
+these applications. For each one, give: the company (exactly one of the names above), the kind ("interview" = an
+interview invite or scheduled interview, "test" = an online assessment, coding round or test, "offer" = an offer or
+selection, "rejected" = a rejection, "other" = anything else about the application), the date and time of the
+interview or test if the email gives one as "YYYY-MM-DD HH:mm" (or "YYYY-MM-DD", or null), and the subject.
+Only the newest email per company. Ignore job alerts, newsletters and marketing. If nothing matches, return an empty list.`,
+    { allowed: ["ToolSearch", ...t.readOnly], disallowed: t.blocked, schema: APPS_SCHEMA },
+  );
+  if (state.needsAuth) throw new Error("Gmail needs a one-time sign-in in Claude Code");
+  if (!result || result.is_error) throw new Error(`Gmail check failed (${result?.subtype || "no result"})`);
+  return result.structured_output?.updates || [];
+}
+
 // Answers a question about your email ("any emails from Rahul today?", "show the full HDFC email").
 export async function askMail(question) {
   const t = await tools();

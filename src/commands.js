@@ -21,6 +21,7 @@ import { watchDelivery } from "./delivery.js";
 import { DEADLINES_ASK, findDeadlines, deadlinesQuestion, parseDeadlinesAnswer, addDeadlines, weekText } from "./deadlines.js";
 import * as docsearch from "./docsearch.js";
 import { isStudyRequest } from "./study.js";
+import { parseApplied, addApp, parseUpdate, applyUpdate, appsText, appsCommand, proposalsFrom } from "./apps.js";
 import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
@@ -248,6 +249,32 @@ export const actions = {
     return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).${note ? `\n${note}` : ""}`;
   },
 };
+
+// "/apps check": the read-only Gmail helper looks for news about the companies you logged (only now, because you
+// typed it). What it found is shown to you (and kept out of Claude's copy of the chat); your yes applies it.
+async function appsCheck() {
+  const { apps } = store.loadApps();
+  const open = apps.filter((a) => !["offer", "rejected"].includes(a.status));
+  if (!open.length) return apps.length ? "💼 All your applications are already settled (offer or rejected). */apps* shows them." : appsText();
+  ctx.mailBusy = true;
+  let updates;
+  try {
+    updates = await gmail.checkApplications(open.map((a) => a.company));
+  } catch (e) {
+    return gmail.state.needsAuth ? gmail.SIGN_IN_HELP : `⚠️ Couldn't check Gmail: ${e.message}`;
+  } finally {
+    ctx.mailBusy = false;
+  }
+  const known = updates.filter((u) => open.some((a) => a.company.toLowerCase() === String(u.company).toLowerCase()));
+  const seen = known.map((u) => `• *${u.company}*: ${u.kind}${u.when ? ` (${u.when})` : ""} · “${String(u.subject).slice(0, 70)}”`).join("\n");
+  const props = proposalsFrom(known);
+  if (!props.length) {
+    return privateBlock(`application email check: ${known.length} email(s), nothing to update`, known.length ? `💼 *In your email:*\n${seen}\nNothing new to update.` : `💼 No news about your ${open.length} open application${open.length === 1 ? "" : "s"} in your email (last 30 days).`);
+  }
+  const prompt = `💼 *Update ${props.length === 1 ? "this" : "these"}?*\n${props.map((p, i) => `${i + 1}) ${p.line}`).join("\n")}\nReply *yes*, *yes 1 2* for some, or *no*.`;
+  store.askPending({ question: `Apply ${props.length} application update(s) found in the user's email? (waiting for yes/no)`, type: "confirm_apps", items: props, prompt });
+  return privateBlock(`application email check: ${props.length} update(s) waiting for the user's yes`, `💼 *In your email:*\n${seen}\n\n${prompt}`);
+}
 
 // The file you sent to your self-chat → its dates, as a list waiting for your yes. Null if there's no file.
 async function deadlinesFromAttachment() {
@@ -523,6 +550,8 @@ Text me anything to do and I'll make tasks. Also:
 • "what did Mia say about the deposit" → I search your chats
 • "send me the lease pdf" → I find the file
 • send your syllabus or timetable, then "add my deadlines" → I list the dates, you say *yes*
+• "applied to Zomato for SDE intern", "interview at Zomato on 20 Nov 10am" → */apps* tracks them (*/apps check* looks in your email)
+• "make flashcards for OS unit 3" → a study pack from your notes (after your yes)
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
@@ -667,6 +696,35 @@ export async function command(text, { confirmSend } = {}) {
   // (src/study.js). It's a laptop job, so it waits for your yes like any job.
   if (isStudyRequest(text) && text.trim().length < 200) return laptopAction("task", text.trim(), { confirmSend });
 
+  // Internship / job tracker (src/apps.js), all from your own typed words.
+  if (lower === "/apps") return appsText();
+  if (lower === "/apps check") return appsCheck();
+  if ((m = text.trim().match(/^\/apps\s+(.+)$/i))) {
+    const r = appsCommand(m[1].trim());
+    if (r) {
+      changed();
+      return r;
+    }
+  }
+  const applied = parseApplied(text);
+  if (applied) {
+    const { app, existed } = addApp(applied);
+    changed();
+    return existed
+      ? `💼 You already have ${app.company}${app.role ? ` (${app.role})` : ""} in your list (#${app.id}, ${app.status}). */apps* shows them all.`
+      : `💼 Logged #${app.id}: *${app.company}*${app.role ? ` (${app.role})` : ""}, applied today. Good luck! 🍀\n_Tell me when you hear back (“interview at ${app.company} on 20 Nov 10am”). */apps* shows them all._`;
+  }
+  // "got an interview at Zomato on 20 Nov 10am", "Swiggy rejected me" (not a question, not a "remind me…").
+  // Not "tell Zomato HR I'll attend the interview" either: messages to someone are drafts, for Claude as before.
+  if (!/\?\s*$/.test(text) && !/^\s*(?:when|what|did|do|does|is|are|any|has|have|remind|kab|kya|tell|reply|message|text|email|mail|write|draft|send|ask|search|find|check)\b/i.test(text) && !/\bremind me\b/i.test(text)) {
+    const u = parseUpdate(text);
+    if (u) {
+      const r = applyUpdate(u.app.id, u.status, u.when);
+      changed();
+      return u.status === "interview" && !u.when ? `${r}\n_When is it? Tell me (“Zomato interview on 20 Nov 10am”) and I'll remind you._` : r;
+    }
+  }
+
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
   // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
   // Once one is answered, the next question waiting its turn (store.askPending) is asked.
@@ -683,6 +741,16 @@ export async function command(text, { confirmSend } = {}) {
       return withPromoted(results.join("\n\n"), promoted);
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) return thenNext("Okay, I didn't do that.");
+  }
+  if (waiting?.type === "confirm_apps") {
+    const picks = parseDeadlinesAnswer(text, waiting.items.length);
+    if (picks && !picks.length) return thenNext("Okay, I left your applications as they were.");
+    if (picks) {
+      const promoted = store.nextPending();
+      const lines = picks.map((i) => waiting.items[i]).map((p) => applyUpdate(p.id, p.status, p.when)).filter(Boolean);
+      changed();
+      return withPromoted(lines.join("\n"), promoted);
+    }
   }
   if (waiting?.type === "confirm_deadlines") {
     const picks = parseDeadlinesAnswer(text, waiting.items.length);
@@ -738,7 +806,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

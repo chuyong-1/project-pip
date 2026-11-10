@@ -6,7 +6,7 @@ import fs from "fs";
 import path from "path";
 import * as store from "./store.js";
 
-const FILES = ["tasks.json", "drafts.json", "memory.json", "picks.json", "state.json", "summary.md", "usage.jsonl", "messages.jsonl", "feedback.jsonl"];
+const FILES = ["tasks.json", "drafts.json", "memory.json", "picks.json", "apps.json", "state.json", "summary.md", "usage.jsonl", "messages.jsonl", "feedback.jsonl"];
 const KEEP_DAYS = 14;
 const LOG_MAX = 5 * 1024 * 1024;
 export const BACKUP_DIR = process.env.ASSISTANT_BACKUP_DIR || path.join(store.DATA_DIR, "..", "backups");

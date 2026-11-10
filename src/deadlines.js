@@ -98,6 +98,27 @@ export function findDeadlines(text, now = new Date()) {
     .map(({ title, due }) => ({ title, due }));
 }
 
+// The first date (and time, if one follows) in a short message you typed: "interview at Zomato on 20 Nov 10am" →
+// "2026-11-20 10:00". "today" / "tomorrow" / "kal" work too. Null if there's no date.
+export function dateTimeIn(text, now = new Date()) {
+  const s = String(text || "");
+  let date = datesIn(s, now)[0]?.date || null;
+  let rest = s;
+  if (date) rest = s.slice(datesIn(s, now)[0].end);
+  else if (/\b(?:tomorrow|tmrw|kal)\b/i.test(s)) date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  else if (/\btoday|aaj\b/i.test(s)) date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (!date) return null;
+  let out = store.formatLocal(date, false);
+  const t = rest.match(TIME_RE) || s.match(TIME_RE);
+  if (t) {
+    let h = Number(t[1] ?? t[4]);
+    const min = Number(t[2] ?? t[5] ?? 0);
+    if (t[3]) h = (h % 12) + (/p/i.test(t[3]) ? 12 : 0);
+    if (h < 24 && min < 60) out += ` ${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  }
+  return out;
+}
+
 // The evening before at 18:00, or 08:00 on the day if that has passed, or none.
 export function reminderFor(due, now = new Date()) {
   const day = store.parseLocal(due.slice(0, 10));

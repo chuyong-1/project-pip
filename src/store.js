@@ -414,6 +414,16 @@ export function addNotice(kind, text) {
   saveState(state);
 }
 
+// ---- internship / job applications you logged (see src/apps.js) ----
+
+export function loadApps() {
+  return readJson("apps.json", { nextId: 1, apps: [] });
+}
+
+export function saveApps(db) {
+  writeJson("apps.json", db);
+}
+
 // ---- your picks: answers to "which one?" that Pip reuses (see src/picks.js) ----
 
 export function loadPicks() {
