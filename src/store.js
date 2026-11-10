@@ -359,6 +359,30 @@ export function addNotice(kind, text) {
   saveState(state);
 }
 
+// ---- outbox: self-chat messages that couldn't go out yet (see src/outbox.js) ----
+
+const OUTBOX_MAX = 30;
+
+export function loadOutbox() {
+  return readJson("outbox.json", []);
+}
+
+export function addOutbox(kind, text, at = Date.now()) {
+  writeJson("outbox.json", [...loadOutbox(), { kind, text, at }].slice(-OUTBOX_MAX));
+}
+
+// Takes everything out (so two deliveries can't send the same message twice).
+export function takeOutbox() {
+  const items = loadOutbox();
+  if (items.length) writeJson("outbox.json", []);
+  return items;
+}
+
+// Puts back what couldn't go out, ahead of anything kept meanwhile, so the order stays the same.
+export function putBackOutbox(items) {
+  if (items.length) writeJson("outbox.json", [...items, ...loadOutbox()].slice(-OUTBOX_MAX));
+}
+
 // ---- drafts to other people (sent only after the owner approves) ----
 
 export function loadDrafts() {

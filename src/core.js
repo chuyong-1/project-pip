@@ -11,7 +11,7 @@ import * as index from "./messages.js";
 import { findClaude } from "./claude-cli.js";
 import { registerSelfChat } from "./whatsapp-guard.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
-import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
+import { tellMe, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
@@ -55,11 +55,13 @@ async function receiveFile(msg, forwarded = isForwarded(msg)) {
 // ---- reminders and daily summary: to your self-chat and the terminal ----
 
 async function tick() {
+  // Anything that couldn't go out earlier (WhatsApp was reconnecting) goes first, marked late.
+  await deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e));
   for (const t of store.takeDueReminders()) {
     const text = `⏰ *Reminder*\n${store.describeTask(t)}${t.notes ? `\n_${t.notes}_` : ""}`;
     store.addNotice("reminder", text);
     core.emit("notice", text);
-    await tellMe(text);
+    await tellMe(text, { keep: "reminder" });
   }
   if (/^\d{1,2}:\d{2}$/.test(DIGEST_TIME)) {
     const now = new Date();
@@ -74,7 +76,7 @@ async function tick() {
         const text = `☀️ *Good morning! Your open tasks:*\n${store.taskListText(open)}`;
         store.addNotice("digest", text);
         core.emit("notice", text);
-        await tellMe(text);
+        await tellMe(text, { keep: "digest" });
       }
     }
   }
@@ -150,6 +152,8 @@ export function start() {
     status.qr = null;
     log(`Connected to WhatsApp as ${status.name}. My ids: ${[...myIds].join(", ")}; self-chat: ${ctx.selfChatId}`);
     changed();
+    // Reminders, the morning summary or job results kept while WhatsApp was away go out now (every connect).
+    setTimeout(() => deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e)), 2000);
     if (readyOnce) return; // reconnects: don't redo the welcome or indexing
     readyOnce = true;
     const state = store.loadState();
@@ -194,7 +198,7 @@ export function start() {
     // Jobs a restart cut off: tell you, so nothing is lost silently (/rerun N starts one again, after your yes).
     if (interruptedJobs.length) {
       const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
-      setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`), 4000);
+      setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`, { keep: "job" }), 4000);
     }
     if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
     setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);

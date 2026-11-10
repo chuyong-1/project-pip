@@ -3,21 +3,37 @@ import pkg from "whatsapp-web.js";
 import * as index from "./messages.js";
 import * as store from "./store.js";
 import { registerSelfChat, isSelfChat, sendToSelf } from "./whatsapp-guard.js";
+import { flushOutbox } from "./outbox.js";
 import { ctx, BOT_MARK, BACKFILL, BACKFILL_CHATS, status, changed, log, myIds, sentByBot, selfTests, health, normId } from "./ctx.js";
 
 // ---- writing: only to yourself ----
 
-export async function tellMe(text) {
-  if (status.whatsapp !== "ready") return;
-  try {
-    const msg = await sendToSelf(ctx.wa, ctx.selfChatId || ctx.myId, `${BOT_MARK} ${text}`);
-    if (msg?.id?._serialized) {
-      sentByBot.add(msg.id._serialized);
-      store.addSessionMsg(msg.id._serialized); // cleared from WhatsApp when you start a fresh chat (/new)
+// Returns true when the message went out. keep: "reminder" / "digest" / "job" — if it can't go out now (WhatsApp
+// reconnecting or still starting, or the send failed), it waits in the outbox and goes out late (src/outbox.js).
+export async function tellMe(text, { keep = null } = {}) {
+  if (status.whatsapp === "ready") {
+    try {
+      const msg = await sendToSelf(ctx.wa, ctx.selfChatId || ctx.myId, `${BOT_MARK} ${text}`);
+      if (msg?.id?._serialized) {
+        sentByBot.add(msg.id._serialized);
+        store.addSessionMsg(msg.id._serialized); // cleared from WhatsApp when you start a fresh chat (/new)
+      }
+      return true;
+    } catch (e) {
+      log("Couldn't write to your self-chat:", e.message);
     }
-  } catch (e) {
-    log("Couldn't write to your self-chat:", e.message);
   }
+  if (keep) {
+    store.addOutbox(keep, text);
+    log(`Kept a ${keep} message for later: WhatsApp is ${status.whatsapp === "ready" ? "connected but the send failed" : status.whatsapp}.`);
+  }
+  return false;
+}
+
+// Sends what the outbox kept, once WhatsApp is back.
+export function deliverKept() {
+  if (status.whatsapp !== "ready" || !store.loadOutbox().length) return Promise.resolve(0);
+  return flushOutbox((text) => tellMe(text));
 }
 
 export async function pageDownload(messageId) {

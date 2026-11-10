@@ -78,7 +78,7 @@ function watchProgress(job) {
 export function announce(text, label) {
   store.addNotice("job", text);
   core.emit("command", { you: label, reply: text, source: "here", ts: Date.now() });
-  tellMe(text);
+  tellMe(text, { keep: "job" }); // a finished job's result is kept if WhatsApp is away (src/outbox.js)
 }
 
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
