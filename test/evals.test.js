@@ -139,6 +139,20 @@ const cases = [
     check: ({ did }) => ((did.project.some((p) => p.action === "open" && /pixel/i.test(p.query || "")) || did.laptop.some((l) => l.action === "open" && /vs ?code/i.test(l.target) && /pixel/i.test(l.target))) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
   },
   {
+    name: "after opening a project in VS Code, 'add a dark mode' carries on with it",
+    setup: () => {
+      store.rememberExchange("open pixelscrive in vscode", "Sure, just confirm below to open *pixelscrive* in VS Code 💻", "whatsapp", "pip", null, ["projects"]);
+      store.saveState({ ...store.loadState(), lastLanes: ["projects"], lastProject: { name: "pixelscrive", cwd: "C:\\Users\\kwokw\\Downloads\\pixelscrive", at: Date.now(), opened: true } });
+    },
+    text: "add a dark mode toggle",
+    check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /dark/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
+    name: "'open it in vscode and fix X' is one carry-on job (it opens VS Code itself)",
+    text: "open pixelscrive in vscode and fix the export button",
+    check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /export/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),

@@ -10,6 +10,7 @@ import { DATA_DIR } from "./store.js";
 import { findClaude } from "./claude-cli.js";
 import { record } from "./usage.js";
 import { tracker, describeCommand, firstSentence, checkClaims, reportsProblem } from "./job-progress.js";
+import { topFolder } from "./projects.js";
 
 const HOME = os.homedir();
 
@@ -192,17 +193,72 @@ export function vscodeTarget(target) {
   if (!fs.existsSync(p)) throw new Error(`there's no ${p}`);
   return p;
 }
+// VS Code always gets the project's whole folder (topFolder); a file opens inside that folder's window.
+let launchVscode = (args) => spawn("cmd", ["/c", findVscode(), ...args], { cwd: HOME, windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+export const __setVscodeLauncher = (fn) => (launchVscode = fn); // tests
 export async function open(target) {
   const t = String(target).trim();
   if (!t) throw new Error("nothing to open");
-  const folder = vscodeTarget(t);
-  if (folder) {
-    spawn("cmd", ["/c", findVscode(), folder], { cwd: HOME, windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
-    return `🚀 Opened ${path.basename(folder)} in VS Code.`;
+  const p = vscodeTarget(t);
+  if (p) {
+    const file = fs.statSync(p).isFile() ? p : null;
+    const top = topFolder(file ? path.dirname(p) : p);
+    launchVscode(file ? [top, file] : [top]);
+    return `🚀 Opened the whole ${path.basename(top)} folder in VS Code${file ? `, at ${path.basename(file)}` : ""}.`;
   }
   await ps(`Start-Process -FilePath '${t.replace(/'/g, "''")}'`);
   return `🚀 Opened ${t}.`;
 }
+
+// Live view (owner's request, 2026-11-10: "it should be able to work on it from there and i should be able to see the
+// live changes"): while a project job works, VS Code shows the project's whole folder and each file the job changes
+// opens there as it's written (VS Code shows edits to open files straight away). At most one jump every 4 seconds
+// and 12 files per job, only files inside that folder. PIP_VSCODE_LIVE=0 turns it off. Your yes to the job covers it.
+export function liveVscode(dir) {
+  if (process.env.PIP_VSCODE_LIVE === "0") return null;
+  const top = topFolder(dir);
+  launchVscode([top]);
+  const shown = new Set();
+  let last = 0;
+  let next = null;
+  let timer = null;
+  const show = (file) => {
+    if (!file) return;
+    const f = path.resolve(dir, String(file));
+    const rel = path.relative(top, f);
+    if (rel.startsWith("..") || path.isAbsolute(rel) || /(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/.test(rel)) return;
+    if (shown.has(f.toLowerCase()) || shown.size >= 12) return;
+    shown.add(f.toLowerCase());
+    next = f;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (next && fs.existsSync(next)) launchVscode([top, next]);
+      last = Date.now();
+    }, Math.max(1000, last + 4000 - Date.now()));
+    timer.unref?.();
+  };
+  return { top, show, shown };
+}
+
+// Python for Codex jobs: inside Codex's sandbox only the real python.exe works ("py" can't see the install and
+// "python3" is a Microsoft Store shortcut); real miss 2026-11-10: a job said "Windows blocked Python" and didn't test.
+let pythonPath;
+export function findPython() {
+  if (pythonPath !== undefined) return pythonPath;
+  pythonPath = null;
+  const base = path.join(process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local"), "Programs", "Python");
+  try {
+    const v = fs.readdirSync(base).filter((d) => /^Python3\d+$/i.test(d)).sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)));
+    for (const d of v) if (fs.existsSync(path.join(base, d, "python.exe"))) return (pythonPath = path.join(base, d, "python.exe"));
+  } catch {}
+  return pythonPath;
+}
+export const pythonNote = () =>
+  findPython()
+    ? `- Python is installed: run it as plain \`python\` (${findPython()}). Don't use \`py\` or \`python3\`: they don't work in
+  your sandbox. To test something that waits for typing (a terminal game), pipe the input in, e.g.
+  "1\`n4\`n2\`n5\`n3\`nn" | python game.py`
+    : "";
 
 // ---- Claude Code jobs on the laptop ----
 // One run of Claude Code (`claude -p`). Planning runs READ-ONLY (it can look at files but not change anything);
@@ -525,10 +581,12 @@ async function runProjectJob(job, onUpdate) {
   const pj = job.project;
   const model = job.builder;
   const status = pj.mode === "status";
-  const progress = tracker([status ? "checking" : "working"]);
+  const progress = tracker([status ? "checking" : "working"], pj.cwd);
   job.progress = progress;
+  let live = null;
   const onEvent = (ev) => {
     progress.add(ev);
+    if (ev.file) live?.show(ev.file);
     job.onProgress?.(progress);
   };
   if (pj.mode === "new") {
@@ -537,6 +595,8 @@ async function runProjectJob(job, onUpdate) {
     await sh("git", ["init", "-q"], pj.cwd);
     onEvent({ step: `made the folder ${path.basename(pj.cwd)}` });
   }
+  // Watch it work: the project's whole folder opens in VS Code and changed files show up there as they're written.
+  if (!status) live = liveVscode(pj.cwd);
   // Reopen the session only if this kind of model can (Claude ↔ Claude, Codex ↔ Codex) and it isn't huge.
   const canResume = pj.sessionId && isCodex(model) === (pj.engine === "codex") && !(status && pj.engine === "claude" && pj.size > BIG_SESSION);
   const plain = "Answer for a WhatsApp message on a phone, in plain everyday words with no jargon (explain a technical word in a few words if you need one).";
@@ -554,6 +614,8 @@ people would want and say what you picked. Check your work (run it, test it, fix
 - If you can't finish without the owner (a choice only they can make, a login, a payment), stop and end with one
   line: QUESTION: <one short question>.
 - When you're done, commit your work to git with a short message saying what changed.
+- The owner may be watching the folder in VS Code: change files in place (no temporary copies elsewhere).
+${isCodex(model) ? pythonNote() : ""}
 ${ORIGINALITY}
 ${sealed}
 Finish with a short summary. ${plain} Say what you did, whether it works, and the best next step.
@@ -613,7 +675,8 @@ export async function runJob(job, onUpdate = () => {}) {
     ? `- You can't open windows on the owner's screen yourself, and this job has no internet: use what's installed.
   If the task says to run, open or launch the result, end your answer with one line per thing to open, exactly like
   OPEN: C:\\full\\path\\to\\file-or-folder
-  (an .html file opens in the browser, a .py file runs with Python, a folder opens in Explorer). The app opens it.`
+  (an .html file opens in the browser, a .py file runs with Python, a folder opens in Explorer). The app opens it.
+${pythonNote()}`
     : `- If the task says to run, open or launch the result, do that at the end (e.g. open an HTML file in the default
   browser with: start "" "<path to file>").`;
   // Chrome jobs (owner's choices, 2026-11-09): do exactly what the owner asked, ask when more is needed; payment

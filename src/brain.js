@@ -12,7 +12,9 @@ function projectNames() {
     const list = listProjects().slice(0, 15);
     if (!list.length) return "(no projects found)";
     const ago = (ms) => `${Math.max(0, Math.round((Date.now() - ms) / 86_400_000))} days ago`;
-    return list.map((p) => `${p.name} · ${p.sessions[0].engine === "codex" ? "Codex" : "Claude Code"} · ${ago(p.updated)}${p.own ? " · (this is Pip itself)" : ""}`).join("\n");
+    const cur = store.loadState().lastProject;
+    const now = cur && Date.now() - cur.at < 6 * 3_600_000 ? `Current project (the one just ${cur.opened ? "opened in VS Code" : "talked about"}): ${cur.name}\n` : "";
+    return now + list.map((p) => `${p.name} · ${p.sessions[0].engine === "codex" ? "Codex" : "Claude Code"} · ${ago(p.updated)}${p.own ? " · (this is Pip itself)" : ""}`).join("\n");
   } catch {
     return "(couldn't read the project list)";
   }

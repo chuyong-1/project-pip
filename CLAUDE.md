@@ -130,6 +130,12 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   the app), with the same seals as other jobs. A new project gets a folder (`~/Projects`, or Downloads/Desktop/
   Documents if asked), git, and its first version; a **private** GitHub repo only if the owner's own message asked for
   one (`gh`, which the owner sets up once). Pip's own folder is never changed from WhatsApp (status only).
+- **VS Code (owner's request on 2026-11-10: "open the whole folder… it should be able to work on it from there and i
+  should be able to see the live changes"):** "open X in VS Code" opens the project's whole folder (`topFolder` in
+  `src/projects.js`: the highest folder above it that is a project or git repo, never the user folder or
+  Downloads/Desktop/Documents themselves). Continue/new jobs open that folder in VS Code when they start and show each
+  file they change there (`liveVscode` in `src/laptop.js`: only files inside the folder, one jump every 4 s, 12 files
+  at most; `PIP_VSCODE_LIVE=0` turns it off). The opened project becomes the "current project" for follow-ups.
 - Models: one the owner named (if it can open that kind of session), else Codex Sol for Codex projects; Claude Code
   projects use Haiku for status (cheapest) and Sonnet to continue; new projects follow the laptop-job default.
 

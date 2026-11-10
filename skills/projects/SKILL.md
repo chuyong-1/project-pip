@@ -12,10 +12,15 @@ PROJECTS — put the request in "project" as {action, query, instruction, name, 
   StudyPlanner", "where am I with the os project", "kahan tak hua banao". The app finds the closest project and asks its
   own session where things stand and what to do next. If they don't name one ("status of my project"), query = "".
 - "open" (query): "open pixelscrive in vscode", "open the session on my laptop", "show me the code" → the app opens
-  that project's folder in VS Code on the laptop (after the user's yes). Never a laptop job for this.
+  that project's whole folder in VS Code on the laptop (after the user's yes). Never a laptop job for this.
+  "Open X in vscode and add a login page" = "continue" (it opens VS Code by itself), not two actions.
 - "continue" (query + instruction = what to do next, with every detail they gave): "carry on with StudyPlanner: add a
   login page", "continue the os project and fix the build". It continues from that project's own session (a copy, so
-  the original isn't disturbed) after the user's yes.
+  the original isn't disturbed) after the user's yes. The project's whole folder opens in VS Code while it works, so
+  the user can watch the changes live.
+- "Current project" at the top of your_projects is the one just opened or talked about. A request to change, build,
+  fix or add something that names no other project or place ("add a dark mode", "fix the login bug", "make the
+  buttons bigger") is "continue" on the current project, with their words as the instruction.
 - "new" (name = a short folder name, instruction = what to build, where = "downloads" / "desktop" / "documents" if
   they said, github = true only if they asked for a repo / GitHub): "start a new project called expense tracker, a
   web app for my spending, make a github repo". After the user's yes the app makes the folder, starts git, does the

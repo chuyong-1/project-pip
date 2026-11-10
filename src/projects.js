@@ -171,6 +171,20 @@ export function describeProjects(list = listProjects(), n = 10) {
 
 export const projectLabel = (p) => `${p.name} (${label(p.sessions[0])}, last worked on ${ago(p.updated)})`;
 
+// The whole folder a project lives in, for VS Code (owner's request, 2026-11-10: "open the whole folder, not just
+// the singular folder"): the highest folder above it that is itself a project or a git repo, e.g. pixelscrive\Ocr →
+// pixelscrive, banao\problem → banao. It never goes up to your user folder or Downloads/Desktop/Documents themselves.
+export function topFolder(dir, list = listProjects()) {
+  let best = path.resolve(dir);
+  const roots = new Set(list.map((p) => path.resolve(p.cwd).toLowerCase()));
+  for (let d = path.dirname(best); d !== path.dirname(d); d = path.dirname(d)) {
+    const rel = path.relative(HOME, d);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel) || rel.split(path.sep).length < 2) break;
+    if (roots.has(d.toLowerCase()) || fs.existsSync(path.join(d, ".git"))) best = d;
+  }
+  return best;
+}
+
 // Where a new project goes: "in downloads" / "on my desktop" / "in documents", otherwise ~/Projects.
 export function newProjectFolder(name, where = "") {
   // Letters, digits, dots, dashes and underscores only, so it also works as a GitHub repo name.

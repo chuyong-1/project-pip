@@ -37,7 +37,7 @@ export const firstSentence = (t) =>
 
 // One job's progress. stages: e.g. ["planning", "building"]. Steps nudge the bar forward inside a stage; a checklist
 // from the job itself (Codex's plan / Claude's to-do list) moves it exactly.
-export function tracker(stages) {
+export function tracker(stages, base = HOME) {
   const p = { stages, stage: 0, steps: 0, step: "starting", todo: null, files: new Set(), started: Date.now(), changedAt: Date.now() };
   p.next = () => {
     p.stage = Math.min(p.stage + 1, stages.length - 1);
@@ -46,7 +46,7 @@ export function tracker(stages) {
     p.changedAt = Date.now();
   };
   p.add = ({ step, file, todo } = {}) => {
-    if (file) p.files.add(path.resolve(HOME, String(file)));
+    if (file) p.files.add(path.resolve(base, String(file)));
     if (todo?.total) p.todo = todo;
     if (step && step !== p.step) {
       p.step = step;

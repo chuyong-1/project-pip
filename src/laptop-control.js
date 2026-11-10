@@ -156,6 +156,8 @@ export async function projectAction(p, { confirmSend } = {}) {
     store.setPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}` });
     return `🤔 Which project?\n${options.map((o, i) => `${i + 1}) ${projects.projectLabel(o)}`).join("\n")}`;
   }
+  // The project you're on now: "open pixelscrive in vscode", then "add a login page" carries on with pixelscrive.
+  store.saveState({ ...store.loadState(), lastProject: { name: best.name, cwd: best.cwd, at: Date.now(), opened: p.action === "open" } });
   const s = best.sessions[0];
   const project = { mode: p.action === "continue" ? "continue" : "status", name: best.name, cwd: best.cwd, engine: s.engine, sessionId: s.id, size: s.size, instruction: p.instruction || "" };
   const builder = laptop.projectModel(project, p.model);
@@ -165,10 +167,11 @@ export async function projectAction(p, { confirmSend } = {}) {
     return `🔎 Checking *${projects.projectLabel(best)}* with ${laptop.modelLabel(builder)}. I'll message you where it stands.`;
   }
   // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
-  if (p.action === "open") return laptopAction("open", `vscode ${best.cwd}`, { confirmSend });
+  // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
+  if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
   if (best.own) return "🔒 I can check on my own project, but I don't change my own code from WhatsApp. Do that on the laptop.";
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
-  return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction}`, { confirmSend, builder, project });
+  return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });
 }
 
 export function listJobs() {

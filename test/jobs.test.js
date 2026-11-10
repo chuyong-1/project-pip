@@ -104,6 +104,52 @@ assert.equal(store.resumeSession("nope"), null);
   assert.throws(() => L.vscodeTarget(`vscode ${path.join(home, "no-such-folder-pip-test")}`), /there's no/);
   const { describeLaptop } = await import("../src/laptop-control.js");
   assert.equal(describeLaptop("open", `vscode ${path.join(home, "Downloads", "pixelscrive")}`), "Open pixelscrive in VS Code");
+
+  // VS Code gets the whole folder (owner, 2026-11-10): a sub-project opens its parent project / git repo.
+  const Pr = await import("../src/projects.js");
+  const root = fs.mkdtempSync(path.join(home, "Downloads", "pip-vscode-test-"));
+  try {
+    const sub = path.join(root, "app", "ocr");
+    fs.mkdirSync(path.join(sub, "src"), { recursive: true });
+    fs.writeFileSync(path.join(sub, "src", "main.py"), "print(1)\n");
+    const list = [{ cwd: root }, { cwd: sub }];
+    assert.equal(Pr.topFolder(sub, list), root, "parent project wins");
+    assert.equal(Pr.topFolder(sub, [{ cwd: sub }]), sub, "nothing above: the folder itself");
+    fs.mkdirSync(path.join(root, "app", ".git"));
+    assert.equal(Pr.topFolder(sub, [{ cwd: sub }]), path.join(root, "app"), "git repo above it");
+    assert.equal(Pr.topFolder(path.join(home, "Downloads"), []), path.join(home, "Downloads"), "never above Downloads");
+    assert.ok(!Pr.topFolder(sub, []).toLowerCase().endsWith("\\downloads"), "never Downloads itself");
+
+    // open(): whole folder; a file opens inside it.
+    const launched = [];
+    L.__setVscodeLauncher((args) => launched.push(args));
+    const said = await L.open(`vscode ${path.join(sub, "src", "main.py")}`);
+    assert.deepEqual(launched.at(-1), [path.join(root, "app"), path.join(sub, "src", "main.py")]);
+    assert.match(said, /whole app folder in VS Code, at main\.py/);
+
+    // Live view: folder first, then changed files inside it (not outside, not node_modules, each once).
+    launched.length = 0;
+    const live = L.liveVscode(sub);
+    assert.deepEqual(launched[0], [path.join(root, "app")]);
+    live.show("src/main.py");
+    live.show(path.join(home, "elsewhere.txt"));
+    live.show(path.join(root, "app", "node_modules", "x.js"));
+    live.show("src/main.py");
+    assert.equal(live.shown.size, 1);
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.deepEqual(launched[1], [path.join(root, "app"), path.join(sub, "src", "main.py")]);
+    process.env.PIP_VSCODE_LIVE = "0";
+    assert.equal(L.liveVscode(sub), null, "can be switched off");
+    delete process.env.PIP_VSCODE_LIVE;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  // Python for Codex jobs: the real python.exe, never py / python3 (real miss, 2026-11-10).
+  if (L.findPython()) {
+    assert.match(L.pythonNote(), /plain `python`/);
+    assert.match(L.pythonNote(), /Don't use `py` or `python3`/);
+  }
 }
 
 console.log("All job progress, claim-check, resume and project tests passed.");
