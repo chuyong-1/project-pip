@@ -31,7 +31,7 @@ write(up.HEARTBEAT, { at: now - 40 * MIN, pid: process.pid });
 assert.equal(up.previousDowntime(now), null, "same run: no downtime");
 
 const text = up.describeDowntime({ from: now - 38 * MIN, to: now, why: "my window was closed, or I froze" }, ["send it", "remind me to call mom at 6pm"]);
-assert.match(text, /I was off from \d\d:\d\d to \d\d:\d\d \(38 min\)/);
+assert.match(text, /I was off from (?:\d\d\/\d\d )?\d\d:\d\d to \d\d:\d\d \(38 min\)/); // a date is added across midnight
 assert.match(text, /“send it”/);
 assert.match(text, /I didn't do them/, "missed messages are listed, never run");
 assert.ok(!/While I was off/.test(up.describeDowntime({ from: now - 5 * MIN, to: now, why: "x" })), "nothing missed: no list");

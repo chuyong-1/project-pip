@@ -16,6 +16,7 @@ import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyM
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 import { answerReminder, isReminderReply } from "./reminders.js";
+import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
 import { privateBlock, forDisplay, forAi } from "./private.js";
@@ -75,13 +76,31 @@ export async function replyContext(text) {
 
 // No chat has that name: offer the closest ones ("Aditya Rai" → "Aditya Mausaju"?) and remember the question, so a
 // reply like "the first one" or "Aditya Mausaju" finishes what you asked.
-function notFound(name, question) {
+// then: what to do once you pick ({ do: "draft", text } or { do: "read", count }). Your answer ("2", "Sam Lee") is
+// matched by code and kept as a pick (src/picks.js), so next time Pip doesn't ask again.
+function notFound(name, question, then) {
   const near = index.suggestChats(name);
   if (!near.length) return `⚠️ I couldn't find a chat called “${name}”. Try their name as it's saved in WhatsApp.`;
   const names = near.map((c) => c.name);
   const prompt = `🤔 No chat called “${name}”. Did you mean:\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
-  store.askPending({ question: `${question} No chat is called that exactly. Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}`, prompt });
+  store.askPending({ question: `${question} No chat is called that exactly. Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}`, prompt, pick: { kind: "chat", query: name, options: near.map((c) => ({ id: c.id, name: c.name })), then } });
   return prompt;
+}
+
+// Several chats match: ask which, and remember the question so "2" or "Sam Lee" finishes what you asked.
+function askWhichChat(name, matches, question, then) {
+  const top = matches.slice(0, 6);
+  const prompt = `🤔 Which “${name}” do you mean?\n${top.map((c, i) => `${i + 1}) ${c.name}`).join("\n")}`;
+  store.askPending({ question: `${question} Options: ${top.map((c, i) => `${i + 1}) ${c.name}`).join(", ")}`, prompt, pick: { kind: "chat", query: name, options: top.map((c) => ({ id: c.id, name: c.name })), then } });
+  return prompt;
+}
+
+// The chat you picked last time for this name, if it is still one of the matches (or still exists).
+function pickedChat(name, matches) {
+  const p = getPick("chat", name);
+  if (!p) return null;
+  if (matches) return matches.find((c) => c.id === p.id) || null;
+  return index.knownChats().find((c) => c.id === p.id) || null;
 }
 
 // Not a chat name: "all", "whatsapp", "everyone"… (real miss, 2026-11-10: "All Over whatsapp" opened "All india
@@ -154,11 +173,18 @@ export const actions = {
   async readChat(name, count = 12) {
     if (EVERYONE.test(String(name || "").trim())) return actions.whatsNew(); // "all", "whatsapp", "everyone"
     const matches = index.findChats(name).filter((c) => !c.isSelf);
-    if (!matches.length) return notFound(name, `Check which chat for "${name}"?`);
-    if (matches.length > 1 && index.findChats(name).filter((c) => c.name.toLowerCase() === String(name).toLowerCase()).length !== 1) {
-      return `🤔 Which “${name}”?\n${matches.slice(0, 6).map((c, i) => `${i + 1}) ${c.name}`).join("\n")}`;
+    if (!matches.length) {
+      const picked = pickedChat(name);
+      return picked ? actions.readChatOf(picked, count, usedNote(name, picked.name)) : notFound(name, `Check which chat for "${name}"?`, { do: "read", count });
     }
-    const chat = matches[0];
+    if (matches.length > 1 && index.findChats(name).filter((c) => c.name.toLowerCase() === String(name).toLowerCase()).length !== 1) {
+      const picked = pickedChat(name, matches);
+      return picked ? actions.readChatOf(picked, count, usedNote(name, picked.name)) : askWhichChat(name, matches, `Check which chat for "${name}"?`, { do: "read", count });
+    }
+    return actions.readChatOf(matches[0], count);
+  },
+
+  async readChatOf(chat, count = 12, note = "") {
     rememberLastChat(chat);
     if (status.whatsapp !== "ready") return "⚠️ WhatsApp isn't connected right now, so I can't check that chat.";
     const n = Math.min(Math.max(Number(count) || 12, 3), 40);
@@ -177,7 +203,7 @@ export const actions = {
     const last = raws[raws.length - 1];
     const lastTheirs = [...raws].reverse().find((r) => !r.fromMe);
     const summary = `${raws.length} latest messages from the chat with ${chat.name}${lastTheirs ? `; their last message was at ${when(lastTheirs.t)}` : ""}${last.fromMe ? "; the last message was yours" : ""}`;
-    return privateBlock(summary, `💬 *Latest in your chat with ${chat.name}* (checked live just now)\n${lines.join("\n")}`);
+    return `${privateBlock(summary, `💬 *Latest in your chat with ${chat.name}* (checked live just now)\n${lines.join("\n")}`)}${note ? `\n${note}` : ""}`;
   },
 
   async findFile(name) {
@@ -196,20 +222,49 @@ export const actions = {
 
   draft(to, text) {
     const matches = index.findChats(to);
-    if (!matches.length) return notFound(to, `Which chat for "${to}" should get the draft "${text}"?`);
-    if (matches.length > 1) {
-      const names = matches.slice(0, 6).map((c) => c.name);
-      // Remember the question so a reply like "the second one" or "Sam Lee" finishes the draft.
-      const prompt = `🤔 Which “${to}” do you mean?\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
-      store.askPending({ question: `Which "${to}" should get the draft "${text}"? Options: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}`, prompt });
-      return prompt;
+    const question = `Which chat for "${to}" should get the draft "${text}"?`;
+    if (!matches.length) {
+      const picked = pickedChat(to);
+      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name)) : notFound(to, question, { do: "draft", text });
     }
-    rememberLastChat(matches[0]);
-    const d = store.addDraft({ chatId: matches[0].id, toName: matches[0].name, text });
+    if (matches.length > 1) {
+      // Picked before? Use that (and say so). Otherwise ask; "2" or "Sam Lee" finishes the draft.
+      const picked = pickedChat(to, matches);
+      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name)) : askWhichChat(to, matches, question, { do: "draft", text });
+    }
+    return actions.draftTo(matches[0], text);
+  },
+
+  // Still only a draft: nothing goes out without your yes.
+  draftTo(chat, text, note = "") {
+    rememberLastChat(chat);
+    const d = store.addDraft({ chatId: chat.id, toName: chat.name, text });
     core.emit("draft", d);
-    return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).`;
+    return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).${note ? `\n${note}` : ""}`;
   },
 };
+
+// Your answer to a "which one?" question Pip asked (current question only), matched by code: "2", "the second one",
+// "Sam Lee". Finishes what you asked and keeps your pick for next time. Null when it isn't an answer to it.
+async function answerPick(text, { confirmSend } = {}) {
+  const q = store.getPending();
+  const p = q?.pick;
+  if (!p || store.isConfirm(q)) return null;
+  const i = choose(text, p.options.map((o) => o.name));
+  if (i < 0) return null;
+  const chosen = p.options[i];
+  const promoted = store.nextPending();
+  rememberPick(p.kind, p.query, p.kind === "chat" ? { id: chosen.id, name: chosen.name } : { name: chosen.name, cwd: chosen.cwd });
+  const saved = savedNote(p.query, chosen.name);
+  let out;
+  if (p.kind === "chat") {
+    const chat = index.knownChats().find((c) => c.id === chosen.id) || { id: chosen.id, name: chosen.name };
+    out = p.then?.do === "draft" ? actions.draftTo(chat, p.then.text, saved) : await actions.readChatOf(chat, p.then?.count, saved);
+  } else {
+    out = `${await projectAction({ ...p.then, query: chosen.name, cwd: chosen.cwd }, { confirmSend })}\n${saved}`;
+  }
+  return promoted && store.getPending()?.question === promoted.question ? `${out}\n\n${promoted.prompt || promoted.question}` : out;
+}
 
 
 export async function sendDraftNow(id) {
@@ -445,7 +500,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */drafts*  */memory*  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // Your own commands. These never go to the AI, so only you can approve a draft.
 // `confirmed` is false for the terminal until you answer the y/n question.
@@ -552,6 +607,24 @@ export async function command(text, { confirmSend } = {}) {
     return reminderReply;
   }
 
+  // Your picks (src/picks.js): answers to "which one?" that Pip reuses instead of asking again.
+  if (lower === "/picks") return describePicks();
+  if ((m = text.trim().match(/^\/unpick\s+(.+)$/i))) {
+    const gone = forgetPick(m[1]);
+    return gone.length ? `📌 Forgot: ${gone.join("; ")}. I'll ask again next time.` : `📌 No pick called “${m[1].trim()}”. */picks* shows them.`;
+  }
+  const picked = await answerPick(text, { confirmSend });
+  if (picked) {
+    changed();
+    return picked;
+  }
+  // "same": the file you just sent goes where your last file of that kind went (saving only adds a file).
+  if (SAME_FOLDER.test(lower)) {
+    const att = store.loadState().attachment;
+    const where = att && getPick("folder", extOf(att.name));
+    if (where) return saveFile("ATTACHED", where.folder);
+  }
+
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
   // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
   // Once one is answered, the next question waiting its turn (store.askPending) is asked.
@@ -613,7 +686,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);
@@ -624,6 +697,8 @@ export function isInstant(text) {
 // while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
 export function skipsQueue(text) {
   if (isInstant(text) || isReminderReply(text)) return true;
+  const q = store.getPending(); // "2" / "Sam Lee" answering "which one?" is answered by code: no need to wait
+  if (q?.pick && !store.isConfirm(q) && choose(text, q.pick.options.map((o) => o.name)) >= 0) return true;
   return chatMode() !== "haiku" && !store.isConfirm(store.getPending()) && parseFast(text) !== null;
 }
 

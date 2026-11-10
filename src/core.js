@@ -21,6 +21,7 @@ import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
 import { buildMorning } from "./morning.js";
 import { noteReminder, tomorrowText, REMINDER_HINT } from "./reminders.js";
+import { getPick, extOf } from "./picks.js";
 import { warmUp } from "./brain.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
@@ -47,6 +48,9 @@ async function receiveFile(msg, forwarded = isForwarded(msg)) {
   log(`Received a file from you: ${name}${caption ? ` (caption: ${caption})` : ""}`);
   core.emit("incoming", caption || `📎 ${name}`);
   if (!caption) {
+    // Your last file of this kind went somewhere? Offer it: "same" puts it there (src/picks.js).
+    const last = getPick("folder", extOf(name));
+    if (last) return tellMe(`📥 Got *${name}*. Where should I save it? Say *same* for *${last.folder}* (where your last ${extOf(name).toUpperCase()} went), or name another folder.`);
     return tellMe(`📥 Got *${name}*. Where should I save it? e.g. *Desktop/mario*, *Documents/College* or *Downloads*`);
   }
   const item = track(`📎 ${name} — ${caption}`, "whatsapp");

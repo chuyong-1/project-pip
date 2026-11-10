@@ -6,6 +6,7 @@ import * as store from "./store.js";
 import * as index from "./messages.js";
 import { here, FILES_DIR, changed, log } from "./ctx.js";
 import { downloadMessageMedia, sendMediaToMe } from "./wa.js";
+import { rememberPick, extOf } from "./picks.js";
 
 // ---- saving WhatsApp files on the laptop (owner-approved: no yes needed, but safe limits) ----
 // Only inside your user folder · never Pip's own folder, system or hidden folders · never overwrites · never runs it.
@@ -61,6 +62,12 @@ export function saveBuffer(buffer, name, folder) {
 // Downloads a message's file. The library's downloadMedia() breaks on the current WhatsApp Web (its "resolve" step
 // throws), so we go straight to WhatsApp Web's download-and-decrypt; the resolve step is only a fallback. Read-only.
 
+// Where this kind of file went (".pdf" → "Documents/College"), so next time "same" puts it there (src/picks.js).
+function rememberFolder(target, folder) {
+  const ext = extOf(target);
+  if (ext && folder) rememberPick("folder", ext, { folder: String(folder) });
+}
+
 export async function saveFile(query, folder, filename = null) {
   try {
     if (/^attached$/i.test(String(query).trim())) {
@@ -71,6 +78,7 @@ export async function saveFile(query, folder, filename = null) {
       const state = store.loadState();
       delete state.attachment;
       store.saveState(state);
+      rememberFolder(target, folder);
       changed();
       return `💾 Saved *${path.basename(target)}* to\n${target}`;
     }
@@ -79,6 +87,7 @@ export async function saveFile(query, folder, filename = null) {
     const { entry: best, media } = await downloadFirst(hits);
     const target = saveBuffer(Buffer.from(media.data, "base64"), mediaName(media, best, filename), folder);
     const others = hits.filter((m) => m !== best).map((m, i) => `${i + 2}. ${m.filename || m.type} · ${m.chatName}`).join("\n");
+    rememberFolder(target, folder);
     changed();
     return `💾 Saved *${path.basename(target)}* (from ${best.chatName}) to\n${target}${others ? `\nNot the right one? Other matches:\n${others}` : ""}`;
   } catch (e) {

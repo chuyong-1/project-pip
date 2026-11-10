@@ -414,6 +414,17 @@ export function addNotice(kind, text) {
   saveState(state);
 }
 
+// ---- your picks: answers to "which one?" that Pip reuses (see src/picks.js) ----
+
+export function loadPicks() {
+  const p = readJson("picks.json", {});
+  return { chats: p.chats || {}, projects: p.projects || {}, folders: p.folders || {} };
+}
+
+export function savePicks(picks) {
+  writeJson("picks.json", picks);
+}
+
 // ---- outbox: self-chat messages that couldn't go out yet (see src/outbox.js) ----
 
 const OUTBOX_MAX = 30;

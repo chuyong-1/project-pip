@@ -10,6 +10,7 @@ import { privateBlock } from "./private.js";
 import * as projects from "./projects.js";
 import * as index from "./messages.js";
 import { fetchFile } from "./files.js";
+import { getPick, usedNote } from "./picks.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -171,12 +172,20 @@ export async function projectAction(p, { confirmSend } = {}) {
     const builder = laptop.projectModel(project, p.model);
     return laptopAction("project", `start the new project ${project.name} in ${cwd}${project.github ? " (+ private GitHub repo)" : ""}: ${project.instruction}`, { confirmSend, builder, project });
   }
-  const { best, others, sure } = projects.findProject(p.query || "", list);
+  // p.cwd: the project you picked from "Which project?" (answered by code, src/picks.js).
+  const chosen = p.cwd ? list.find((x) => x.cwd === p.cwd) : null;
+  const { best, others, sure } = chosen ? { best: chosen, others: [], sure: true } : projects.findProject(p.query || "", list);
   if (!best) return `🤔 I couldn't find a project like “${p.query}”.\n${projects.describeProjects(list, 6)}`;
   if (!sure && p.query) {
+    // Picked before for these words? Use it, and say so.
+    const pick = getPick("project", p.query);
+    const again = pick && list.find((x) => x.cwd === pick.cwd);
+    if (again) return `${await projectAction({ ...p, cwd: again.cwd }, { confirmSend })}\n${usedNote(p.query, again.name)}`;
     const options = [best, ...others].slice(0, 4);
     const prompt = `🤔 Which project?\n${options.map((o, i) => `${i + 1}) ${projects.projectLabel(o)}`).join("\n")}`;
-    store.askPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}`, prompt });
+    const then = { ...p };
+    delete then.query; // your pick fills it in
+    store.askPending({ question: `Which project did the user mean by "${p.query}" (${p.action}${p.instruction ? `: ${p.instruction}` : ""})? Options: ${options.map((o, i) => `${i + 1}) ${o.name}`).join(", ")}`, prompt, pick: { kind: "project", query: p.query, options: options.map((o) => ({ name: o.name, cwd: o.cwd })), then } });
     return prompt;
   }
   // The project you're on now: "open pixelscrive in vscode", then "add a login page" carries on with pixelscrive.
