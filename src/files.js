@@ -76,10 +76,9 @@ export async function saveFile(query, folder, filename = null) {
     }
     const hits = index.findFiles(query, 5);
     if (!hits.length) return `📎 No file matching “${query}” in your chats.`;
-    const best = hits[0];
-    const media = await downloadMessageMedia(best.id);
+    const { entry: best, media } = await downloadFirst(hits);
     const target = saveBuffer(Buffer.from(media.data, "base64"), mediaName(media, best, filename), folder);
-    const others = hits.slice(1).map((m, i) => `${i + 2}. ${m.filename || m.type} · ${m.chatName}`).join("\n");
+    const others = hits.filter((m) => m !== best).map((m, i) => `${i + 2}. ${m.filename || m.type} · ${m.chatName}`).join("\n");
     changed();
     return `💾 Saved *${path.basename(target)}* (from ${best.chatName}) to\n${target}${others ? `\nNot the right one? Other matches:\n${others}` : ""}`;
   } catch (e) {
@@ -91,11 +90,37 @@ export async function saveFile(query, folder, filename = null) {
 // A file YOU sent to your self-chat: keep it in data/inbox until you say where it goes.
 // Caption = your instruction ("save to Desktop/mario"). Forwarded files: the caption is someone else's → just ask.
 
-export async function fetchFile(messageId) {
-  const entry = index.get(messageId);
-  if (!entry) return "⚠️ That file isn't in the index.";
+// What to call a file in a message ("aim3140 handout.pdf", or "the image from Ml_Lab_proj" when it has no name).
+export const fileLabel = (e) => e.filename || `the ${e.type === "ptt" ? "voice note" : e.type || "file"} from ${e.chatName}`;
+
+// Downloads the first of these chat files that WhatsApp still gives us. A file that won't download (expired, or a
+// photo WhatsApp mislabels) is skipped for the next match instead of failing the whole request (real miss,
+// 2026-11-10: the ML handout request stopped at a photo that wouldn't download). → { entry, media, skipped }
+export async function downloadFirst(entries, max = 3, download = downloadMessageMedia) {
+  const skipped = [];
+  let lastErr = null;
+  for (const entry of entries.slice(0, max)) {
+    try {
+      return { entry, media: await download(entry.id), skipped };
+    } catch (e) {
+      lastErr = e;
+      skipped.push(entry);
+      log(`Skipping ${fileLabel(entry)}: ${e.message}`);
+    }
+  }
+  throw lastErr || new Error("no file to download");
+}
+
+// Sends a chat file to your self-chat. Given several matches (best first), one that won't download is skipped.
+export async function fetchFile(messageIdOrEntries) {
+  const entries = (Array.isArray(messageIdOrEntries) ? messageIdOrEntries : [index.get(messageIdOrEntries)]).filter(Boolean);
+  if (!entries.length) return "⚠️ That file isn't in the index.";
+  let entry = entries[0];
+  let skipped = [];
   try {
-    const media = await downloadMessageMedia(messageId);
+    const got = await downloadFirst(entries);
+    ({ entry, skipped } = got);
+    const media = got.media;
     const ext = (media.mimetype || "").split("/")[1]?.split(";")[0] || "bin";
     const base = (entry.filename || media.filename || `${entry.type}-${entry.ts}.${ext}`).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
     fs.mkdirSync(FILES_DIR, { recursive: true });
@@ -104,10 +129,11 @@ export async function fetchFile(messageId) {
     media.filename = base;
     await sendMediaToMe(media, base, true);
     changed();
-    return `📎 Sent *${base}* to your chat (from ${entry.chatName}).\nSaved: ${saved}`;
+    const skip = skipped.length ? `\n(${skipped.map(fileLabel).join(", ")} wouldn't download, so I sent the next match.)` : "";
+    return `📎 Sent *${base}* to your chat (from ${entry.chatName}).\nSaved: ${saved}${skip}`;
   } catch (e) {
     log("File fetch failed:", e?.stack || e);
-    return `⚠️ Couldn't get “${entry.filename || "that file"}”: ${e.message}`;
+    return `⚠️ Couldn't get “${fileLabel(entry)}”: ${e.message}`;
   }
 }
 

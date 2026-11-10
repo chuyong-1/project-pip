@@ -211,7 +211,7 @@ function concepts(query) {
 export function findFiles(name, limit = 10) {
   const cs = concepts(name);
   if (!cs.length) return [];
-  const wantsDoc = /\b(pdf|docx?|pptx?|xlsx?|document|handout|notes|assignment|syllabus|resume|cv)\b/i.test(name);
+  const wantsDoc = /\b(pdf|docx?|pptx?|xlsx?|document|handout|notes|assignment|syllabus|resume|cv)\b/i.test(name) && !/\b(photo|pic|pics|picture|image|img|screenshot|ss)\b/i.test(name);
   const has = (tokens, alt) => alt.every((w) => tokens.some((t) => t.startsWith(w)));
   const scored = [];
   for (const d of docs) {
@@ -227,11 +227,30 @@ export function findFiles(name, limit = 10) {
       else if (alts.some((a) => has(chatT, a))) score += 0.5;
     }
     if (!strong) continue; // at least one part must match the file name or caption
-    if (wantsDoc && d.type === "document") score += 0.5;
+    // "ml handout" / "the pdf" means a document: a photo whose caption says "ML handout" must not beat the real
+    // handout pdf (real miss, 2026-11-10).
+    if (wantsDoc && d.type === "document") score += 1.5;
     scored.push({ d, score });
   }
   scored.sort((a, b) => b.score - a.score || (b.d.ts || 0) - (a.d.ts || 0));
   return scored.slice(0, limit).map((s) => s.d);
+}
+
+// "What's new on WhatsApp?": chats with messages from other people since `sinceSec` (unix seconds), newest first.
+// Read from the local index only (nothing is marked as read). → [{ chat, count, last }]
+export function recentActivity(sinceSec, limit = 8) {
+  const per = new Map();
+  for (let i = docs.length - 1; i >= 0; i--) {
+    const d = docs[i];
+    if (d.fromMe || hidden.has(d.chatId) || !(d.ts >= sinceSec)) continue;
+    const e = per.get(d.chatId);
+    if (!e) per.set(d.chatId, { chat: chatInfo(d.chatId), count: 1, last: d });
+    else {
+      e.count++;
+      if (d.ts > e.last.ts) e.last = d;
+    }
+  }
+  return [...per.values()].sort((a, b) => b.last.ts - a.last.ts).slice(0, limit);
 }
 
 // Contact/chat lookup for drafts: exact name → whole-word match → prefix → contains. People before groups, recent first.

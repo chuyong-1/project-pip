@@ -29,17 +29,28 @@ export async function pageDownload(messageId) {
       if (!msg) return { error: "message not found", steps };
       steps.push(`stage=${msg.mediaData?.mediaStage} path=${Boolean(msg.directPath)}`);
       const qpl = { addAnnotations() { return this; }, addPoint() { return this; } };
-      const fetchIt = () =>
+      const fetchOnce = (type) =>
         window.require("WAWebDownloadManager").downloadManager.downloadAndMaybeDecrypt({
           directPath: msg.directPath,
           encFilehash: msg.encFilehash,
           filehash: msg.filehash,
           mediaKey: msg.mediaKey,
           mediaKeyTimestamp: msg.mediaKeyTimestamp,
-          type: msg.type,
+          type,
           signal: new AbortController().signal,
           downloadQpl: qpl,
         });
+      // A photo WhatsApp stored as a plain file ("Unexpected mimetype application/octet-stream for media type image",
+      // seen 2026-11-10) downloads fine when asked for as a document.
+      const fetchIt = async () => {
+        try {
+          return await fetchOnce(msg.type);
+        } catch (e) {
+          if (!/unexpected mimetype/i.test(String(e?.message || e)) || msg.type === "document") throw e;
+          steps.push(`retrying ${msg.type} as a document`);
+          return fetchOnce("document");
+        }
+      };
       let buf;
       try {
         buf = await fetchIt();
@@ -93,6 +104,9 @@ export function installMediaFix() {
 }
 
 export async function sendMediaToMe(media, caption, asDocument) {
+  // A downloaded chat file comes as a plain { data, mimetype, filename }. The library only treats real MessageMedia as
+  // a file; anything else it sends as text, which broke with "e.replace is not a function" (real miss, 2026-11-10).
+  if (!(media instanceof pkg.MessageMedia)) media = new pkg.MessageMedia(media.mimetype || "application/octet-stream", media.data, media.filename || null);
   try {
     const r = await ctx.wa.pupPage.evaluate(installMediaFix);
     if (r !== "already") log(`Media fix: ${r}`);

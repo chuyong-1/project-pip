@@ -153,6 +153,16 @@ const cases = [
     check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /export/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
   },
   {
+    name: "'google X and tell me' becomes a Chrome search job, not 'I can't search the web'",
+    text: "Google shaaesh bhowmik from muj and tell me",
+    check: ({ did }) => (did.laptop.some((l) => l.action === "task" && l.chrome && /shaaesh/i.test(l.target)) && !did.laptop.some((l) => l.action === "open")) || `laptop: ${JSON.stringify(did.laptop)}`,
+  },
+  {
+    name: "'kya naya hai whatsapp pe' shows what's new, not a chat called 'all…'",
+    text: "kya naya hai whatsapp pe",
+    check: ({ did }) => (did.readChat.length === 1 && /^(all|everyone|everything|whatsapp)$/i.test(did.readChat[0]) && !did.drafts.length) || JSON.stringify(did),
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),

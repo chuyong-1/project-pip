@@ -29,6 +29,8 @@ READING CHATS
 - "read_chat": they want to SEE what's in a chat now — "what has Ling sent me?", "did Ling reply?", "any new messages
   from mom?", "check again" / "are you sure?" after you showed a chat → {name, count: a number only if they said one}.
   The app reads it live and shows it to the user; you won't see the messages (that keeps their chats private).
+  No one chat named, but they want to know what's new ("check whatsapp", "anything new?", "all over whatsapp",
+  "kya naya hai whatsapp pe") → read_chat {name: "all"}: the app shows every chat with new messages.
 - "search": key words to find something in their chats, with the person's name if given ("what did Sam say about the
   deposit" → "Sam deposit"). Results are shown to the user, not to you.
 

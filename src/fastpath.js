@@ -15,6 +15,18 @@ const READ_CHAT = [
   /^what\s+(?:has|did|have)\s+(.+?)\s+(?:sent|send|said|say|texted|text|written|write)(?:\s+(?:me|to me|recently|lately|today))*\s*\??$/i,
   /^(?:show|open|check)\s+(?:me\s+)?(?:my\s+)?(?:chat|messages|msgs)\s+(?:with|from)\s+(.+?)\s*$/i,
 ];
+// "check whatsapp" / "chrck whatsapp" / "any new messages?" / "what's new on whatsapp" / "all over whatsapp" → which
+// chats have something new (real miss, 2026-11-10: "All Over whatsapp" opened a chat called "All india boxing group").
+const WA = "(?:whats\\s?app|wa)";
+const WHATS_NEW = new RegExp(
+  `^(?:(?:pls|please)\\s+)?(?:` +
+    `(?:check|chek|chck|chrck|cheak|cheack|see|show(?:\\s+me)?|read|go through)\\s+(?:my\\s+)?(?:${WA}(?:\\s+(?:messages|msgs|chats))?|(?:messages|msgs|chats))` +
+    `|(?:any(?:thing)?|what'?s|whats|what is)\\s+new\\s+(?:on|in)\\s+(?:my\\s+)?(?:${WA}|chats|messages)` +
+    `|any\\s+new\\s+(?:${WA}\\s+)?(?:messages|msgs|texts)` +
+    `|(?:all\\s+)?over\\s+(?:my\\s+)?${WA}|${WA}\\s+(?:updates?|check)` +
+  `)(?:\\s+(?:please|pls|now))?[\\s?.!]*$`,
+  "i",
+);
 const CHECK_AGAIN = /^(?:check again|are you sure\??(?:\s+check again)?|re-?check|refresh|look again)[.!?\s]*$/i;
 
 const SCREENSHOT = /^(?:(?:take|send|get)\s+(?:me\s+)?)?(?:a\s+)?(?:screenshot|screen ?shot|ss)(?:\s+(?:of\s+)?(?:my\s+)?(?:laptop|screen|pc|desktop))?(?:\s+(?:please|pls|now))?[.!\s]*$/i;
@@ -100,6 +112,7 @@ export function parseFast(text) {
       return { kind: "read_chat", name: PRONOUN.test(name) ? null : name };
     }
   }
+  if (WHATS_NEW.test(t)) return { kind: "whats_new" };
   if (CHECK_AGAIN.test(t)) return { kind: "read_chat", name: null, again: true };
   if (SCREENSHOT.test(t)) return { kind: "laptop", action: "screenshot" };
   if (STATUS.test(t)) return { kind: "laptop", action: "status" };

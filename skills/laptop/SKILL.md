@@ -1,7 +1,7 @@
 ---
 name: laptop
 description: The user's own Windows laptop — find or send files on it, screenshots, status, lock/shutdown, opening apps or websites, and background Claude Code jobs that build, run, organise or fix things.
-triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|browser|chrome|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|banao|kholo|chalao|band karo|hatao)\b
+triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|websites|browser|chrome|google|googling|online|internet|web|look up|search online|search the web|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|banao|kholo|chalao|band karo|hatao)\b
 fields: laptop
 data: laptop_jobs
 ---
@@ -34,6 +34,10 @@ USE WHAT JOBS ALREADY DID — laptop_jobs is the truth about earlier jobs
   line: reply *#N <answer>* to continue it (N = that job). Don't start a new job for it.
 - Online things (Gmail drafts and replies, websites, sign-ins, bookings) are laptop tasks too: the job can use the
   user's Chrome when their message is about the web. Payments are never done by a job.
+- Looking something up online ("google Shaaesh Bhowmik from MUJ and tell me", "search the web for…", "look up the
+  fees") is a "task" too: target = "Search Google in Chrome for <exactly what they asked> and tell me what you find,
+  in a few short lines with the links". Never reply that you can't search the web. "use chrome" right after such a
+  question means: do that search as a task.
 - Hinglish: "banao" = make, "kholo" = open, "chalao" = run, "dikhao" = show, "hatao" / "delete karo" = remove.
 
 CONFIRMATION

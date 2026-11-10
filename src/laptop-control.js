@@ -8,6 +8,8 @@ import { core, status, changed, log } from "./ctx.js";
 import { tellMe, sendMediaToMe } from "./wa.js";
 import { privateBlock } from "./private.js";
 import * as projects from "./projects.js";
+import * as index from "./messages.js";
+import { fetchFile } from "./files.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -221,12 +223,22 @@ export async function runLaptop(action, target, opts = {}) {
       }
       case "find_file": {
         const hits = await laptop.findFiles(target || "");
-        if (!hits.length) return `💻 No file on the laptop matching “${target}”.`;
+        if (!hits.length) {
+          const wa = index.findFiles(target || "", 4);
+          if (!wa.length) return `💻 No file on the laptop matching “${target}”.`;
+          return `💻 Nothing on the laptop matching “${target}”, but your WhatsApp chats have:\n${wa.map((m) => `• ${index.describe(m)}`).join("\n")}\nSay “send me <name> from whatsapp” to get one.`;
+        }
         return `💻 *Files on the laptop matching “${target}”*\n${hits.map((f, i) => `${i + 1}. ${f.name} (${laptop.prettySize(f.size)})\n   ${f.path}`).join("\n")}\nSay “send me <name> from my laptop” to get one.`;
       }
       case "send_file": {
         const [f] = await laptop.findFiles(target || "", 1);
-        if (!f) return `💻 No file on the laptop matching “${target}”.`;
+        if (!f) {
+          // Not on the laptop: maybe someone sent it on WhatsApp ("send me fosta time table", real miss 2026-11-10).
+          // Sending it to your own chat is read-only, like "send me the lease pdf".
+          const wa = index.findFiles(target || "", 5);
+          if (!wa.length || status.whatsapp !== "ready") return `💻 No file on the laptop matching “${target}”${wa.length ? ", but your WhatsApp chats have one (WhatsApp isn't connected right now)" : ""}.`;
+          return `💻 Not on the laptop, so I looked in your WhatsApp chats.\n${await fetchFile(wa)}`;
+        }
         if (f.size > 90e6) return `💻 Found ${f.name}, but it's ${laptop.prettySize(f.size)} — too big to send on WhatsApp.\n${f.path}`;
         const ok = await sendLaptopFileToMe(f.path, f.name);
         return ok ? `📎 Sent *${f.name}* (${laptop.prettySize(f.size)}) to your chat.\n${f.path}` : `💻 Found it: ${f.path} (WhatsApp isn't connected, so I couldn't send it).`;

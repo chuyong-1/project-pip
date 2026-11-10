@@ -8,7 +8,7 @@ import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
 import { findClaude, warmCount } from "./claude-cli.js";
 import { sendApprovedDraft, deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, PENDING_MAX_AGE, enqueue, track, untrack, working, commandReply } from "./ctx.js";
-import { tellMe, selfTest, refreshChat, digDeeper, recentChats } from "./wa.js";
+import { tellMe, selfTest, refreshChat, digDeeper, recentChats, syncActiveChats } from "./wa.js";
 import { saveFile, fetchFile } from "./files.js";
 import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
@@ -82,6 +82,10 @@ function notFound(name, question) {
   return `🤔 No chat called “${name}”. Did you mean:\n${names.map((n, i) => `${i + 1}) ${n}`).join("\n")}`;
 }
 
+// Not a chat name: "all", "whatsapp", "everyone"… (real miss, 2026-11-10: "All Over whatsapp" opened "All india
+// boxing group"). These mean the what's-new overview.
+export const EVERYONE = /^(?:(?:all|every)\s*(?:over\s+)?(?:my\s+)?(?:whats\s?app|wa|chats?|messages?|msgs?|groups?)?|everyone|everybody|everything|anyone|anybody|whats\s?app|wa|chats?|(?:my\s+)?(?:whats\s?app\s+)?(?:chats?|messages?|inbox)|new|anything(?: new)?|unread)$/i;
+
 // ---- actions the AI plan can trigger (none of them send to other people) ----
 
 export const actions = {
@@ -118,8 +122,35 @@ export const actions = {
     );
   },
 
+  // "Check WhatsApp" / "anything new on WhatsApp?" / "all over whatsapp": which chats have new messages from other
+  // people since you last asked (at most the last day), with the latest line of each. Read-only: catches up on active
+  // chats first, never marks anything as read. Shown to you; Claude only gets the count and chat names.
+  async whatsNew() {
+    if (status.whatsapp === "ready") await syncActiveChats().catch((e) => log("Catch-up before what's new failed:", e?.message || e));
+    const st = store.loadState();
+    const now = Math.floor(Date.now() / 1000);
+    const since = Math.max(now - 24 * 3600, Math.min(st.lastWhatsNew || 0, now - 3 * 3600)); // at least the last 3 hours
+    st.lastWhatsNew = now;
+    store.saveState(st);
+    const list = index.recentActivity(since, 8);
+    const p = (x) => String(x).padStart(2, "0");
+    const hhmm = (t) => `${p(new Date(t * 1000).getHours())}:${p(new Date(t * 1000).getMinutes())}`;
+    const sinceLabel = now - since > 20 * 3600 ? "the last day" : `${hhmm(since)}`;
+    if (!list.length) return `💬 Nothing new on WhatsApp since ${sinceLabel}.${status.whatsapp === "ready" ? "" : " (WhatsApp isn't connected right now, so this is from what I saw earlier.)"}`;
+    const lines = list.map(({ chat, count, last }) => {
+      const text = last.hasMedia ? `📎 ${last.filename || last.type}${last.body ? ` — ${last.body}` : ""}` : last.body;
+      const who = chat.isGroup ? `${last.from}: ` : "";
+      return `• *${chat.name}* (${count} new, ${hhmm(last.ts)})\n   ${who}${text.length > 90 ? text.slice(0, 87) + "…" : text}`;
+    });
+    return privateBlock(
+      `new WhatsApp messages since ${sinceLabel} in ${list.length} chat(s): ${list.map((x) => x.chat.name).join(", ")}`,
+      `💬 *New on WhatsApp since ${sinceLabel}*\n${lines.join("\n")}\nSay */chat name* to open one.`,
+    );
+  },
+
   // "What has Ling sent me recently?" / "did Ling reply?" / "check again" — reads that chat LIVE from WhatsApp.
   async readChat(name, count = 12) {
+    if (EVERYONE.test(String(name || "").trim())) return actions.whatsNew(); // "all", "whatsapp", "everyone"
     const matches = index.findChats(name).filter((c) => !c.isSelf);
     if (!matches.length) return notFound(name, `Check which chat for "${name}"?`);
     if (matches.length > 1 && index.findChats(name).filter((c) => c.name.toLowerCase() === String(name).toLowerCase()).length !== 1) {
@@ -155,8 +186,9 @@ export const actions = {
       hits = index.findFiles(name, 5);
     }
     if (!hits.length) return `📎 No file matching “${name}” in your chats (I also searched further back).`;
-    const result = await fetchFile(hits[0].id);
-    const others = hits.slice(1).map((m) => `• ${index.describe(m)}`).join("\n");
+    const result = await fetchFile(hits); // best match first; one that won't download is skipped for the next
+    const sentName = (result.match(/Sent \*(.+?)\*/) || [])[1];
+    const others = hits.filter((m) => !sentName || (m.filename || "") !== sentName).slice(0, 4).map((m) => `• ${index.describe(m)}`).join("\n");
     return `${result}${others ? `\nOther matches:\n${others}` : ""}`;
   },
 
@@ -351,6 +383,9 @@ export async function fastPath(text, source) {
     } else if (!index.findChats(name).some((c) => !myIds.has(c.id))) return null; // not a chat name: let Claude work it out
     reply = await actions.readChat(name, 12);
     lanes = ["whatsapp"];
+  } else if (f.kind === "whats_new") {
+    reply = await actions.whatsNew();
+    lanes = ["whatsapp"];
   } else if (f.kind === "laptop") {
     reply = await runLaptop(f.action); // screenshot / status / lock: safe actions, no yes needed
     lanes = ["laptop"];
@@ -470,7 +505,7 @@ export async function command(text, { confirmSend } = {}) {
     log(`Mistake #${e.id} flagged: "${t.you}"${fb.note ? ` (wanted: ${fb.note})` : ""}`);
     return `📝 Noted as mistake #${e.id}: “${t.you.slice(0, 80)}” (${(t.did || []).join("; ") || "my answer"}).${fb.note ? "" : "\nIf you like, tell me what you wanted: *wrong: …*"}\nI'll use it to get better.`;
   }
-  if (lower === "/jobs") return listJobs();
+  if (lower === "/jobs" || lower === "/job") return listJobs();
   if (lower === "/projects") return describeProjects();
   if (lower === "/projects help") {
     return `💻 *Projects from WhatsApp*
@@ -556,7 +591,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs|resume|why)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|drafts|memory|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

@@ -246,7 +246,7 @@ export function limitForwarded(plan) {
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
-export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|search the web|look (?:it )?up|website (?:called|named)|book(?:ing)?)\b/i;
+export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?)\b/i;
 
 export async function applyPlan(plan, actions, lastUserText = "") {
   const lines = [];
