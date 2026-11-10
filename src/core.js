@@ -14,6 +14,7 @@ import { ctx, here, BOT_MARK, DIGEST_TIME, core, useApi, status, changed, log, m
 import { tellMe, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
+import { classify, isForwarded } from "./incoming.js";
 import { runLaptop, interruptedJobs } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
@@ -28,9 +29,7 @@ export { fetchFile, saveFile, resolveFolder } from "./files.js";
 
 let readyOnce = false;
 const { Client, LocalAuth } = pkg;
-const FILE_TYPES = new Set(["image", "video", "document", "audio", "ptt"]);
-async function receiveFile(msg) {
-  const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
+async function receiveFile(msg, forwarded = isForwarded(msg)) {
   const caption = forwarded ? "" : String(msg.body || msg._data?.caption || "").trim();
   const media = await msg.downloadMedia();
   if (!media?.data) return tellMe("⚠️ I couldn't download that file from WhatsApp.");
@@ -224,13 +223,11 @@ export function start() {
       changed();
       return;
     }
-    if (sentByBot.has(msg.id._serialized)) return;
-    const body = (msg.body || "").trim();
-    if (body.startsWith(BOT_MARK)) return;
-
-    // Your "Message yourself" chat = a message you sent, in a chat whose id is one of YOUR ids.
-    const selfChat = Boolean(msg.fromMe && myIds.has(chatId));
-    if (!selfChat) {
+    // Only text YOU type in your own "Message yourself" chat is an instruction; every other chat is read-only data
+    // (src/incoming.js, tested on its own).
+    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK });
+    if (c.kind === "pip") return;
+    if (c.kind === "data") {
       index.add(
         {
           id: msg.id._serialized,
@@ -252,19 +249,20 @@ export function start() {
     }
 
     health.lastSelfMessage = new Date().toISOString();
-    if (FILE_TYPES.has(msg.type)) {
+    if (c.kind === "file") {
       ctx.selfChatId = chatId;
       registerSelfChat(chatId);
-      receiveFile(msg).catch((e) => log("Receiving a file failed:", e?.stack || e));
+      receiveFile(msg, c.forwarded).catch((e) => log("Receiving a file failed:", e?.stack || e));
       return;
     }
-    if (msg.type !== "chat" || !body) return;
+    if (c.kind === "ignore") return;
+    const body = c.body;
     ctx.selfChatId = chatId; // reply where you wrote
     registerSelfChat(chatId);
     core.emit("incoming", body);
     // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
     // and the AI treats them as data only.
-    const forwarded = Boolean(msg.isForwarded || msg._data?.isForwarded);
+    const forwarded = c.kind === "forwarded";
     if (!forwarded) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
     const instant = !forwarded && skipsQueue(body); // commands and quick lookups don't wait behind Claude
     const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
