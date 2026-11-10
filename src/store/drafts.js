@@ -63,3 +63,12 @@ export function finishDraft(id, status, error = null) {
   saveDrafts(db);
   return d;
 }
+
+// /clear drafts: removes sent, failed and discarded drafts. Drafts still waiting for your yes stay. → how many
+export function removeFinishedDrafts() {
+  const db = loadDrafts();
+  const before = db.drafts.length;
+  db.drafts = db.drafts.filter((d) => d.status === "pending" || d.status === "approved");
+  saveDrafts(db);
+  return before - db.drafts.length;
+}

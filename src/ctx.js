@@ -49,8 +49,9 @@ export const chatIdOf = (msg) => {
   return normId(remote || (msg.fromMe ? msg.to : msg.from));
 };
 
-// Fresh-chat phrases: "/new", "/clear", "clear my screen", "new chat", "start fresh"…
-export const FRESH_CHAT = /^(?:\/new|\/clear|(?:please\s+)?clear(?:\s+(?:the|my|this))?\s+(?:screen|chat|terminal|history)|new\s+chat|start\s+(?:a\s+)?(?:fresh|new|over)(?:\s+chat)?|fresh\s+(?:start|chat))[\s.!]*$/;
+// Fresh-chat phrases: "/new", "clear my screen", "new chat", "start fresh"… ("/clear" on its own used to mean this too;
+// since 2026-11-11 it clears old things from every tab, after your yes: src/clear.js.)
+export const FRESH_CHAT = /^(?:\/new|(?:please\s+)?clear(?:\s+(?:the|my|this))?\s+(?:screen|chat|terminal|history)|new\s+chat|start\s+(?:a\s+)?(?:fresh|new|over)(?:\s+chat)?|fresh\s+(?:start|chat))[\s.!]*$/;
 
 // One job at a time, in order.
 let queue = Promise.resolve();

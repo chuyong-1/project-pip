@@ -100,3 +100,10 @@ export function appendSummary(notes) {
   const head = readSummary() ? "" : "# What Pip has learned\n\nAppended automatically when the conversation context fills up. Newest at the bottom.\n";
   fs.appendFileSync(SUMMARY(), `${head}\n## ${formatLocal(new Date())}\n${notes.map((n) => `- ${n}`).join("\n")}\n`);
 }
+
+// /clear saved: removes the saved conversations (/resume can't bring them back after this). → how many were removed
+export function clearSessions() {
+  const all = listSessions(1000);
+  for (const s of all) fs.rmSync(path.join(SESSIONS_DIR, `${s.id}.json`), { force: true });
+  return all.length;
+}

@@ -12,6 +12,7 @@ import { choose, rememberPick, savedNote, getPick, extOf, SAME_FOLDER } from "./
 import { saveFile } from "./files.js";
 import { parseDeadlinesAnswer, addDeadlines } from "./deadlines.js";
 import { applyUpdate } from "./apps.js";
+import { doClear } from "./clear.js";
 
 export const YES = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|yes please|confirm)[\s.!]*$/;
 export const YES_SEND = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|send|send it|yes send it|yes please)[\s.!]*$/;
@@ -79,6 +80,13 @@ export async function answerWaiting(text, { confirmSend } = {}) {
       changed();
       return withPromoted(`✅ Added ${added.length} task${added.length === 1 ? "" : "s"}:\n${added.map((t) => store.describeTask(t)).join("\n")}\n*/week* shows what's coming up.`, promoted);
     }
+  }
+  if (waiting?.type === "confirm_clear") {
+    if (YES.test(lower)) {
+      const promoted = store.nextPending();
+      return withPromoted(doClear(waiting.keys || []), promoted);
+    }
+    if (NO.test(lower)) return thenNext("Okay, I kept everything.");
   }
   if (waiting?.type === "confirm_send") {
     if (YES_SEND.test(lower)) {

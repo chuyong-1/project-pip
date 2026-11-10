@@ -21,6 +21,8 @@ import { deadlinesMessage } from "./deadlines.js";
 import { isStudyRequest } from "./study.js";
 import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
+import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
+import { clearCommand } from "./clear.js";
 import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
 import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.js";
@@ -34,6 +36,7 @@ export { actions, sendDraftNow, replyContext, wantsReply, EVERYONE } from "./act
 
 export async function think(text, source, { forwarded = false, confirmSend } = {}) {
   log(`> [${source}${forwarded ? ", forwarded" : ""}] ${text}`);
+  const topic = currentTopic(); // the answer goes into this topic's conversation, even if you switch meanwhile
   status.thinking = true;
   core.emit("thinking", true);
   changed();
@@ -80,7 +83,7 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
     core.emit("thinking", false);
   }
   // You see everything; Claude's copy of the conversation leaves out other people's messages.
-  store.rememberExchange(forwarded ? `[forwarded] ${text}` : text, forDisplay(reply), source, "pip", forAi(reply), lanes);
+  store.rememberExchange(forwarded ? `[forwarded] ${text}` : text, forDisplay(reply), source, "pip", forAi(reply), lanes, topic);
   // A note of how this answer was made (/why, and for mistakes you flag). Redacted answer only.
   // The exchange just before is kept too (redacted), so a flagged mistake can be replayed with its context.
   const prev = store.recentHistory(2).length === 2 ? store.recentHistory(2)[0] : null;
@@ -95,6 +98,7 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
 // Plain Claude Haiku chat: general questions, no tools, can't change anything.
 export async function haiku(text, source) {
   log(`> [${source}, haiku] ${text}`);
+  const topic = currentTopic();
   status.thinking = true;
   core.emit("thinking", true);
   changed();
@@ -108,7 +112,7 @@ export async function haiku(text, source) {
     status.thinking = false;
     core.emit("thinking", false);
   }
-  store.rememberExchange(text, reply, source, "haiku", null, ["haiku"]); // plain chat is its own area
+  store.rememberExchange(text, reply, source, "haiku", null, ["haiku"], topic); // plain chat is its own area
   addTrace({ via: "haiku", source, you: text, did: ["answered as plain Claude Haiku"], answer: reply });
   log(`< [haiku] ${reply.slice(0, 200)}`);
   changed();
@@ -137,9 +141,24 @@ export async function usageCheck() {
 }
 
 
+// Topics (src/topics.js): "#study …" switches to that topic first, then the rest is answered there; "#study" alone just
+// switches. Replies in a topic other than main say which one, so you always know where you are.
+export async function route(text, source, opts = {}) {
+  const { topic, rest } = splitTopic(text);
+  if (topic) {
+    const r = switchTopic(topic);
+    changed();
+    if (!r.ok || !rest) return commandReply(text, switchedText(r), source);
+    text = rest;
+  }
+  const reply = await routeMessage(text, source, opts);
+  const label = topicLabel();
+  return label && typeof reply === "string" ? `🏷️ _${label}_\n${reply}` : reply;
+}
+
 // quick: this message skipped the line (skipsQueue). If it turns out to need Claude after all, it joins the line then,
 // so two Claude answers never run at once.
-export async function route(text, source, { confirmSend, item, quick = false } = {}) {
+async function routeMessage(text, source, { confirmSend, item, quick = false } = {}) {
   const lower = text.trim().toLowerCase();
   try {
     const prev = lastTrace();
@@ -243,6 +262,7 @@ Text me anything to do and I'll make tasks. Also:
 • send your syllabus or timetable, then "add my deadlines" → I list the dates, you say *yes*
 • "applied to Zomato for SDE intern", "interview at Zomato on 20 Nov 10am" → */apps* tracks them (*/apps check* looks in your email)
 • "make flashcards for OS unit 3" → a study pack from your notes (after your yes)
+• "#study what's due this week?" → a separate conversation per topic (*#main* to go back, */topics* lists them)
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
@@ -251,7 +271,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // ---- your own commands ----
 // These never go to the AI, so only you can approve a draft. Each handler looks at your message and returns a reply,
@@ -414,6 +434,8 @@ const HANDLERS = [
   (text) => deadlinesMessage(text), // "add my deadlines", /week (src/deadlines.js)
   studyCommand,
   (text) => quietCommand(text), // /quiet, /quiet off (src/followups.js)
+  (text) => topicsCommand(text), // /topics, /topics drop name (src/topics.js)
+  (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)
   (text, lower, opts) => answerWaiting(text, opts), // yes/no to the question Pip is waiting on (src/answers.js)
   (text, lower, opts) => draftCommand(text, opts), // "send it", "send #N", "discard #N"
@@ -431,7 +453,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);
@@ -441,6 +463,7 @@ export function isInstant(text) {
 // reply?", "check whatsapp", "battery?", a screenshot, "remind me in 10 min…"), which code answers without AI. Not
 // while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
 export function skipsQueue(text) {
+  if (splitTopic(text).topic) return false; // switching topic keeps its place in line, so messages stay in order
   if (isInstant(text) || isReminderReply(text)) return true;
   const q = store.getPending(); // "2" / "Sam Lee" answering "which one?" is answered by code: no need to wait
   if (q?.pick && !store.isConfirm(q) && choose(text, q.pick.options.map((o) => o.name)) >= 0) return true;

@@ -1,0 +1,123 @@
+// /clear (owner's request, 2026-11-11: "make sure we have option to clear the history of everything of the tabs in
+// pip, not just the screen, or else it will be too bloated"). Clears what has piled up in Pip's tabs, for real (not
+// just the screen), after your yes:
+//   /clear          the chat (every topic), done tasks, old drafts, finished laptop jobs and the log
+//   /clear chat | tasks | drafts | jobs | log      just that one
+//   /clear apps     rejected applications            /clear saved   saved conversations (/resume)
+// What it never touches: open tasks, drafts still waiting for your yes, your memory, picks, applications still open,
+// the search index of your chats, and WhatsApp itself (only /new clears Pip's own texts there, see CLAUDE.md rule 1).
+// The chat is saved for /resume before it's cleared, and the nightly backup (backups/) keeps the last 14 days.
+import * as store from "./store.js";
+import { core, changed } from "./ctx.js";
+import { lines as logLines } from "./console-capture.js";
+import { startFreshChat } from "./brain.js";
+
+const DEFAULT = ["chat", "tasks", "drafts", "jobs", "log"];
+const ALL = [...DEFAULT, "apps", "saved"];
+const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved" };
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// What would be cleared, with counts. → [{ key, count, line }]
+export function clearPlan(keys = DEFAULT) {
+  const state = store.loadState();
+  const topics = Object.values(state.topics || {});
+  const out = [];
+  for (const key of keys) {
+    if (key === "chat") {
+      const n = (state.history || []).length + topics.reduce((s, t) => s + (t.history || []).length, 0);
+      const inTopics = topics.filter((t) => (t.history || []).length).length + ((state.history || []).length ? 1 : 0);
+      out.push({ key, count: n, line: `💬 Chat: ${plural(n, "message")}${inTopics > 1 ? ` in ${inTopics} topics` : ""} (saved for /resume first)` });
+    } else if (key === "tasks") {
+      const n = store.loadTasks().tasks.filter((t) => t.done).length;
+      out.push({ key, count: n, line: `✅ Tasks: ${plural(n, "done task")} (open ones stay)` });
+    } else if (key === "drafts") {
+      const n = store.loadDrafts().drafts.filter((d) => !["pending", "approved"].includes(d.status)).length;
+      out.push({ key, count: n, line: `📝 Drafts: ${plural(n, "sent or discarded draft")} (waiting ones stay)` });
+    } else if (key === "jobs") {
+      const n = (state.jobs || []).filter((j) => !["running", "waiting for your answer"].includes(j.state)).length;
+      out.push({ key, count: n, line: `🛠️ Jobs: ${plural(n, "finished laptop job")} in the list` });
+    } else if (key === "log") {
+      const n = logLines.length + (state.notices || []).length;
+      out.push({ key, count: n, line: `📜 Log: ${plural(n, "line")} on screen and past notices (the log file on the laptop stays)` });
+    } else if (key === "apps") {
+      const n = store.loadApps().apps.filter((a) => a.status === "rejected").length;
+      out.push({ key, count: n, line: `💼 Apps: ${plural(n, "rejected application")} (open ones and offers stay)` });
+    } else if (key === "saved") {
+      const n = store.listSessions(1000).length;
+      out.push({ key, count: n, line: `🗂️ Saved conversations: ${n} (*can't be undone*: /resume won't find them)` });
+    }
+  }
+  return out;
+}
+
+// Does the clearing. → the reply
+export function doClear(keys) {
+  const done = [];
+  for (const key of keys) {
+    if (key === "chat") {
+      // Every topic's conversation is saved for /resume first; the current one also adds what Pip learned to its notes.
+      const state = store.loadState();
+      let n = 0;
+      for (const t of Object.values(state.topics || {})) {
+        n += (t.history || []).length;
+        store.saveSession(t.history);
+        t.history = [];
+      }
+      store.saveState(state);
+      // startFreshChat (the same as /new, minus clearing WhatsApp) also drops the waiting question; keep that one.
+      const waiting = store.loadState().pending;
+      n += startFreshChat();
+      if (waiting) store.saveState({ ...store.loadState(), pending: waiting });
+      done.push(`💬 ${plural(n, "chat message")}`);
+    } else if (key === "tasks") {
+      const ids = store.loadTasks().tasks.filter((t) => t.done).map((t) => t.id);
+      store.deleteTasks(ids);
+      done.push(`✅ ${plural(ids.length, "done task")}`);
+    } else if (key === "drafts") {
+      done.push(`📝 ${plural(store.removeFinishedDrafts(), "old draft")}`);
+    } else if (key === "jobs") {
+      const state = store.loadState();
+      const keep = (state.jobs || []).filter((j) => ["running", "waiting for your answer"].includes(j.state));
+      const n = (state.jobs || []).length - keep.length;
+      state.jobs = keep;
+      store.saveState(state);
+      done.push(`🛠️ ${plural(n, "finished job")}`);
+    } else if (key === "log") {
+      const state = store.loadState();
+      const n = logLines.length + (state.notices || []).length;
+      logLines.length = 0;
+      state.notices = [];
+      store.saveState(state);
+      done.push(`📜 ${plural(n, "log line")}`);
+    } else if (key === "apps") {
+      const db = store.loadApps();
+      const n = db.apps.filter((a) => a.status === "rejected").length;
+      db.apps = db.apps.filter((a) => a.status !== "rejected");
+      store.saveApps(db);
+      done.push(`💼 ${plural(n, "rejected application")}`);
+    } else if (key === "saved") {
+      done.push(`🗂️ ${plural(store.clearSessions(), "saved conversation")}`);
+    }
+  }
+  core.emit("cleared", keys); // the screen drops what it was showing, too
+  changed();
+  return `🧹 Cleared: ${done.join(" · ")}.`;
+}
+
+// "/clear", "/clear tasks drafts", "/clear all". Asks first (your yes is read in src/answers.js). Null for anything else.
+export function clearCommand(text) {
+  const m = text.trim().match(/^\/clear(?:\s+(.+))?$/i);
+  if (!m) return null;
+  const words = (m[1] || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+  let keys = DEFAULT;
+  if (words.includes("all") || words.includes("everything")) keys = words.includes("saved") ? ALL : [...DEFAULT, "apps"];
+  else if (words.length) {
+    keys = [...new Set(words.map((w) => WORDS[w]).filter(Boolean))];
+    if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps or saved. E.g. */clear tasks*, or */clear* for the usual ones.`;
+  }
+  const plan = clearPlan(keys).filter((p) => p.count > 0);
+  if (!plan.length) return "🧹 Nothing to clear there. It's already tidy.";
+  const prompt = `🧹 *Clear these?*\n${plan.map((p) => p.line).join("\n")}\nStays: open tasks, waiting drafts, your memory, picks and open applications. WhatsApp itself isn't touched.\nReply *yes* to clear, or *no*.`;
+  store.askPending({ question: `Clear ${plan.map((p) => p.key).join(", ")}? (waiting for yes/no)`, type: "confirm_clear", keys: plan.map((p) => p.key), prompt });
+  return prompt;
+}

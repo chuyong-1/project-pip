@@ -13,13 +13,23 @@ export function saveState(state) {
 
 // botText is what you see; forAi (if given) is the version Claude may see later (without other people's messages).
 // lanes: which skills the exchange used (["whatsapp"], ["laptop", "tasks"], ["haiku"]…), so other areas can hide it.
-export function rememberExchange(userText, botText, source = "whatsapp", who = "pip", forAi = null, lanes = null) {
+// topic: the topic the message was asked in (src/topics.js). If you've switched topic since, the answer still goes
+// into that topic's conversation, not the one you're in now.
+export function rememberExchange(userText, botText, source = "whatsapp", who = "pip", forAi = null, lanes = null, topic = null) {
   const state = loadState();
   const entry = { at: formatLocal(new Date()), ts: Date.now(), you: userText, assistant: botText, source, who };
   if (Array.isArray(lanes)) entry.lanes = lanes;
   if (forAi !== null && forAi !== botText) entry.forAi = forAi;
-  state.history.push(entry);
-  state.history = state.history.slice(-200); // older exchanges get summarised into summary.md (see brain.js)
+  const here = state.topic || "main";
+  if (topic && topic !== here) {
+    state.topics = state.topics || {};
+    const t = (state.topics[topic] = state.topics[topic] || { history: [] });
+    t.history = [...(t.history || []), entry].slice(-200);
+    t.at = Date.now();
+  } else {
+    state.history.push(entry);
+    state.history = state.history.slice(-200); // older exchanges get summarised into summary.md (see brain.js)
+  }
   saveState(state);
 }
 

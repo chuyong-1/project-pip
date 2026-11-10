@@ -348,6 +348,7 @@ export function App() {
       waiting: store.getPending(), // the question Pip is waiting on (asked on WhatsApp too)
       outbox: store.loadOutbox().length, // messages kept until WhatsApp is back (src/outbox.js)
       quiet: Boolean(state.quiet),
+      topic: state.topic || null, // the topic you're in (src/topics.js); null = the main conversation
     };
   };
   if (!dataRef.current) reload();
@@ -403,6 +404,16 @@ export function App() {
       setScroll(0);
     };
     core.on("resumed", onResumed);
+    // /clear (src/clear.js): the screen drops what it was showing too, not just the saved data.
+    const onCleared = (keys = []) => {
+      stdout.write("\x1b[2J\x1b[3J\x1b[H");
+      reload();
+      if (keys.includes("chat")) setLocal([]);
+      setSearch(null);
+      setFileSearch(null);
+      setScroll(0);
+    };
+    core.on("cleared", onCleared);
     // Windows doesn't always report window resizes, so ask for the real size every half second.
     // On a change, wipe the screen once so no pieces of the old, bigger layout are left behind.
     let last = { cols: stdout.columns, rows: stdout.rows };
@@ -439,6 +450,7 @@ export function App() {
       core.off("usage", onUsage);
       core.off("command", onCommand);
       core.off("resumed", onResumed);
+      core.off("cleared", onCleared);
     };
   }, []);
 
@@ -495,7 +507,7 @@ export function App() {
     if (lower === "/nap") return pip.react(P, "sleep", 6000, "zzz… (press any key)");
     if (lower === "/help") {
       setView("chat");
-      return note("/new fresh chat · /resume · /week · /apps · /jobs · Tab: views · ? words (search) · /memory · /picks · /quiet · /file name · /get N · /send N · /done N · /pet · /quit");
+      return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /pet · /quit");
     }
     const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log)$/);
     if (viewCmd) return setView(viewCmd[1]);
@@ -539,11 +551,11 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
@@ -708,6 +720,7 @@ export function App() {
     // a narrow window never cuts them off.
     data.outbox ? h(Text, { color: "#f59e0b" }, ` · 📮 ${data.outbox} waiting to send`) : null,
     data.quiet ? h(Text, { dimColor: true }, " · 🤫 quiet") : null,
+    data.topic ? h(Text, { color: "#c4b5fd", bold: true }, ` · 🏷️ #${data.topic}`) : null,
     h(Text, { dimColor: true }, " │ "),
     h(Text, {}, status.mode),
     h(Text, { color: "#c4b5fd", bold: true }, status.chatMode === "haiku" ? "  ✦ Haiku chat" : ""),

@@ -139,7 +139,9 @@ only when a wrong guess would matter.
 | Command | What it does |
 |---|---|
 | `/help` · `/doctor` · `/usage` · `/why` | Help · health check · plan usage estimate · how the last answer was made |
-| `/new` (`/clear`) · `/resume` · `/resume N` | Fresh chat (the old one is saved) · list earlier chats · continue one |
+| `/new` · `/resume` · `/resume N` | Fresh chat (the old one is saved) · list earlier chats · continue one |
+| `/clear` · `/clear tasks` (chat, drafts, jobs, log, apps, saved) | Empties old chat (every topic), done tasks, old drafts, finished jobs and the log, after your *yes*; open tasks, waiting drafts and memory stay |
+| `#study …` · `#main` · `/topics` | A separate conversation per topic in your one self-chat · back to the main one · list them |
 | `/tasks` · `/done N` · `/del N` | Open tasks · finish one · delete one |
 | `/drafts` · `send #N` (`/send N`) · `discard #N` | Waiting drafts · send one (after your yes) · throw one away |
 | `/search words` · `? words` · `/chat name [N]` | Search chats · instant search · read a chat live |
