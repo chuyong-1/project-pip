@@ -104,7 +104,7 @@ assert.match(store.getPending().prompt, /Saved conversations: \d+ \(\*can't be u
 assert.match(await command("yes"), /saved conversation/);
 assert.equal(store.listSessions(10).length, 0);
 assert.match(await command("/clear tasks"), /Nothing to clear there/);
-assert.match(await command("/clear banana"), /I can clear: chat, tasks, drafts, jobs, log, apps or saved/);
+assert.match(await command("/clear banana"), /I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph/);
 
 // A question waiting behind /clear is kept (clearing the chat doesn't drop it).
 store.setPending(null);

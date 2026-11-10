@@ -10,11 +10,12 @@ import * as pip from "./mascot.js";
 import * as usage from "./usage.js";
 import { noteExit } from "./uptime.js";
 import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
+import * as graph from "./graph.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
-const VIEWS = ["chat", "tasks", "drafts", "apps", "search", "files", "log"];
-const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", search: "Search", files: "Files", log: "Log" };
+const VIEWS = ["chat", "tasks", "drafts", "apps", "graph", "search", "files", "log"];
+const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", log: "Log" };
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 const TIPS = [
@@ -229,6 +230,60 @@ function draftLines(data, width) {
   return out;
 }
 
+// The knowledge graph (src/graph.js): what Pip knows and how things connect. With nothing picked, the most connected
+// things as little trees; type a name in this tab (or /know name) to explore one.
+const KIND_COLOR = { person: "#60a5fa", company: "#f59e0b", course: "#a78bfa", project: "#2dd4bf", place: "#f472b6", task: "#22c55e", date: "#9ca3af", note: "#fbbf24", thing: "#e5e7eb", event: "#fb923c", you: TEAL };
+function graphTree(nb, out, { max = 10, kids = 3 } = {}) {
+  const k = nb.node.kind;
+  out.push({ parts: [{ text: `${graph.ICON[k] || "•"} ` }, { text: nb.node.label, bold: true, color: KIND_COLOR[k] }, { text: k !== "thing" ? `  ${k}` : "", dim: true }] });
+  const branches = nb.tree.slice(0, max);
+  if (!branches.length) out.push(L("   └─ nothing linked yet", { dim: true }));
+  branches.forEach((b, i) => {
+    const last = i === branches.length - 1;
+    const item = (prefix, x) => ({ parts: [
+      { text: prefix, color: "#4b5563" },
+      { text: `${x.out ? "" : "← "}${x.rel} ${x.out ? "→ " : ""}`, dim: true },
+      { text: `${graph.ICON[x.other?.kind] || "•"} ${x.other?.label || "?"}`, color: KIND_COLOR[x.other?.kind] },
+      { text: x.learned ? `  #${x.learned}` : "", dim: true },
+    ] });
+    out.push(item(`   ${last ? "└" : "├"}─ `, b));
+    b.children.slice(0, kids).forEach((c, j) => out.push(item(`   ${last ? " " : "│"}    ${j === Math.min(kids, b.children.length) - 1 ? "└" : "├"}─ `, c)));
+  });
+}
+function safeGraph() {
+  try {
+    return graph.buildGraph();
+  } catch {
+    return null;
+  }
+}
+function graphLines(data, focus) {
+  const g = data.graph;
+  if (!g) return [L("Building the picture…", { dim: true })];
+  const out = [];
+  if (focus) {
+    const nb = graph.neighborhood(focus, g);
+    out.push(L(`Exploring “${focus}” · type another name · Esc for the overview · /unlearn N removes a learned link`, { dim: true }), L(""));
+    if (!nb) return [...out, L(`I don't know anything about “${focus}” yet.`, { dim: true })];
+    graphTree(nb, out, { max: 14, kids: 4 });
+    return out;
+  }
+  const o = graph.overview(g);
+  const counts = Object.entries(o.count).map(([k, v]) => ({ text: `${graph.ICON[k] || "•"} ${graph.kindCount(k, v)}  `, color: KIND_COLOR[k] }));
+  out.push({ parts: counts.length ? counts : [{ text: "Nothing yet. Tell Pip about your life and it'll start connecting things.", dim: true }] });
+  out.push(L(`${o.edges} links · ${o.learned} learned from what you said · type a name to explore it`, { dim: true }));
+  for (const hub of o.hubs.slice(0, 6)) {
+    out.push(L(""));
+    graphTree(graph.neighborhood(hub.label, g), out, { max: 4, kids: 1 });
+  }
+  const learned = graph.listLearned().slice(-6).reverse();
+  if (learned.length) {
+    out.push(L(""), L("Learned from what you said (newest first)", { dim: true, bold: true }));
+    for (const l of learned) out.push(L(`  #${l.id} ${l.from} —${l.relation}→ ${l.to}`, { dim: true }));
+  }
+  return out;
+}
+
 // Your internship / job applications (src/apps.js), by status.
 const APP_ORDER = ["offer", "interview", "test", "applied", "rejected"];
 const APP_STYLE = { offer: ["🎉", "#22c55e"], interview: ["🎤", "#f59e0b"], test: ["📝", "#f59e0b"], applied: ["📨", "#9ca3af"], rejected: ["✖", "#6b7280"] };
@@ -346,6 +401,7 @@ export function App() {
   const [confirm, setConfirm] = useState(null);
   const [search, setSearch] = useState(null);
   const [fileSearch, setFileSearch] = useState(null);
+  const [graphFocus, setGraphFocus] = useState(null); // the name being explored in the Graph tab
   const [flash, setFlash] = useState(null);
   const [local, setLocal] = useState([]); // replies to commands like /memory (shown in Chat, not sent to Claude)
   const pipRef = useRef(pip.createPip());
@@ -365,6 +421,7 @@ export function App() {
       quiet: Boolean(state.quiet),
       topic: state.topic || null, // the topic you're in (src/topics.js); null = the main conversation
       scene: state.scene || "auto", // Pip's background (src/scene.js): auto follows the clock; /scene to change
+      graph: safeGraph(), // the knowledge graph (src/graph.js), rebuilt with the rest (reads are cached)
     };
   };
   if (!dataRef.current) reload();
@@ -536,8 +593,20 @@ export function App() {
       setView("chat");
       return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /pet · /quit");
     }
-    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log)$/);
+    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph)$/);
     if (viewCmd) return setView(viewCmd[1]);
+    // The Graph tab: type a name to explore it (or "/know name" from any tab); "/know" alone shows the overview.
+    if ((m = text.match(/^\/know(?:\s+(.+))?$/i)) && !/^learned$/i.test(m[1] || "")) {
+      setView("graph");
+      setGraphFocus(m[1] ? m[1].trim() : null);
+      setScroll(0);
+      return;
+    }
+    if (view === "graph" && !text.startsWith("/") && !text.startsWith("#")) {
+      setGraphFocus(text);
+      setScroll(0);
+      return;
+    }
 
     if ((m = text.match(/^\/search\s+(.+)/i)) || (view === "search" && !text.startsWith("/"))) {
       const q = m ? m[1] : text;
@@ -578,11 +647,11 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear|know)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
@@ -622,6 +691,8 @@ export function App() {
     }
     if (key.escape) {
       setInput("");
+      // In the Graph tab, Esc goes back from one thing to the overview first.
+      if (view === "graph" && graphFocus) return setGraphFocus(null);
       setView("chat");
       return;
     }
@@ -796,7 +867,7 @@ export function App() {
   const openApps = (data.apps || []).filter((a) => !["offer", "rejected"].includes(a.status)).length;
   const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps };
   // Little icons on the tabs when there's room for them.
-  const ICON = { chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", search: "🔎", files: "📎", log: "📜" };
+  const ICON = { chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", log: "📜" };
   const icons = cols >= 90;
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
     const active = v === view;
@@ -823,6 +894,7 @@ export function App() {
   else if (view === "tasks") lines = taskLines(data, width);
   else if (view === "drafts") lines = draftLines(data, width);
   else if (view === "apps") lines = appLines(data);
+  else if (view === "graph") lines = graphLines(data, graphFocus);
   else if (view === "search") lines = resultLines(search, "Type words to search all your chats (stays on this PC).", width, false);
   else if (view === "files") lines = fileLines(data, fileSearch, width);
   else lines = logLines.slice(-300).flatMap((t) => wrap(t, width).map((x) => L(x, { dim: true })));
@@ -841,7 +913,7 @@ export function App() {
   const haikuMode = status.chatMode === "haiku";
   // The empty prompt shows a different idea every few seconds, so you find out what Pip can do.
   const tip = TIPS[Math.floor(Date.now() / 9000) % TIPS.length];
-  const placeholder = { search: "Search your chats…", files: "Find a file by name…" }[view] ||
+  const placeholder = { search: "Search your chats…", files: "Find a file by name…", graph: "Type a name to explore (a person, company, course, project…)" }[view] ||
     (haikuMode ? "Ask Claude Haiku anything… (/pip to go back)" : `Tell Pip what you need… try: ${tip}`);
   const promptBox = confirm
     ? h(Box, { borderStyle: "round", borderColor: "#fbbf24", paddingX: 1 },

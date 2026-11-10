@@ -23,6 +23,7 @@ import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
 import { clearCommand } from "./clear.js";
+import { knowCommand } from "./graph.js";
 import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
 import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.js";
@@ -263,6 +264,7 @@ Text me anything to do and I'll make tasks. Also:
 • "applied to Zomato for SDE intern", "interview at Zomato on 20 Nov 10am" → */apps* tracks them (*/apps check* looks in your email)
 • "make flashcards for OS unit 3" → a study pack from your notes (after your yes)
 • "#study what's due this week?" → a separate conversation per topic (*#main* to go back, */topics* lists them)
+• */know* · "what do you know about Ling?" → what Pip knows and how things connect (*/unlearn N* fixes a wrong link)
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
@@ -436,6 +438,7 @@ const HANDLERS = [
   (text) => quietCommand(text), // /quiet, /quiet off (src/followups.js)
   (text) => topicsCommand(text), // /topics, /topics drop name (src/topics.js)
   (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
+  (text) => knowCommand(text), // /know, /know Ling, "what do you know about Ling?", /unlearn N (src/graph.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)
   (text, lower, opts) => answerWaiting(text, opts), // yes/no to the question Pip is waiting on (src/answers.js)
   (text, lower, opts) => draftCommand(text, opts), // "send it", "send #N", "discard #N"
@@ -453,7 +456,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

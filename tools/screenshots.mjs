@@ -8,6 +8,7 @@ import { fileURLToPath } from "url";
 
 process.env.FORCE_COLOR = "3"; // truecolor ANSI, so the pictures keep Pip's real colours
 process.env.NODE_ENV = "production";
+process.env.PIP_DEMO = "1"; // no real project names in the pictures (src/graph.js)
 process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pip-shots-")); // demo data only
 delete process.env.ANTHROPIC_API_KEY;
 
@@ -57,6 +58,17 @@ apps.applyUpdate(1, "interview", at(2, 10));
 apps.applyUpdate(4, "test", at(4, 14));
 apps.applyUpdate(3, "rejected");
 store.askPending({ question: "Send draft #1 to Sam? (waiting for yes/no)", type: "confirm_send", draftId: 1, prompt: "📤 Send draft #1 to Sam?" });
+// A made-up knowledge graph (src/graph.js), for the Graph tab picture.
+const graph = await import("../src/graph.js");
+graph.learn([
+  { from: "Priya", from_kind: "person", relation: "classmate in", to: "ML", to_kind: "course" },
+  { from: "ML", from_kind: "course", relation: "taught by", to: "Prof Rao", to_kind: "person" },
+  { from: "Priya", from_kind: "person", relation: "project partner on", to: "Snake game", to_kind: "project" },
+  { from: "You", from_kind: "person", relation: "live in", to: "Jaipur", to_kind: "place" },
+  { from: "Sam", from_kind: "person", relation: "roommate in", to: "Jaipur", to_kind: "place" },
+  { from: "Mia", from_kind: "person", relation: "sister of", to: "Sam", to_kind: "person" },
+]);
+store.remember("Priya is my ML lab partner");
 const say = (you, reply, source = "whatsapp") => store.rememberExchange(you, reply, source, "pip", reply, []);
 say("dentist thu 3pm, submit ML assignment tonight, gym every morning 7am", "Got it, 3 tasks 📝\n✅ #1 Dentist · tomorrow 15:00 ⏰ 14:30\n✅ #2 Submit ML assignment · today 23:59 ⏰ 20:00\n✅ #3 Gym · tomorrow 07:00 ↻ daily");
 say("tell sam i'm running 10 min late", "📝 *Draft #1 to Sam:*\n“Hey Sam, running 10 min late, save me a seat! 🙏”\nNot sent yet. Say *send it* when you're happy (or *discard #1*).");
@@ -198,6 +210,16 @@ await shoot("terminal-drafts", app.lastFrame());
 app.stdin.write("\t"); // Apps
 await wait(500);
 await shoot("terminal-apps", app.lastFrame());
+app.stdin.write("\t"); // Graph: the overview…
+await wait(500);
+await shoot("terminal-graph", app.lastFrame());
+for (const ch of "priya") app.stdin.write(ch); // …and one person, explored
+await wait(100);
+app.stdin.write("\r");
+await wait(500);
+await shoot("terminal-graph-priya", app.lastFrame());
+app.stdin.write("\x1b");
+await wait(200);
 app.stdin.write("\x1b"); // back to Chat
 await wait(300);
 

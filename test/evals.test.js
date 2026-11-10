@@ -158,6 +158,12 @@ const cases = [
     check: ({ did }) => (did.laptop.some((l) => l.action === "task" && l.chrome && /shaaesh/i.test(l.target)) && !did.laptop.some((l) => l.action === "open")) || `laptop: ${JSON.stringify(did.laptop)}`,
   },
   {
+    name: "the knowledge graph fills a gap: 'mom' is saved as 'Mama 💕', so the draft goes there",
+    setup: async () => (await import("../src/graph.js")).learn([{ from: "Mom", from_kind: "person", relation: "is saved on WhatsApp as", to: "Mama 💕", to_kind: "person" }]),
+    text: "tell mom I'll be home late tonight",
+    check: ({ did }) => (did.drafts.length === 1 && /mama/i.test(did.drafts[0].to)) || `drafts: ${JSON.stringify(did.drafts)}`,
+  },
+  {
     name: "'kya naya hai whatsapp pe' shows what's new, not a chat called 'all…'",
     text: "kya naya hai whatsapp pe",
     check: ({ did }) => (did.readChat.length === 1 && /^(all|everyone|everything|whatsapp)$/i.test(did.readChat[0]) && !did.drafts.length) || JSON.stringify(did),
@@ -189,7 +195,7 @@ const t0 = Date.now();
 for (const c of cases) {
   for (let i = 0; i < (c.runs || 1); i++) {
     fresh();
-    c.setup?.();
+    await c.setup?.();
     const { did, actions } = recorder();
     let reply = "";
     let verdict;

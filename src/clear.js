@@ -11,10 +11,11 @@ import * as store from "./store.js";
 import { core, changed } from "./ctx.js";
 import { lines as logLines } from "./console-capture.js";
 import { startFreshChat } from "./brain.js";
+import { listLearned, clearLearned } from "./graph.js";
 
 const DEFAULT = ["chat", "tasks", "drafts", "jobs", "log"];
-const ALL = [...DEFAULT, "apps", "saved"];
-const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved" };
+const ALL = [...DEFAULT, "apps", "saved", "graph"];
+const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved", graph: "graph", knowledge: "graph", learned: "graph" };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What would be cleared, with counts. → [{ key, count, line }]
@@ -45,6 +46,9 @@ export function clearPlan(keys = DEFAULT) {
     } else if (key === "saved") {
       const n = store.listSessions(1000).length;
       out.push({ key, count: n, line: `🗂️ Saved conversations: ${n} (*can't be undone*: /resume won't find them)` });
+    } else if (key === "graph") {
+      const n = listLearned().length;
+      out.push({ key, count: n, line: `🕸️ Knowledge graph: ${plural(n, "link")} learned from what you said (what comes from your tasks, apps and picks stays)` });
     }
   }
   return out;
@@ -97,6 +101,8 @@ export function doClear(keys) {
       done.push(`💼 ${plural(n, "rejected application")}`);
     } else if (key === "saved") {
       done.push(`🗂️ ${plural(store.clearSessions(), "saved conversation")}`);
+    } else if (key === "graph") {
+      done.push(`🕸️ ${plural(clearLearned(), "learned link")}`);
     }
   }
   core.emit("cleared", keys); // the screen drops what it was showing, too
@@ -113,7 +119,7 @@ export function clearCommand(text) {
   if (words.includes("all") || words.includes("everything")) keys = words.includes("saved") ? ALL : [...DEFAULT, "apps"];
   else if (words.length) {
     keys = [...new Set(words.map((w) => WORDS[w]).filter(Boolean))];
-    if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps or saved. E.g. */clear tasks*, or */clear* for the usual ones.`;
+    if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph. E.g. */clear tasks*, or */clear* for the usual ones.`;
   }
   const plan = clearPlan(keys).filter((p) => p.count > 0);
   if (!plan.length) return "🧹 Nothing to clear there. It's already tidy.";

@@ -50,6 +50,15 @@ other people's messages never reach the AI.
 </table>
 <p align="center"><sub>The yellow <b>❓ Waiting for you</b> line above the input shows the question Pip is waiting on, even one it asked on WhatsApp.</sub></p>
 
+**What Pip knows** (the Graph tab, or `/know` and "what do you know about Priya?" on WhatsApp): a small knowledge graph of the people, courses, companies, projects and places in your life. It's built from your tasks, applications, picks and memory, plus links Haiku picks up from *your own* words when a conversation is summarised. Only the bits a message mentions go to Claude, filtered by area. `/know learned` lists what was learned, `/unlearn N` removes a wrong link, and `/clear graph` empties them. It all stays on this PC.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/terminal-graph.png" alt="The Graph tab overview"><p align="center"><sub><b>Graph</b>: the most connected things</sub></p></td>
+    <td width="50%"><img src="docs/img/terminal-graph-priya.png" alt="Exploring one person in the Graph tab"><p align="center"><sub>Type a name to explore it</sub></p></td>
+  </tr>
+</table>
+
 **Pip's little world** follows your clock (and the season: leaves in autumn, snow in winter). `/scene night` (or `morning`, `day`, `evening`, `auto`, `off`) picks one.
 
 <table>
