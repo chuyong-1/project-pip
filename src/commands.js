@@ -20,6 +20,7 @@ import { answerReminder, isReminderReply } from "./reminders.js";
 import { watchDelivery } from "./delivery.js";
 import { DEADLINES_ASK, findDeadlines, deadlinesQuestion, parseDeadlinesAnswer, addDeadlines, weekText } from "./deadlines.js";
 import * as docsearch from "./docsearch.js";
+import { isStudyRequest } from "./study.js";
 import { choose, getPick, rememberPick, forgetPick, describePicks, usedNote, savedNote, SAME_FOLDER, extOf } from "./picks.js";
 
 // ---- other people's words stay out of Claude's memory: see src/private.js ----
@@ -662,6 +663,9 @@ export async function command(text, { confirmSend } = {}) {
     if (r) return r;
   }
   if (lower === "/week") return weekText();
+  // "make flashcards for OS unit 3", "practice questions on DBMS": a study pack, decided by code from your own words
+  // (src/study.js). It's a laptop job, so it waits for your yes like any job.
+  if (isStudyRequest(text) && text.trim().length < 200) return laptopAction("task", text.trim(), { confirmSend });
 
   // Your yes/no to "Send draft #N?" or a laptop action (typed by you, never decided by the AI).
   // A question too old has already been dropped by getPending (a late "yes" must not trigger anything).
@@ -675,7 +679,7 @@ export async function command(text, { confirmSend } = {}) {
       const promoted = store.nextPending(); // before running, so a question a job asks waits behind it
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project, screenshot: i.screenshot }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project, screenshot: i.screenshot, study: i.study }));
       return withPromoted(results.join("\n\n"), promoted);
     }
     if (/^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/.test(lower)) return thenNext("Okay, I didn't do that.");

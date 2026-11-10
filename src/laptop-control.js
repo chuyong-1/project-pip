@@ -1,5 +1,6 @@
 // Laptop control (owner-approved: "safe actions + yes") and background Claude Code jobs.
 import fs from "fs";
+import path from "path";
 import pkg from "whatsapp-web.js";
 import * as store from "./store.js";
 import * as laptop from "./laptop.js";
@@ -11,6 +12,7 @@ import * as projects from "./projects.js";
 import * as index from "./messages.js";
 import { fetchFile } from "./files.js";
 import { getPick, usedNote } from "./picks.js";
+import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./study.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -84,16 +86,26 @@ export function announce(text, label) {
 
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null } = {}) {
   if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already running. Wait for one to finish, or */stop N* one (see */jobs*).`;
   // Project jobs bring their model already chosen (laptop.projectModel); other jobs pick theirs here.
   const m = project ? { planner: null, builder } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
+  if (study?.copy) {
+    try {
+      fs.mkdirSync(path.dirname(study.copy.to), { recursive: true });
+      if (!fs.existsSync(study.copy.to)) fs.copyFileSync(study.copy.from, study.copy.to);
+    } catch (e) {
+      log("Study pack: couldn't copy your file:", e?.message || e);
+    }
+  }
   jobs.set(job.id, job);
   watchProgress(job);
   jobsChanged();
   log(`Job #${job.id} started: ${task} (planner=${planner || "-"}, builder=${job.builder})`);
-  store.recordJob({ id: job.id, task: task.slice(0, 300), state: "running" });
+  // A study pack is remembered by your own words, so /rerun makes it again the same way.
+  store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: "running" });
   (async () => {
     try {
       const result = await laptop.runJob(job, (update) => {
@@ -108,9 +120,15 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       } else {
         // A status answer comes from the project's own session: it goes to your chat, but not into Pip's prompts.
       const kept = job.project?.mode === "status" ? `Sent the owner where ${job.project.name} stands.` : jobSummary(result);
-      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
+      store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
+      // The study pack itself goes to your chat (PDF if it was made, else the HTML page).
+      const pack = !job.question && studyOutput(job.study);
+      if (pack) {
+        const sent = await sendLaptopFileToMe(pack, `📚 Study pack: ${job.study.topic}`).catch((e) => (log("Couldn't send the study pack:", e?.message || e), false));
+        if (!sent) announce(`📚 Your study pack is on the laptop: ${pack}`, `job #${job.id}`);
+      }
       if (job.screenshot && !job.question) {
         // A moment for anything the job opened to appear on screen.
         setTimeout(async () => {
@@ -120,7 +138,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       }
     } catch (e) {
       log(`Job #${job.id} failed:`, e?.stack || e);
-      store.recordJob({ id: job.id, task: task.slice(0, 300), state: job.cancelled ? "stopped" : "failed", result: job.cancelled ? "" : String(e.message).slice(0, 200) });
+      store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.cancelled ? "stopped" : "failed", result: job.cancelled ? "" : String(e.message).slice(0, 200) });
       announce(`⚠️ Job #${job.id} ${job.cancelled ? "was stopped" : `failed: ${e.message}`}.`, `job #${job.id}`);
     } finally {
       jobs.delete(job.id);
@@ -307,10 +325,41 @@ export async function runLaptop(action, target, opts = {}) {
   }
 }
 
+// "make flashcards for OS unit 3": the study-pack recipe (src/study.js), with your own notes on that topic found by
+// code (documents on the laptop, or the file you just sent, copied into Documents\Study\sources when the job starts).
+async function studyFor(asked) {
+  const sources = [];
+  let copy = null;
+  const att = store.loadState().attachment;
+  if (att?.path && fs.existsSync(att.path) && /\.(?:pdf|docx|pptx|txt|md)$/i.test(att.name) && Date.now() - (att.at || 0) < 3 * 3600_000) {
+    copy = { from: att.path, to: path.join(STUDY_DIR, "sources", path.basename(att.name)) };
+    sources.push(copy.to);
+  }
+  try {
+    if (docsearch.ready()) { // never starts a first-time index build just for this
+      for (const d of await docsearch.search(topicOf(asked), 4)) {
+        if (/\.(?:pdf|docx|pptx|txt|md)$/i.test(d.path) && !sources.includes(d.path) && sources.length < 3) sources.push(d.path);
+      }
+    }
+  } catch (e) {
+    log("Study pack: couldn't search your documents:", e?.message || e);
+  }
+  const r = studyRecipe(asked, sources);
+  return { ...r, study: { ...r.study, copy } };
+}
+
 export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false } = {}) {
-  const opts = { planner, builder, chrome, project, screenshot };
+  let study = null;
+  let studyLabel = null;
+  if (action === "task" && isStudyRequest(target)) {
+    const r = await studyFor(target);
+    target = r.task;
+    study = r.study;
+    studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
+  }
+  const opts = { planner, builder, chrome, project, screenshot, study };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
-  const label = describeLaptop(action, target, opts);
+  const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
     status.thinking = false;
     core.emit("thinking", false);
@@ -320,7 +369,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
   const prev = store.pendingOfType("confirm_laptop");
-  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, label }];
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, label }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   const prompt = items.length > 1
     ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`

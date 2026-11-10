@@ -84,3 +84,8 @@ export async function readText(file) {
   if (r.error) throw new Error(r.error);
   return r.text || "";
 }
+
+// The index exists and can be searched right now (no first-time build is started).
+export function ready() {
+  return available() && fs.existsSync(DB);
+}
