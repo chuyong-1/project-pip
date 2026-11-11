@@ -68,6 +68,26 @@ function rememberFolder(target, folder) {
   if (ext && folder) rememberPick("folder", ext, { folder: String(folder) });
 }
 
+// Files you sent together wait in line: the newest is "the file you just sent" (state.attachment), the older ones
+// wait in state.moreAttachments instead of being thrown away, and come up one by one as each is saved.
+export function addAttachment(state, att) {
+  if (state.attachment) state.moreAttachments = [...(state.moreAttachments || []), state.attachment];
+  state.attachment = att;
+}
+
+// The current file is gone: the next waiting one (newest first) takes its place. Files that vanished are skipped.
+export function promoteWaiting(state) {
+  const waiting = state.moreAttachments || [];
+  state.attachment = undefined;
+  while (waiting.length && !state.attachment) {
+    const next = waiting.pop();
+    if (fs.existsSync(next.path)) state.attachment = next;
+  }
+  if (!state.attachment) delete state.attachment;
+  if (waiting.length) state.moreAttachments = waiting;
+  else delete state.moreAttachments;
+}
+
 export async function saveFile(query, folder, filename = null) {
   try {
     if (/^attached$/i.test(String(query).trim())) {
@@ -77,10 +97,12 @@ export async function saveFile(query, folder, filename = null) {
       fs.rmSync(att.path, { force: true });
       const state = store.loadState();
       delete state.attachment;
+      promoteWaiting(state);
       store.saveState(state);
       rememberFolder(target, folder);
       changed();
-      return `💾 Saved *${path.basename(target)}* to\n${target}`;
+      const more = (state.attachment ? 1 : 0) + (state.moreAttachments?.length || 0);
+      return `💾 Saved *${path.basename(target)}* to\n${target}${more ? `\n📥 ${more} more file${more === 1 ? "" : "s"} from you waiting (next: *${state.attachment.name}*).` : ""}`;
     }
     const hits = index.findFiles(query, 5);
     if (!hits.length) return `📎 No file matching “${query}” in your chats.`;
@@ -118,6 +140,63 @@ export async function downloadFirst(entries, max = 3, download = downloadMessage
     }
   }
   throw lastErr || new Error("no file to download");
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A file you sent to your self-chat, downloaded with a few tries and a short wait between them (real miss,
+// 2026-11-11: 20 photos sent at once all failed once with "r: r" from WhatsApp Web, and nothing was retried). The
+// library's downloadMedia() is tried first, then Pip's own download straight through WhatsApp Web. Throws the last
+// error when every try failed. The options are for tests.
+export async function downloadSent(msg, { tries = 4, waitMs = 1500, download = downloadMessageMedia } = {}) {
+  let lastErr = null;
+  for (let i = 1; i <= tries; i++) {
+    try {
+      const media = await msg.downloadMedia();
+      if (media?.data) return media;
+      lastErr = new Error("WhatsApp gave no file data");
+    } catch (e) {
+      lastErr = e;
+    }
+    try {
+      const media = await download(msg.id._serialized);
+      if (media?.data) return media;
+    } catch (e) {
+      lastErr = e;
+    }
+    log(`Download of your file failed (try ${i} of ${tries}): ${lastErr?.message || lastErr}`);
+    if (i < tries) await sleep(waitMs * i);
+  }
+  throw lastErr || new Error("download failed");
+}
+
+// What to call a file you sent that couldn't be downloaded: its name, or its kind and the time you sent it.
+export function sentLabel(msg) {
+  const name = msg._data?.filename;
+  if (name) return `*${name}*`;
+  const kind = msg.type === "ptt" || msg.type === "audio" ? "voice note" : msg.type === "image" ? "photo" : msg.type === "video" ? "video" : "file";
+  const at = msg.timestamp ? new Date(msg.timestamp * 1000).toTimeString().slice(0, 5) : "";
+  return `the ${kind}${at ? ` you sent at ${at}` : ""}`;
+}
+
+// Tells you which files couldn't be downloaded, in ONE message even when many fail together (20 photos at once).
+// Labels are collected for `waitMs`, then sent. Returns report(label).
+export function failureReporter(tell, waitMs = 3000) {
+  let labels = [];
+  let timer = null;
+  return (label) => {
+    labels.push(label);
+    if (timer) return;
+    timer = setTimeout(() => {
+      const list = labels;
+      labels = [];
+      timer = null;
+      const text = list.length === 1
+        ? `⚠️ I couldn't download ${list[0]} from WhatsApp after a few tries. Please send it again.`
+        : `⚠️ I couldn't download ${list.length} files from WhatsApp after a few tries:\n${list.map((l) => `• ${l}`).join("\n")}\nPlease send them again.`;
+      Promise.resolve(tell(text)).catch((e) => log("Couldn't tell you about failed downloads:", e?.message || e));
+    }, waitMs);
+  };
 }
 
 // Sends a chat file to your self-chat. Given several matches (best first), one that won't download is skipped.

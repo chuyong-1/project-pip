@@ -15,7 +15,7 @@ import { ctx, here, BOT_MARK, DIGEST_TIME, TOMORROW_TIME, core, useApi, status, 
 import { tellMe, replyWhere, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { afterStart as afterShip } from "./dev.js";
-import { mediaName, saveFile } from "./files.js";
+import { mediaName, saveFile, downloadSent, sentLabel, failureReporter, addAttachment } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
 import { runLaptop, interruptedJobs } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
@@ -37,18 +37,28 @@ export { fetchFile, saveFile, resolveFolder } from "./files.js";
 
 let readyOnce = false;
 const { Client, LocalAuth } = pkg;
+// Files you send together are downloaded one at a time (20 photos at once all failed together), each tried a few times
+// (src/files.js `downloadSent`); the ones that still fail are named to you in one message.
+let downloading = Promise.resolve();
+const reportFailed = failureReporter((text) => tellMe(text));
 async function receiveFile(msg, forwarded = isForwarded(msg)) {
   const caption = forwarded ? "" : String(msg.body || msg._data?.caption || "").trim();
-  const media = await msg.downloadMedia();
-  if (!media?.data) return tellMe("⚠️ I couldn't download that file from WhatsApp.");
+  const turn = downloading.then(() => downloadSent(msg));
+  downloading = turn.catch(() => {});
+  let media;
+  try {
+    media = await turn;
+  } catch (e) {
+    log(`Receiving a file failed (${sentLabel(msg)}): ${e?.message || e}`);
+    return reportFailed(sentLabel(msg));
+  }
   const name = mediaName(media, { filename: msg._data?.filename, type: msg.type, ts: msg.timestamp });
   const dir = path.join(store.DATA_DIR, "inbox");
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `${Date.now()}_${name}`);
   fs.writeFileSync(tmp, Buffer.from(media.data, "base64"));
   const state = store.loadState();
-  if (state.attachment?.path && state.attachment.path !== tmp) fs.rmSync(state.attachment.path, { force: true });
-  state.attachment = { path: tmp, name, mimetype: media.mimetype, at: Date.now() };
+  addAttachment(state, { path: tmp, name, mimetype: media.mimetype, at: Date.now() }); // older ones keep waiting
   store.saveState(state);
   log(`Received a file from you: ${name}${caption ? ` (caption: ${caption})` : ""}`);
   core.emit("incoming", caption || `📎 ${name}`);
@@ -399,11 +409,16 @@ export function start() {
 
   // Old files you sent but never placed: clean up after a day.
   try {
-    const att = store.loadState().attachment;
-    if (att && Date.now() - att.at > 24 * 3600 * 1000) {
-      fs.rmSync(att.path, { force: true });
-      const st = store.loadState();
-      delete st.attachment;
+    const st = store.loadState();
+    const all = [st.attachment, ...(st.moreAttachments || [])].filter(Boolean);
+    const old = all.filter((a) => Date.now() - a.at > 24 * 3600 * 1000);
+    if (old.length) {
+      for (const a of old) fs.rmSync(a.path, { force: true });
+      const keep = all.filter((a) => !old.includes(a));
+      st.attachment = keep.pop();
+      if (!st.attachment) delete st.attachment;
+      if (keep.length) st.moreAttachments = keep;
+      else delete st.moreAttachments;
       store.saveState(st);
     }
   } catch {}

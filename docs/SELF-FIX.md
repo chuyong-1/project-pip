@@ -17,6 +17,12 @@ How a self-fix works, in short:
 Newest first. Each one: what went wrong, what fixed it, and what to do next time. Sharpen an old lesson rather than
 adding a near-copy.
 
+- **2026-11-12 · Files sent to the self-chat got lost silently** — Cause: `receiveFile` tried the download once, only
+  logged a failure, and the one-slot `state.attachment` deleted the previous file when a new one came. Fix: retries
+  with a wait (`downloadSent`), downloads one at a time, older files wait in `state.moreAttachments`, and failures are
+  named to the owner in one message (`failureReporter`). Next time: anything that can fail on a message from the owner
+  must tell them, and test bursts (20 at once), not just one item; helpers go in `src/files.js` so tests can import them
+  without starting WhatsApp.
 - **2026-11-12 · A new command must work in the terminal too** — Cause: `/dev`, `/ship` and `/drop` worked on
   WhatsApp but Pip's terminal turned them away as "Unknown command": `src/tui.js` only passes the commands named in
   its `engineCmd` list to the engine. Fix: added them; `test/smarter.test.js` now checks every command in
