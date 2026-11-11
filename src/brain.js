@@ -5,6 +5,7 @@ import { askViaCli, askPlainViaCli, keepWarm, takeCalls } from "./claude-cli.js"
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
+import { updatesEvery } from "./job-progress.js";
 import { contextFor as graphContext, learn as learnLinks, KINDS } from "./graph.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
@@ -332,6 +333,8 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   // "make X … and take a screenshot": the screenshot is taken when the job is done (decided by code from your words),
   // not straight away, when it would only show what's on screen now (real miss, 2026-11-10).
   const shotAfter = SCREENSHOT_WORDS.test(lastUserText) && (plan.laptop || []).some((j) => j.action === "task");
+  // "…and give me updates every 10 minutes": read from your own words by code (src/job-progress.js).
+  const updateEvery = updatesEvery(lastUserText);
   for (const job of plan.laptop || []) {
     if (shotAfter && job.action === "screenshot") continue;
     // A model is used only when YOU named it in this very message (never chosen by the AI on its own); otherwise the
@@ -340,7 +343,7 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
     const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
     const screenshot = shotAfter && job.action === "task";
-    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screenshot ? { screenshot } : {}) }));
+    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screenshot ? { screenshot } : {}), ...(updateEvery && job.action === "task" ? { updateEvery } : {}) }));
     if (screenshot) extras.push("📸 I'll send you a screenshot when it's done.");
   }
   if (plan.mail_question && actions.mail) extras.push(await actions.mail(plan.mail_question));
@@ -352,7 +355,7 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     const said = (m) => new RegExp(`\\b${m}\\b`, "i").test(lastUserText);
     const model = ["astra", "terra", "sol", "opus", "sonnet", "haiku"].find(said) || (said("codex") ? "sol" : null);
     const github = Boolean(plan.project.github) && /\b(?:git ?hub|repo|repository)\b/i.test(lastUserText);
-    extras.push(await actions.project({ ...plan.project, github, model }));
+    extras.push(await actions.project({ ...plan.project, github, model, ...(updateEvery ? { updateEvery } : {}) }));
   }
   if (plan.read_chat?.name && actions.readChat) extras.push(await actions.readChat(plan.read_chat.name, plan.read_chat.count));
   if (plan.search) extras.push(await actions.search(plan.search));

@@ -180,6 +180,11 @@ const cases = [
     check: ({ did }) => (did.drafts.length === 1 && /sam/i.test(did.drafts[0].to) && !did.send.length && !did.laptop.length) || JSON.stringify(did),
   },
   {
+    name: "two laptop things at once: open YouTube AND carry on a project with updates every 10 minutes",
+    text: "open youtube i wanna watch something, and also carry on with pixelscrive: finish the export feature and give me updates every 10 minutes",
+    check: ({ did }) => (did.laptop.some((l) => l.action === "open" && /youtube/i.test(l.target)) && did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && p.updateEvery === 10) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ laptop: did.laptop, project: did.project }),
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),

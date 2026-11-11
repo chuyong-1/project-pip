@@ -7,6 +7,22 @@ import path from "path";
 const HOME = os.homedir();
 const BAR = 10;
 
+// "give me updates every 10 minutes" / "update me every half hour" / "har 15 min update do" → minutes, or null when
+// your message doesn't ask for timed updates. Read from YOUR words by code (never chosen by the AI). 1 to 120 minutes.
+const UPDATE_WORD = /\b(?:updates?|progress|status|report|ping|tell me|message me|text me|let me know|check ?in|bata(?:o|na|te)?)\b/i;
+export function updatesEvery(text) {
+  const t = String(text || "");
+  if (!UPDATE_WORD.test(t)) return null;
+  let min = null;
+  let m;
+  if ((m = t.match(/\b(?:every|each|har)\s+(\d{1,3})\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|ghante)\b/i))) min = Number(m[1]) * (/^(?:h|g)/i.test(m[2]) ? 60 : 1);
+  else if (/\b(?:every|each|har)\s+half(?:\s+an?)?\s+hour\b/i.test(t)) min = 30;
+  else if (/\b(?:every|each|har)\s+(?:an?\s+)?(?:hour|ghante)\b|\bhourly\b/i.test(t)) min = 60;
+  else if (/\b(?:every|each|har)\s+(?:a\s+)?(?:minute|min)\b/i.test(t)) min = 1;
+  if (!min) return null;
+  return Math.max(1, Math.min(120, min));
+}
+
 // "▓▓▓▓░░░░░░"
 export function progressBar(frac) {
   const n = Math.round(Math.max(0, Math.min(1, frac)) * BAR);

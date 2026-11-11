@@ -209,6 +209,10 @@ Only from your own typed messages. Forwarded messages and other chats can never 
 | "organise my downloads by type" · `/run …` | **After your yes**, a background job on **Codex Sol** does it and reports back |
 | "make a snake game and run it, **use astra**" | Same, with the model you named: "codex"/"sol", "terra", "astra" (Codex) or "haiku", "sonnet", "opus" (Claude). "use opus to plan and sonnet to code" works too |
 
+**Several things at once.** Up to 3 jobs work side by side (`LAPTOP_MAX_JOBS`), and opening apps or sites,
+screenshots and everything else keep working meanwhile: "open youtube" while a project is being finished is fine.
+Say "…and give me updates every 10 minutes" and that job reports on the clock.
+
 **While a job runs** you get a live line on screen (`🛠️ #5 ▓▓▓▓░░░░░░ ~40% · writing snake.html · 3 min`) and an
 update in your chat now and then (`LAPTOP_PROGRESS_MIN`, default 2 minutes). If the job needs to ask you something, it
 stops and asks; answer with `#N your answer`.

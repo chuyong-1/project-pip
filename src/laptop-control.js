@@ -20,8 +20,10 @@ import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./
 
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
-export function describeLaptop(action, target, { planner, builder, chrome, project } = {}) {
-  if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""})`;
+export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery } = {}) {
+  const upd = updateEvery ?? project?.updateEvery;
+  const updates = upd ? `, updates every ${upd} min` : "";
+  if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
   const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
   const models = m.planner ? ` (plan: ${laptop.modelLabel(m.planner)} → build: ${laptop.modelLabel(m.builder)}${web})` : ` (${laptop.modelLabel(m.builder)}${web})`;
@@ -30,7 +32,7 @@ export function describeLaptop(action, target, { planner, builder, chrome, proje
     restart: "Restart the laptop (in 60 s)",
     sleep: "Put the laptop to sleep",
     open: /^(?:vs ?code|code)\s/i.test(String(target)) ? `Open ${String(target).replace(/^\S+\s+/, "").split(/[\\/]/).pop()} in VS Code` : `Open ${target} on the laptop`,
-    task: `Run a job on the laptop${models}: “${target}”`,
+    task: `Run a job on the laptop${models.replace(/\)$/, updates + ")")}: “${target}”`,
   }[action] || `${action} ${target || ""}`;
 }
 
@@ -40,7 +42,9 @@ export function describeLaptop(action, target, { planner, builder, chrome, proje
 export const jobs = new Map();
 export const interruptedJobs = store.markJobsInterrupted(); // core.js tells you about these once WhatsApp is ready
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
-export const MAX_JOBS = 2;
+// How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
+// and everything else keep working while jobs run. LAPTOP_MAX_JOBS in .env changes it (1 to 6).
+export const MAX_JOBS = Math.max(1, Math.min(6, Number(process.env.LAPTOP_MAX_JOBS) || 3));
 
 // What a job's result says, short, for Pip's memory of it (the full text went to your chat).
 const jobSummary = (text) =>
@@ -63,6 +67,7 @@ const PROGRESS_EVERY_MS = (Number(process.env.LAPTOP_PROGRESS_MIN) || 2) * 60_00
 function watchProgress(job) {
   let screenAt = 0;
   let chatAt = Date.now() - PROGRESS_EVERY_MS + 60_000;
+  let auto = true; // the now-and-then updates (off when you asked for timed ones)
   let sentStep = null;
   job.onProgress = (p) => {
     const now = Date.now();
@@ -70,12 +75,28 @@ function watchProgress(job) {
       screenAt = now;
       jobsChanged();
     }
-    if (now - chatAt >= PROGRESS_EVERY_MS && p.step !== sentStep) {
+    if (auto && now - chatAt >= PROGRESS_EVERY_MS && p.step !== sentStep) {
       chatAt = now;
       sentStep = p.step;
       tellMe(`⏳ *Job #${job.id}* · ${p.minutes()} min\n${p.line().replace(/ · \d+ min$/, "")}`);
     }
   };
+  // You asked for updates every N minutes ("…and give me updates every 10 minutes"): then they come on the clock,
+  // whether or not the job has moved on, instead of the usual now-and-then ones. Stopped when the job ends.
+  if (job.updateEvery) {
+    auto = false;
+    let last = null;
+    job.updateTimer = setInterval(() => tellMe(timedUpdate(job, last, (line) => (last = line))), job.updateEvery * 60_000);
+    job.updateTimer.unref?.();
+  }
+}
+
+// The text of one timed update. → "⏳ Job #7 · 20 min (update every 10 min)\n▓▓▓░ 40% · writing snake.js"
+export function timedUpdate(job, last = null, remember = () => {}) {
+  const mins = Math.round((Date.now() - job.started) / 60000);
+  const line = job.progress?.line ? job.progress.line().replace(/ · \d+ min$/, "") : job.state;
+  remember(line);
+  return `⏳ *Job #${job.id}* · ${mins} min (update every ${job.updateEvery} min)\n${line}${last === line ? "\n_Still on the same step._" : ""}`;
 }
 
 export function announce(text, label) {
@@ -86,11 +107,11 @@ export function announce(text, label) {
 
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null } = {}) {
-  if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already running. Wait for one to finish, or */stop N* one (see */jobs*).`;
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null } = {}) {
+  if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already working, which is the most at once. Wait for one to finish, or */stop N* one (see */jobs*). Opening things, screenshots and everything else still work meanwhile.`;
   // Project jobs bring their model already chosen (laptop.projectModel); other jobs pick theirs here.
   const m = project ? { planner: null, builder } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -141,12 +162,15 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.cancelled ? "stopped" : "failed", result: job.cancelled ? "" : String(e.message).slice(0, 200) });
       announce(`⚠️ Job #${job.id} ${job.cancelled ? "was stopped" : `failed: ${e.message}`}.`, `job #${job.id}`);
     } finally {
+      clearInterval(job.updateTimer);
       jobs.delete(job.id);
       jobsChanged();
     }
   })();
   const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)} is on it`;
-  return `🛠️ *Job #${job.id} started* (${how}). I'll message you when it's done; you can keep chatting meanwhile.\n*/jobs* to check · */stop ${job.id}* to cancel`;
+  const others = jobs.size > 1 ? ` ${jobs.size} jobs are working side by side now.` : "";
+  const updates = job.updateEvery ? ` I'll send an update every ${job.updateEvery} min.` : "";
+  return `🛠️ *Job #${job.id} started* (${how}).${updates} I'll message you when it's done; you can keep chatting and using the laptop meanwhile.${others}\n*/jobs* to check · */stop ${job.id}* to cancel`;
 }
 
 // The task for a job that continues after asking you something. The earlier job's report and question are its own
@@ -186,7 +210,7 @@ export async function projectAction(p, { confirmSend } = {}) {
   if (p.action === "new") {
     const base = p.name || String(p.instruction || "new project").split(/\s+/).slice(0, 3).join(" ");
     const cwd = projects.newProjectFolder(base, p.where || "");
-    const project = { mode: "new", name: cwd.split(/[\\/]/).pop(), cwd, instruction: p.instruction || `Set up a project called ${base}`, github: Boolean(p.github) };
+    const project = { mode: "new", name: cwd.split(/[\\/]/).pop(), cwd, instruction: p.instruction || `Set up a project called ${base}`, github: Boolean(p.github), updateEvery: p.updateEvery || null };
     const builder = laptop.projectModel(project, p.model);
     return laptopAction("project", `start the new project ${project.name} in ${cwd}${project.github ? " (+ private GitHub repo)" : ""}: ${project.instruction}`, { confirmSend, builder, project });
   }
@@ -209,7 +233,7 @@ export async function projectAction(p, { confirmSend } = {}) {
   // The project you're on now: "open pixelscrive in vscode", then "add a login page" carries on with pixelscrive.
   store.saveState({ ...store.loadState(), lastProject: { name: best.name, cwd: best.cwd, at: Date.now(), opened: p.action === "open" } });
   const s = best.sessions[0];
-  const project = { mode: p.action === "continue" ? "continue" : "status", name: best.name, cwd: best.cwd, engine: s.engine, sessionId: s.id, size: s.size, instruction: p.instruction || "" };
+  const project = { mode: p.action === "continue" ? "continue" : "status", name: best.name, cwd: best.cwd, engine: s.engine, sessionId: s.id, size: s.size, instruction: p.instruction || "", updateEvery: p.action === "continue" ? p.updateEvery || null : null };
   const builder = laptop.projectModel(project, p.model);
   if (project.mode === "status") {
     const started = startJob(`Check where the project ${best.name} stands`, { builder, project });
@@ -315,7 +339,7 @@ export async function runLaptop(action, target, opts = {}) {
       case "task":
         return startJob(target, opts); // runs in the background; Pip messages you when done
       case "project": // continue or start a project (after your yes): opts.project says which and how
-        return startJob(target, { builder: opts.builder, project: opts.project });
+        return startJob(target, { builder: opts.builder, project: opts.project, updateEvery: opts.updateEvery });
       default:
         return `⚠️ I don't know how to “${action}” on the laptop.`;
     }
@@ -348,7 +372,7 @@ async function studyFor(asked) {
   return { ...r, study: { ...r.study, copy } };
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false } = {}) {
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false, updateEvery = null } = {}) {
   let study = null;
   let studyLabel = null;
   if (action === "task" && isStudyRequest(target)) {
@@ -357,7 +381,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     study = r.study;
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
-  const opts = { planner, builder, chrome, project, screenshot, study };
+  const opts = { planner, builder, chrome, project, screenshot, study, updateEvery };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -369,7 +393,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
   const prev = store.pendingOfType("confirm_laptop");
-  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, label }];
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, updateEvery, label }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   const prompt = items.length > 1
     ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`
