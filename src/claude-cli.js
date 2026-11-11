@@ -1,5 +1,5 @@
 // Subscription mode: asks Claude through the Claude Code CLI, signed in with your Claude plan. No API key needed.
-// HARD RULE: cheapest model only (Haiku).
+// HARD RULE: cheapest model only (Haiku), except one message you ask Pip to think harder about (CLAUDE.md rule 3: Sonnet).
 import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -34,7 +34,7 @@ const noteCall = (via, t0, usage = {}) =>
   calls.push({ via, ms: Date.now() - t0, in: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0), out: usage.output_tokens || 0 });
 export const takeCalls = () => calls.splice(0, calls.length);
 
-function runCli(system, prompt, extraArgs) {
+function runCli(system, prompt, extraArgs, model = MODEL) {
   const t0 = Date.now();
   const exe = findClaude();
   if (!exe) throw new Error("Claude Code CLI not found. Install it with: npm install -g @anthropic-ai/claude-code");
@@ -47,7 +47,7 @@ function runCli(system, prompt, extraArgs) {
     ...extraArgs,
     "--system-prompt", system,
     "--tools", "", // no tools: Claude can only answer, never act
-    "--model", MODEL,
+    "--model", model,
     "--effort", "medium",
     "--no-session-persistence",
     "--setting-sources", "",
@@ -79,7 +79,7 @@ function runCli(system, prompt, extraArgs) {
         return reject(new Error(`Claude Code exited with code ${code}: ${(err || out).slice(0, 500)}`));
       }
       record({ cost: result.total_cost_usd, usage: result.usage }); // for the plan-usage estimate
-      noteCall("fresh start", t0, result.usage);
+      noteCall(model === MODEL ? "fresh start" : `fresh start, ${model}`, t0, result.usage);
       if (result.is_error) return reject(new Error(`Claude Code error: ${result.result || result.subtype || err}`.slice(0, 500)));
       resolve(result);
     });
@@ -239,7 +239,15 @@ function askWarm(system, prompt, schema) {
 
 // Structured plan (JSON matching `schema`). Uses the pre-started Claude when one is waiting for this schema.
 // warm: true for plan requests (they use and refill the waiting Claudes); one-off checks and summaries go the normal way.
-export async function askViaCli(system, prompt, schema, { warm: useWarm = false } = {}) {
+// model: "sonnet" for a message you asked Pip to think harder about (the waiting Claudes are Haiku, so it starts fresh).
+export async function askViaCli(system, prompt, schema, { warm: useWarm = false, model = MODEL } = {}) {
+  if (model !== MODEL) {
+    return withRetry(async () => {
+      const result = await runCli(system, prompt, ["--json-schema", JSON.stringify(schema)], model);
+      if (!result.structured_output) throw new Error(`Claude Code error: no structured answer (${result.subtype || "unknown"})`);
+      return result.structured_output;
+    });
+  }
   const viaWarm = useWarm ? askWarm(system, prompt, schema) : null;
   // No Claude was waiting for this area set: start one now so the next message in this area is fast.
   if (useWarm && !viaWarm && isWanted(warmKey(system, schema))) prewarm(system, schema);

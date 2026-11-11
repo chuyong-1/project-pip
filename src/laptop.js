@@ -807,7 +807,7 @@ async function runDevJob(job, onUpdate) {
     job.onProgress?.(progress);
   };
   onEvent({ step: `made a separate copy of my code (${path.basename(dir)})` });
-  dev.saveDevItem({ id: d.id, request: d.request, state: "working", model: d.model, job: job.id, at: Date.now() });
+  dev.saveDevItem({ id: d.id, request: d.request, state: "working", model: d.model, job: job.id, at: Date.now(), ...(d.title ? { title: d.title } : {}), ...(d.mistakes ? { mistakes: d.mistakes } : {}) });
   const prompt = devPrompt({ request: d.request, dir, branch, notes: dev.readNotes(dir), log: await dev.recentLog(dir), answer: d.answer, earlier: d.earlier });
   const opts = { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000 };
   job.state = `fixing myself with ${modelLabel(d.model)}`;

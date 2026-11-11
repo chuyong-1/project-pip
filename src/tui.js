@@ -16,8 +16,10 @@ import * as dev from "./dev.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
-// Inbox and Today sit to the left of Chat (Shift+Tab from Chat): the two "what's going on" tabs.
-const VIEWS = ["inbox", "today", "chat", "tasks", "drafts", "apps", "graph", "search", "files", "dev", "log"];
+// The Tab row keeps only the everyday tabs (owner's choice, 2026-11-12: "there are way too many tabs… keep only those
+// important": Today, Chat, Tasks, Drafts, Dev). The others still exist and open with a command (/inbox, /apps, /know,
+// "? words", /file, /log); Esc goes back to Chat, and Tab from one of them goes on to Chat. Today shows new WhatsApp chats.
+const VIEWS = ["today", "chat", "tasks", "drafts", "dev"];
 const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", dev: "Dev", log: "Log" };
 // Tabs where ↑↓ pick a row and Enter acts on it (when the input is empty).
 const PICKABLE = new Set(["inbox", "tasks", "drafts"]);
@@ -317,7 +319,7 @@ export function todayLines(data, width, now = new Date(), jobs = []) {
     things++;
     section(`💬 New on WhatsApp (${inbox.length} chat${inbox.length === 1 ? "" : "s"})`, "#60a5fa");
     out.push(L(`  ${clipTo(inbox.slice(0, 5).map((x) => `${x.chat.name} (${x.count})`).join(" · "), width - 4)}`, {}));
-    out.push(L("  Shift+Tab → Inbox to read them", { dim: true }));
+    out.push(L("  /inbox to read them", { dim: true }));
   }
   const soon = (data.apps || [])
     .filter((a) => ["interview", "test"].includes(a.status) && a.when && store.parseLocal(a.when) > now)
@@ -462,7 +464,7 @@ export function devLines(data, width, jobs = []) {
       { text: x.updated ? `  ${hhmm(x.updated)}` : "", dim: true },
       { text: x.files?.length ? `  · ${x.files.length} file${x.files.length === 1 ? "" : "s"}` : "", dim: true },
     ] });
-    out.push(...block(`“${x.request}”`, width, {}));
+    out.push(...block(`“${x.title || x.request}”`, width, {}));
     if (x.question && x.state === "waiting for your answer") out.push(...block(`❓ ${x.question}  → /dev #${x.id} your answer`, width, { color: "#fbbf24" }));
     if (x.issue) out.push(...block(`What was wrong: ${x.issue}`, width, { color: "#d1d5db" }));
     if (x.fix) out.push(...block(`How it was fixed: ${x.fix}`, width, { color: "#d1d5db" }));
@@ -778,7 +780,7 @@ export function App() {
       setView("chat");
       return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /pet · /quit");
     }
-    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph|today|inbox)$/);
+    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph|today|inbox|apps|dev)$/);
     if (viewCmd) {
       setScroll(0);
       return setView(viewCmd[1]);
@@ -835,11 +837,11 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn)\b/i.test(text);
-    const chatCmd = /^\/(ask|haiku|pip)\b/i.test(text); // plain Haiku chat and switching modes
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn|smart|think|mistakes|dev|ship|drop)\b/i.test(text);
+    const chatCmd = /^\/(ask|haiku|pip|smart|think)\b/i.test(text); // plain Haiku chat, switching modes, thinking harder
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
-      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear|know)\b/i.test(text);
+      const showChat = !engineCmd || chatCmd || laptopCmd || /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear|know|mistakes|dev|ship|drop)\b/i.test(text);
       if (showChat) setView("chat");
       const reply = await ask(text, { confirmSend });
       reload();
@@ -927,7 +929,7 @@ export function App() {
     }
     if (key.tab) {
       const i = VIEWS.indexOf(view);
-      setView(VIEWS[(i + (key.shift ? VIEWS.length - 1 : 1)) % VIEWS.length]);
+      setView(i < 0 ? "chat" : VIEWS[(i + (key.shift ? VIEWS.length - 1 : 1)) % VIEWS.length]); // from /apps, /log…: Chat
       setScroll(0);
       return;
     }
@@ -1117,11 +1119,13 @@ export function App() {
   // Little icons on the tabs when there's room for them.
   const ICON = { inbox: "📥", today: "☀️", chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", dev: "🔧", log: "📜" };
   const icons = cols >= 118;
-  const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
+  // A view opened by command (/apps, /log…) shows after the row while you're on it, with how to leave it.
+  const shownTabs = VIEWS.includes(view) ? VIEWS : [...VIEWS, view];
+  const tabs = h(Text, { wrap: "truncate" }, " ", ...shownTabs.map((v, i) => {
     const active = v === view;
     const label = ` ${icons ? `${ICON[v]} ` : ""}${LABEL[v]}${badge[v] ? ` ${badge[v]}` : ""} `;
-    return h(Text, { key: v, bold: active, color: active ? "#06201c" : v === "drafts" && badge.drafts ? "#fbbf24" : "#9ca3af", backgroundColor: active ? TEAL : undefined }, label + (i < VIEWS.length - 1 ? "" : ""));
-  }), h(Text, { dimColor: true }, cols >= 100 ? "   Tab ⇥ to switch" : ""));
+    return h(Text, { key: v, bold: active, color: active ? "#06201c" : v === "drafts" && badge.drafts ? "#fbbf24" : "#9ca3af", backgroundColor: active ? TEAL : undefined }, (i === VIEWS.length ? "  " : "") + label);
+  }), h(Text, { dimColor: true }, !VIEWS.includes(view) ? "  Esc ↩ back" : cols >= 100 ? "   Tab ⇥ to switch · /inbox /apps /know /log for more" : ""));
 
   // Main content
   // Rows: stage + status + tabs + content + prompt (3) + footer, plus one spare row. Filling the very last row makes
@@ -1192,7 +1196,7 @@ export function App() {
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
     flash ? ` ${flash}`
       : PICKABLE.has(view) ? ` ↑↓ pick · ↵ ${{ inbox: "open the chat", tasks: "mark done", drafts: "send (asks y/n)" }[view]} · ⇥ next tab · Esc chat · type / for commands`
-      : " ↵ send · ⇥ views (⇧⇥ Today, Inbox) · type / for commands · ↑↓ history · PgUp/PgDn scroll · /new · /quit");
+      : " ↵ send · ⇥ tabs · /inbox /apps /know /log for more · type / for commands · ↑↓ history · PgUp/PgDn · /quit");
 
   return h(Box, { flexDirection: "column", width: cols },
     ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), ...menuRows, promptBox, footer);

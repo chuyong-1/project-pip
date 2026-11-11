@@ -98,10 +98,9 @@ app.stdout.rows = 44;
 app.stdout.emit("resize");
 await wait(300);
 const frame = () => app.lastFrame().replace(/\x1b\[[0-9;]*m/g, "");
-for (let i = 0; i < 4; i++) {
-  app.stdin.write("\t"); // Chat → Tasks → Drafts → Apps → Graph
-  await wait(120);
-}
+for (const ch of "/know") app.stdin.write(ch); // the Graph view: opened by command (it left the Tab row, 2026-11-12)
+await wait(50);
+app.stdin.write("\r");
 await wait(300);
 assert.match(frame(), /links · 1 learned from what you said · type a name to explore it/);
 assert.match(frame(), /🏢 Zomato {2}company/);

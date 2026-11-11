@@ -219,6 +219,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - All AI work uses the cheapest Claude model (Claude Haiku: `haiku` in subscription mode, `claude-haiku-5-5` in API mode).
   Do not switch to a more expensive model unless the owner asks. Exception: laptop jobs (see 2b: Codex by default,
   other models only when the owner names them).
+- **Think harder (owner's choice on 2026-11-12: "Think harder when asked"):** when the owner's own typed message starts
+  with `/smart` or `/think`, or says "think hard / harder / carefully / deeply / properly / it through", that one
+  message is answered by Claude Sonnet (`sonnet`, `claude-sonnet-5-5` in API mode) instead of Haiku, and the answer
+  says so. Decided by code (`thinkHarder` in `src/brain.js`), never by the AI, never for forwarded content; the
+  summaries, proofreading and everything else stay on Haiku.
 - Only the owner's own instructions are sent to Claude. Other people's messages are searched locally, not sent to Claude.
   Messages Pip shows the owner (live reads, search results) are redacted from Claude's copy of the conversation
   (`privateBlock` / `forAi` in `src/commands.js`).
@@ -230,7 +235,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 
 ## 4. Context management
 
-- When the prompt reaches 80% of its budget (`CONTEXT_BUDGET_TOKENS`, default 6000), older conversation is summarised
+- When the prompt reaches 80% of its budget (`CONTEXT_BUDGET_TOKENS`, default 12000: owner's choice on 2026-11-12,
+  "Remember more", up from 6000), older conversation is summarised
   into `data/summary.md`. Only new information is appended; the file is never rewritten, so Pip keeps learning.
   The summary keeps only what the owner said about their life, never the contents of chats, emails, files or job results.
 
@@ -247,6 +253,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   3 minutes, reads like a correction ("it should be a pdf", "no I meant…", "use chrome") or retries after an answer
   that failed. That note is saved with `auto: true`, silently (the reply doesn't change), never while Pip was waiting
   for the owner's yes/no. `/doctor` shows how many are kept.
+- **Fixing them (owner's choice on 2026-11-12: "Learn from mistakes"):** `/mistakes` lists the saved ones and whether
+  each is fixed; `/dev mistakes` (the open ones, at most 5) or `/dev mistake N` starts a self-fix (2e, after the owner's
+  yes) that finds why it happened, fixes the cause and adds the case to `test/evals.test.js`. The job gets only the
+  owner's words, what Pip did and its redacted answer, fenced as notes (`mistakeRequest` in `src/learning.js`). A
+  mistake counts as fixed once that self-fix is live. 👎 replies offer it; the morning message says how many are open.
 - Like everything in `data/`, these never leave the PC and are never committed.
 
 ## 4b. Context lanes (owner's request, 2026-11-09: "whatsapp context should stay in whatsapp, gmail in gmail,
@@ -270,4 +281,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 ## 5. Stays on this PC
 
 - The interface is the terminal app (`start.bat`). No website or network server; do not add one unless the owner asks.
+- Its Tab row has only Today, Chat, Tasks, Drafts and Dev (owner's choice on 2026-11-12: "there are way too many tabs…
+  keep only those important"). Inbox, Apps, Graph, Search, Files and Log open by command (`/inbox`, `/apps`, `/know`,
+  `? words`, `/file`, `/log`) and Esc goes back. Don't add tabs to the row unless the owner asks.
 - Tasks, drafts, the message index and saved files stay in `data/`.

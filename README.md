@@ -185,8 +185,9 @@ only when a wrong guess would matter.
 | `/quit` (or Ctrl+C twice) | Stop Pip for real (it stays off until you start it) |
 
 In the app:
-- **Tab** switches tabs; **Shift+Tab** from Chat goes to **Today** (what needs you) and **Inbox** (chats with new
-  messages). **Esc** goes back to Chat. **PgUp/PgDn** scrolls.
+- **Tab** switches between the five everyday tabs: **Today** (what needs you, new chats included), **Chat**,
+  **Tasks**, **Drafts** and **Dev**. The rest open by command: `/inbox`, `/apps`, `/know` (Graph), `? words` (Search),
+  `/file name`, `/log`. **Esc** goes back to Chat. **PgUp/PgDn** scrolls.
 - **Type `/`** and a menu shows the matching commands with a few words each; **Tab** finishes the first one. A typo
   like `/jbos` is fixed for you (`/jobs` goes into the box).
 - On **Tasks**, **Drafts** and **Inbox**, **↑/↓** pick a row and **Enter** acts on it: finish the task (`/undo` brings
@@ -329,6 +330,12 @@ It can't send, draft, forward, label or delete, and email content is treated as 
 
 - **👎**, **wrong** or **wrong: what you wanted** keeps that answer as a mistake to learn from. Pip also notices
   likely mistakes by itself, when you correct it ("it should be a pdf", "use chrome") or try again after a failed answer.
+- `/mistakes` lists them and which are fixed. **`/dev mistakes`** (or `/dev mistake N`) has Pip fix why they happened
+  and add each to its evals, after your yes and live only after `ship N` (see *Pip fixing itself*). The morning message
+  says how many are still open.
+- **Think harder:** start with `/smart` (or say "think carefully…") and that one message is answered by Claude Sonnet
+  instead of Haiku. Everything else stays on Haiku.
+- **Remembers more:** each message carries your last 16 exchanges and up to 12,000 tokens of context (was 10 and 6,000).
 - `/why` shows how the last answer was made: which areas, how many Claude calls, how long, and what Pip did.
 - `npm run feedback` replays every kept mistake against today's Pip; real ones become permanent evals.
 - `npm run evals` checks Pip against Claude Haiku on real past mistakes (mixed-up owners in a reply, rebuilding a game

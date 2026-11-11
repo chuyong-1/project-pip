@@ -150,7 +150,7 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
   const pending = store.getPending();
   const pendingVisible = pending && (!laneOfPending(pending) || lanes.includes(laneOfPending(pending)));
   const attachment = want("file_you_just_sent") ? store.loadState().attachment || null : null;
-  const recent = conversationFor(lanes, store.recentHistory(10));
+  const recent = conversationFor(lanes, store.recentHistory(16)); // owner's choice, 2026-11-12: "Remember more" (was 10)
   const notes = store.readSummary();
   // The bits of the knowledge graph this message is about (src/graph.js), from the areas loaded for it. When there
   // are some, the older free-text notes get a smaller share of the prompt.
@@ -202,9 +202,10 @@ ${replyTo.text.replace(/^Me:/gm, "ME:")}`)
 // When the prompt reaches 80% of the budget, older conversation is summarised into data/summary.md
 // (only new things are appended), and the conversation history is trimmed.
 
-const BUDGET = Number(process.env.CONTEXT_BUDGET_TOKENS) || 6000;
+// Owner's choice, 2026-11-12: "Remember more": 12,000 tokens (was 6,000), so more of the conversation and notes fit.
+const BUDGET = Number(process.env.CONTEXT_BUDGET_TOKENS) || 12000;
 const SUMMARY_CHARS = Math.floor(BUDGET * 4 * 0.25); // at most ~25% of the budget for learned notes
-const KEEP_RECENT = 4;
+const KEEP_RECENT = 6;
 export const estimateTokens = (s) => Math.ceil(String(s).length / 4);
 
 const SUMMARY_SYSTEM = `You maintain the running notes file of a personal assistant called Pip.
@@ -467,9 +468,24 @@ export function warmUp() {
 let askForTests = null;
 export const __setAsk = (fn) => (askForTests = fn);
 
+// "Think harder" (owner's choice, 2026-11-12: "Think harder when asked"): "/smart …", "/think …", or "think hard /
+// carefully / deeply / it through" in your own message → that one message is answered by Claude Sonnet instead of
+// Haiku. Decided by code from your words, never by the AI, and never for forwarded content (CLAUDE.md rule 3).
+const THINK_CMD = /^\/(?:smart|think)\b[\s:,-]*/i;
+const THINK_WORDS = /\bthink (?:hard(?:er)?|carefully|deeply|properly|it through)\b/i;
+export function thinkHarder(text) {
+  const t = String(text || "");
+  if (THINK_CMD.test(t)) return { on: true, text: t.replace(THINK_CMD, "").trim() };
+  return { on: THINK_WORDS.test(t), text: t };
+}
+export const SMART_MODEL = "sonnet";
+
 // hints: { chatNamed, replyTo } from the app (see pickLanes in src/skills.js)
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = askForTests || (process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli);
+  const smart = forwarded ? { on: false, text: userText } : thinkHarder(userText);
+  userText = smart.text || userText;
+  const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
   takeCalls(); // start this message's record of Claude calls (for /why)
   const state = store.loadState();
   let lanes = pickLanes(userText, {
@@ -489,7 +505,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   // The answer format only has the fields of the skills loaded for this message: smaller prompt, shorter answer
   // (Claude writes out every field), and Claude can't even express an action of another area. Each area set has its
   // own pre-started Claude (src/claude-cli.js), so this stays fast. restrictPlan below enforces the same in code.
-  let raw = await ask(system, prompt, schemaFor(lanes), { warm: true });
+  let raw = await ask(system, prompt, schemaFor(lanes), planOpts);
   // Claude says it needs a skill that wasn't loaded: load that skill (and only that one) with its instructions and
   // data, and ask once more. Forwarded content can't pull in more skills.
   const extra = forwarded ? [] : [...new Set(raw?.need_skills || [])].filter((l) => LANES.includes(l) && !lanes.includes(l));
@@ -498,7 +514,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     lanes = LANES.filter((l) => lanes.includes(l) || extra.includes(l));
     system = systemFor(lanes);
     prompt = contextFor(userText, { forwarded, replyTo, lanes });
-    raw = await ask(system, prompt, schemaFor(lanes), { warm: true });
+    raw = await ask(system, prompt, schemaFor(lanes), planOpts);
   }
   let plan = restrictPlan(raw, lanes);
   if (forwarded) plan = limitForwarded(plan);
@@ -528,8 +544,10 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     warmUp();
   }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
-  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls() };
-  return applyPlan(plan, actions, userText);
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL } : {}) };
+  const reply = await applyPlan(plan, actions, userText);
+  return smart.on ? `🧠 _Thought it through with Claude Sonnet._
+${reply}` : reply;
 }
 
 // What a plan did, in a few words per action (for /why). Names and counts, never message text.

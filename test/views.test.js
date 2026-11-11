@@ -58,7 +58,7 @@ app.stdout.emit("resize");
 await wait(400);
 const frame = () => app.lastFrame().replace(/\x1b\[[0-9;]*m/g, "");
 assert.match(frame(), /❓ Waiting for you: Send draft #9 to Sam\? {2}· type yes or no/);
-assert.match(frame(), / Apps 1 /, "the Apps tab, with open applications counted");
+assert.doesNotMatch(frame(), / Apps 1 /, "Apps isn't in the Tab row any more (owner's choice, 2026-11-12): /apps opens it");
 
 app.stdin.write("\t"); // Tasks
 await wait(250);
@@ -73,8 +73,10 @@ app.stdin.write("\t"); // Drafts
 await wait(250);
 assert.match(frame(), /sent ✓✓ delivered today 09:12 {2}#\d+ → Mia/);
 
-app.stdin.write("\t"); // Apps
-await wait(250);
+for (const ch of "/apps") app.stdin.write(ch); // Apps: opened by command now
+await wait(50);
+app.stdin.write("\r");
+await wait(300);
 f = frame();
 assert.match(f, /Interview \(1\)/);
 assert.match(f, /#1 Zomato · SDE intern {2}\w{3} \d+ \w{3} 10:00 {2}applied today/);

@@ -14,6 +14,7 @@ import { fetchFile } from "./files.js";
 import { getPick, usedNote } from "./picks.js";
 import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./study.js";
 import * as dev from "./dev.js";
+import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -24,7 +25,7 @@ export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "sc
 export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery, dev: d } = {}) {
   const upd = updateEvery ?? project?.updateEvery;
   const updates = upd ? `, updates every ${upd} min` : "";
-  if (action === "dev") return `Work on my own code: “${String(target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; nothing goes live until you say ship)`;
+  if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; nothing goes live until you say ship)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
   const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
@@ -220,12 +221,26 @@ export function devModel(text) {
   return laptop.claudeOutOfUsage() && laptop.findCodex() ? "sol" : "sonnet";
 }
 
-export function devAction(request, { confirmSend, model = null } = {}) {
+// title: the short name shown in lists (a fix for mistakes carries their notes as its request). mistakes: their ids.
+export function devAction(request, { confirmSend, model = null, title = null, mistakes = null } = {}) {
   const text = String(request || "").trim();
   if (!text) return dev.describeDev();
   const id = Math.max(0, ...dev.loadDev().items.map((d) => Number(d.id) || 0)) + 1;
-  const d = { id, request: text.slice(0, 1500), model: laptop.MODELS.includes(model) ? model : devModel(text) };
-  return laptopAction("dev", d.request, { confirmSend, dev: d });
+  const d = { id, request: text.slice(0, 6000), model: laptop.MODELS.includes(model) ? model : devModel(title || text), ...(title ? { title } : {}), ...(mistakes ? { mistakes } : {}) };
+  return laptopAction("dev", title || d.request, { confirmSend, dev: d });
+}
+
+// "/dev mistakes" (the open ones, at most 5) or "/dev mistake 3" / "/dev mistakes 1 4": a self-fix for mistakes Pip
+// saved (src/learning.js): it fixes why they happened and adds each to the evals.
+export function fixMistakes(ids, { confirmSend, model = null } = {}) {
+  const all = listFeedback();
+  const picked = ids?.length ? all.filter((e) => ids.includes(Number(e.id))) : openMistakes(all).slice(-MAX_MISTAKES_PER_FIX);
+  if (!picked.length) return ids?.length ? `⚠️ I don't have mistake ${ids.map((i) => `#${i}`).join(", ")}. */mistakes* lists them.` : "🧠 No open mistakes to fix. */mistakes* lists the ones I've saved.";
+  const taken = picked.filter((e) => !mistakeStatus(e.id).open);
+  if (ids?.length && taken.length === picked.length) return `🧠 ${taken.map((e) => `#${e.id} is ${mistakeStatus(e.id).text}`).join("; ")}.`;
+  const list = picked.filter((e) => mistakeStatus(e.id).open || !ids?.length);
+  const title = `Fix my mistake${list.length === 1 ? "" : "s"} ${list.map((e) => `#${e.id}`).join(", ")}: ${list.map((e) => `“${String(e.trace?.you || "").slice(0, 50)}”`).join(", ")}`;
+  return devAction(mistakeRequest(list), { confirmSend, model, title, mistakes: list.map((e) => Number(e.id)) });
 }
 
 // "/dev #N <answer or what to change>": carry on with self-fix N in its own copy (only the copy changes, so no
@@ -236,7 +251,7 @@ export function continueDev(id, answer) {
   if (["working", "shipping", "live", "dropped", "rolled back"].includes(item.state)) return `⚠️ Self-fix #${id} is ${item.state}, so it can't carry on. Start a new one with */dev …*.`;
   if (!fs.existsSync(dev.devDir(id))) return `⚠️ The copy for self-fix #${id} is gone. Start again with */dev …*.`;
   const earlier = [item.question && `It asked: ${item.question}`, item.issue && `Issue: ${item.issue}`, item.fix && `Fix so far: ${item.fix}`, item.tests && `Checks: ${item.tests}`].filter(Boolean).join("\n");
-  return startJob(`Self-fix #${id}: ${item.request}`, { dev: { id: item.id, request: item.request, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });
+  return startJob(`Self-fix #${id}: ${item.title || item.request}`.slice(0, 600), { dev: { id: item.id, request: item.request, title: item.title, mistakes: item.mistakes, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });
 }
 
 export async function shipDev(id, { anyway = false } = {}) {
@@ -388,7 +403,7 @@ export async function runLaptop(action, target, opts = {}) {
         return startJob(target, { builder: opts.builder, project: opts.project, updateEvery: opts.updateEvery });
       case "dev": // a self-fix (after your yes): opts.dev = { id, request, model }
         if (!opts.dev) return "⚠️ I lost track of which self-fix that was. Ask again with */dev …*.";
-        return startJob(`Self-fix #${opts.dev.id}: ${opts.dev.request}`, { dev: opts.dev });
+        return startJob(`Self-fix #${opts.dev.id}: ${opts.dev.title || opts.dev.request}`.slice(0, 600), { dev: opts.dev });
       default:
         return `⚠️ I don't know how to “${action}” on the laptop.`;
     }

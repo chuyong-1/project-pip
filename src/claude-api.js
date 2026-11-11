@@ -1,15 +1,17 @@
-// API-key mode (only used when ANTHROPIC_API_KEY is set in .env). HARD RULE: cheapest model only.
+// API-key mode (only used when ANTHROPIC_API_KEY is set in .env). HARD RULE: cheapest model only, except one message
+// you ask Pip to think harder about (CLAUDE.md rule 3: Sonnet).
 import Anthropic from "@anthropic-ai/sdk";
 import { record } from "./usage.js";
 
 const MODEL = "claude-haiku-5-5";
+const MODELS = { haiku: MODEL, sonnet: "claude-sonnet-5-5" };
 let client = null;
 
 // Structured plan (JSON matching `schema`).
-export async function askViaApi(system, prompt, schema) {
+export async function askViaApi(system, prompt, schema, { model = "haiku" } = {}) {
   client ??= new Anthropic();
   const response = await client.messages.create({
-    model: MODEL,
+    model: MODELS[model] || MODEL,
     max_tokens: 16000,
     system,
     output_config: { effort: "medium", format: { type: "json_schema", schema } },

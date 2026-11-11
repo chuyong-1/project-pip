@@ -91,11 +91,13 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
     app.stdin.write(s);
     await wait(ms);
   };
-  assert.match(frame(), / Inbox 2 {2}Today {2}Chat /, "the new tabs, with new chats counted");
+  assert.match(frame(), / Today {2}Chat {2}Tasks/, "Today, then Chat (owner's choice, 2026-11-12: Inbox left the Tab row)");
+  assert.doesNotMatch(frame(), / Inbox \d/);
 
   await type("\x1b[Z"); // Shift+Tab: Chat → Today
   assert.match(frame(), /Overdue \(1\)[\s\S]*Return library book[\s\S]*Drafts waiting for your yes/);
-  await type("\x1b[Z"); // → Inbox
+  await type("/inbox");
+  await type("\r", 250); // /inbox opens them
   assert.match(frame(), /Study group[\s\S]*Mia/);
   await type("\x1b"); // Esc → Chat
 

@@ -192,7 +192,7 @@ export async function afterStart() {
   const item = devItem(s.id);
   if (s.rolledBack) {
     saveDevItem({ id: s.id, state: "rolled back" });
-    return `⚠️ Self-fix #${s.id} made me fail to start ${s.starts - 1} times, so I went back to the version before it (an "undo" commit, nothing lost). Its copy is kept in ${devDir(s.id)} for a look. Try again with */dev*${item?.request ? ` “${item.request.slice(0, 60)}”` : ""}.`;
+    return `⚠️ Self-fix #${s.id} made me fail to start ${s.starts - 1} times, so I went back to the version before it (an "undo" commit, nothing lost). Its copy is kept in ${devDir(s.id)} for a look. Try again with */dev*${item?.request ? ` “${(item.title || item.request).slice(0, 60)}”` : ""}.`;
   }
   saveDevItem({ id: s.id, state: "live" });
   await removeWorktree(s.id, { keepBranch: false }).catch(() => {});
@@ -225,7 +225,7 @@ export function describeDev(items = loadDev().items, n = 8) {
   if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first, and again before it goes live).`;
   const rows = [...items].reverse().slice(0, n).map((d) => {
     const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply *#${d.job} …*` : "";
-    return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
+    return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.title || d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
   });
   return `${head}\n${rows.join("\n")}`;
 }

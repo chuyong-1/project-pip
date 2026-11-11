@@ -17,6 +17,11 @@ How a self-fix works, in short:
 Newest first. Each one: what went wrong, what fixed it, and what to do next time. Sharpen an old lesson rather than
 adding a near-copy.
 
+- **2026-11-12 · A new command must work in the terminal too** — Cause: `/dev`, `/ship` and `/drop` worked on
+  WhatsApp but Pip's terminal turned them away as "Unknown command": `src/tui.js` only passes the commands named in
+  its `engineCmd` list to the engine. Fix: added them; `test/smarter.test.js` now checks every command in
+  `src/command-list.js` reaches the engine or a view. Next time: a new command goes in `COMMANDS` and that test tells
+  you if the terminal can't reach it.
 - **2026-11-12 · Starting point (from Pip's history before self-fixes)** — Cause: most real misses so far were
   Windows details: paths with spaces lost their quotes when passed to `cmd` (VS Code never opened "Desktop\Tic Tac
   Toe"), `py` / `python3` don't work in Codex's sandbox, and a classic console pauses a program when clicked. Fix:

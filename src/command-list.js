@@ -33,6 +33,8 @@ export const COMMANDS = [
   { cmd: "/dev", desc: "fix or improve Pip itself: /dev the /week list skips Sundays", arg: true },
   { cmd: "/ship", desc: "make a self-fix live: /ship 2", arg: true },
   { cmd: "/drop", desc: "throw a self-fix away: /drop 2", arg: true },
+  { cmd: "/mistakes", desc: "mistakes Pip saved, and which are fixed" },
+  { cmd: "/smart", desc: "think harder (Claude Sonnet) for one message: /smart …", arg: true },
   { cmd: "/topics", desc: "your conversations (#study, #work…)" },
   { cmd: "/new", desc: "fresh chat (the old one is saved)" },
   { cmd: "/resume", desc: "earlier chats" },

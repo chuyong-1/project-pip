@@ -11,9 +11,9 @@ import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
-import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback } from "./learning.js";
+import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { mailCheck } from "./mail-bridge.js";
 import { parseFast } from "./fastpath.js";
 import { answerReminder, isReminderReply } from "./reminders.js";
@@ -368,7 +368,7 @@ function feedbackCommands(text, lower) {
   if (!t) return "There's no answer of mine to flag yet.";
   const e = addFeedback(t, fb.note);
   log(`Mistake #${e.id} flagged: "${t.you}"${fb.note ? ` (wanted: ${fb.note})` : ""}`);
-  return `📝 Noted as mistake #${e.id}: “${t.you.slice(0, 80)}” (${(t.did || []).join("; ") || "my answer"}).${fb.note ? "" : "\nIf you like, tell me what you wanted: *wrong: …*"}\nI'll use it to get better.`;
+  return `📝 Noted as mistake #${e.id}: “${t.you.slice(0, 80)}” (${(t.did || []).join("; ") || "my answer"}).${fb.note ? "" : "\nIf you like, tell me what you wanted: *wrong: …*"}\nSay */dev mistake ${e.id}* and I'll fix why it happened and add it to my tests, so it doesn't happen again.`;
 }
 
 const PROJECTS_HELP = `💻 *Projects from WhatsApp*
@@ -394,6 +394,12 @@ function jobCommands(text, lower, { confirmSend }) {
   // Self-fixes (src/dev.js): "/dev <what to fix or add>" asks for your yes; "/dev #N …" carries one on in its copy;
   // "ship N" makes one live (your typed word is the go-ahead); "drop N" throws one away. /dev alone lists them.
   if (lower === "/dev") return devAction("");
+  if (lower === "/mistakes") return describeMistakes();
+  // "/dev mistakes" (the open ones) · "/dev mistake 3" · "/dev mistakes 1 4": fix why they happened (asks first).
+  if ((m = lower.match(/^\/dev\s+mistakes?((?:[\s,#]+\d+)*)(?:\s+use\s+\w+)?[\s.!]*$/))) {
+    const ids = (m[1].match(/\d+/g) || []).map(Number);
+    return fixMistakes(ids, { confirmSend, model: (lower.match(/\buse\s+(opus|sonnet|haiku|sol|terra|astra)\b/) || [])[1] || null });
+  }
   if ((m = text.trim().match(/^\/dev\s+#(\d+)\s+([\s\S]{1,1000})$/i))) return continueDev(Number(m[1]), m[2].trim());
   if ((m = text.trim().match(/^\/dev\s+([\s\S]{3,1500})$/i))) return devAction(m[1], { confirmSend });
   if ((m = lower.match(/^\/?ship\s+#?(\d+)(\s+anyway)?[\s.!]*$/))) return shipDev(Number(m[1]), { anyway: Boolean(m[2]) });
@@ -464,7 +470,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);
