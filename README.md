@@ -261,18 +261,20 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
 ## 🔧 Pip fixing itself
 
 Tell Pip what's wrong or what to add, on WhatsApp or in its terminal, and it works on its own code: in a separate
-copy, never the running Pip. It tells you what was wrong and how it fixed it, and goes live only when you say so.
+copy, never the running Pip. It tells you what was wrong and how it fixed it, and once its checks pass it goes live by
+itself: Pip restarts when it's idle and tells you when it's back. If the new version can't start twice, it undoes the
+fix by itself (`tools/ship-check.mjs`). A fix that changes Pip's safety rules still waits for your `ship N`.
 
 | Say | What happens |
 |---|---|
 | `/dev the /week list skips Sundays` · "fix the bug in pip where…" · "add a feature to pip: …" | **After your yes**, Claude Code (Sonnet; "use opus" for hard ones) works in a copy (`~/.pip-dev/dev-N`). Pip then runs lint, the tests (and the evals if the brain changed) itself, and sends you *what was wrong*, *how it fixed it*, the files and the checks |
-| `ship N` | Makes self-fix N live: Pip restarts when it's idle and tells you when it's back. If the new version can't start twice, it undoes the fix by itself (`tools/ship-check.mjs`) |
+| `ship N` | Makes a self-fix live that waited for you (it touched the safety rules, or going live by itself didn't work). `PIP_DEV_AUTOSHIP=0` in `.env` makes every fix wait for this |
 | `drop N` | Throws self-fix N away; nothing of it went live |
 | `/dev #N <answer or change>` | Answers a self-fix that asked you something, or asks for more changes to it |
 | `/dev` · the **Dev** tab | Every self-fix with its state; the tab shows the running one live |
 
 Every self-fix reads `docs/SELF-FIX.md` first and adds what it learned, so it gets better each time (a lesson
-counts once you ship the fix that added it). If Claude is out of usage, Codex Sol takes over this and every other
+counts once the fix that added it is live). If Claude is out of usage, Codex Sol takes over this and every other
 laptop job.
 
 ---
@@ -331,7 +333,7 @@ It can't send, draft, forward, label or delete, and email content is treated as 
 - **👎**, **wrong** or **wrong: what you wanted** keeps that answer as a mistake to learn from. Pip also notices
   likely mistakes by itself, when you correct it ("it should be a pdf", "use chrome") or try again after a failed answer.
 - `/mistakes` lists them and which are fixed. **`/dev mistakes`** (or `/dev mistake N`) has Pip fix why they happened
-  and add each to its evals, after your yes and live only after `ship N` (see *Pip fixing itself*). The morning message
+  and add each to its evals, after your yes; it goes live by itself once its checks pass (see *Pip fixing itself*). The morning message
   says how many are still open.
 - **Think harder:** start with `/smart` (or say "think carefully…") and that one message is answered by Claude Sonnet
   instead of Haiku. Everything else stays on Haiku.

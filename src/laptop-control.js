@@ -25,7 +25,7 @@ export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "sc
 export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery, dev: d } = {}) {
   const upd = updateEvery ?? project?.updateEvery;
   const updates = upd ? `, updates every ${upd} min` : "";
-  if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; nothing goes live until you say ship)`;
+  if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; it goes live by itself once my checks pass)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
   const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
@@ -171,7 +171,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       jobsChanged();
     }
   })();
-  if (d) return `🔧 *Self-fix #${d.id} started* (${laptop.modelLabel(job.builder)}, job #${job.id}). I'm working in a separate copy of my code, so I keep running normally meanwhile. I'll tell you what was wrong and how I fixed it, and ask before anything goes live.\n*/dev* to check · */stop ${job.id}* to cancel`;
+  if (d) return `🔧 *Self-fix #${d.id} started* (${laptop.modelLabel(job.builder)}, job #${job.id}). I'm working in a separate copy of my code, so I keep running normally meanwhile. I'll tell you what was wrong and how I fixed it; once my checks pass it goes live by itself.\n*/dev* to check · */stop ${job.id}* to cancel`;
   const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)} is on it`;
   const others = jobs.size > 1 ? ` ${jobs.size} jobs are working side by side now.` : "";
   const updates = job.updateEvery ? ` I'll send an update every ${job.updateEvery} min.` : "";
@@ -303,7 +303,7 @@ export async function projectAction(p, { confirmSend } = {}) {
   // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
   // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
   if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
-  // My own code: a self-fix (in a separate copy, checked, and live only after "ship N").
+  // My own code: a self-fix (in a separate copy, checked, and live by itself once the checks pass).
   if (best.own) return project.instruction ? devAction(project.instruction, { confirmSend, model: p.model }) : `What should I fix or add in myself? For example: “/dev the /week list skips Sundays”.`;
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
   return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });

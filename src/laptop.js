@@ -736,7 +736,7 @@ const switchNote = (job) => `🔁 Job #${job.id}: Claude is out of usage right n
 // job.dev = { id, request, model, dir?, session?, answer? }. The job works in a separate copy (git worktree) of Pip's
 // code and never in Pip's own folder: Claude Code's permission rules block editing that folder and any shell command
 // that names it, and Codex can only write inside its workspace (the copy). Pip's data, WhatsApp login and .env stay
-// sealed like for every job. Pip commits the work and runs the checks itself; nothing goes live until "ship N".
+// sealed like for every job. Pip commits the work and runs the checks itself; it goes live once they pass.
 const DEV_SETTINGS = JSON.stringify({
   permissions: {
     deny: [
@@ -843,10 +843,18 @@ async function runDevJob(job, onUpdate) {
   dev.saveDevItem({ ...base, state, issue: report.issue, fix: report.fix, tests: checks.line, files, stat });
   const shown = files.slice(0, 8).map((f) => `• ${f}`).join("\n") + (files.length > 8 ? `\n• …and ${files.length - 8} more` : "");
   const failed = checks.ok ? "" : `\n\`\`\`\n${checks.steps.find((s) => !s.ok)?.tail.slice(0, 600) || ""}\n\`\`\``;
-  const next = checks.ok
-    ? `Reply *ship ${d.id}* to make it live (I restart when I'm idle), or *drop ${d.id}* to throw it away.`
-    : `It's not safe to ship. */dev #${d.id} <what to change>* to carry on, *drop ${d.id}* to throw it away.`;
-  return `🔧 *Self-fix #${d.id} ${checks.ok ? "is ready" : "failed its checks"}* (${who}) · ${progress.minutes()} min
+  // Checks passed: it goes live by itself (owner's request, 2026-11-12), unless it touches the safety rules (src/dev.js).
+  const held = checks.ok && dev.autoShipOn() ? dev.safetyFiles(files) : [];
+  const shipped = checks.ok && dev.autoShipOn() && !held.length ? await dev.ship(d.id) : null;
+  const next = !checks.ok
+    ? `It's not safe to ship. */dev #${d.id} <what to change>* to carry on, *drop ${d.id}* to throw it away.`
+    : shipped?.ok
+      ? `🚀 *Going live by itself:* I restart as soon as I'm idle and tell you when I'm back. If the new version can't start, I undo it by myself.`
+      : held.length
+        ? `🔒 It changes my safety rules (${held.join(", ")}), so it waits for you: *ship ${d.id}* to make it live, or *drop ${d.id}* to throw it away.`
+        : `${shipped ? `It couldn't go live by itself: ${shipped.text.replace(/^⚠️\s*/, "")}\n` : ""}Reply *ship ${d.id}* to make it live (I restart when I'm idle), or *drop ${d.id}* to throw it away.`;
+  const heading = !checks.ok ? "failed its checks" : shipped?.ok ? "is fixed and going live" : "is ready";
+  return `🔧 *Self-fix #${d.id} ${heading}* (${who}) · ${progress.minutes()} min
 *What was wrong:* ${report.issue || "(it didn't say)"}
 *How I fixed it:* ${report.fix || clipText(report.summary || "(it didn't say)", 600)}
 *Changed:* ${stat || `${files.length} files`}

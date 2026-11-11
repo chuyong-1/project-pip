@@ -180,6 +180,35 @@ assert.equal(fs.readFileSync(path.join(own, "app.js"), "utf8"), "export const we
 assert.match(await dev.drop(1), /already live/);
 assert.match(dev.describeDev(), /#3 dropped/);
 
+// 7g. Going live by itself (owner's request, 2026-11-12: "once its fixed it should redeploy itself"): on unless
+// PIP_DEV_AUTOSHIP=0, and never for a fix that touches the safety rules or the undo machinery.
+assert.ok(dev.autoShipOn());
+process.env.PIP_DEV_AUTOSHIP = "0";
+assert.ok(!dev.autoShipOn());
+delete process.env.PIP_DEV_AUTOSHIP;
+assert.deepEqual(dev.safetyFiles(["src/tui.js", "test/x.test.js", "docs/SELF-FIX.md", "src/core.js"]), []);
+assert.deepEqual(dev.safetyFiles(["src/tui.js", "CLAUDE.md", "src\\whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]),
+  ["CLAUDE.md", "src/whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]);
+assert.match(laptop.devPrompt({ request: "x", dir: "d", branch: "b", notes: "n", log: "" }), /Don't commit, push or restart/, "the job itself still never ships");
+
+// 7h. Two fixes that go live before Pip restarts: one restart, one undo for both (from before the first).
+const before2 = git("rev-parse", "HEAD");
+for (const [n, v] of [[6, "export const week = 7; // six\n"], [7, "export const week = 7; // seven\n"]]) {
+  const d = await dev.prepareWorktree(n);
+  fs.writeFileSync(path.join(d, `fix${n}.js`), v);
+  const w = await dev.commitWork(d, n, `fix ${n}`);
+  dev.saveDevItem({ id: n, request: `fix ${n}`, state: "ready to ship", files: w.files, fix: `Fixed ${n}.` });
+  assert.ok((await dev.ship(n)).ok, `ship ${n}`);
+}
+const both = JSON.parse(fs.readFileSync(shipFile, "utf8"));
+assert.deepEqual(both.ids, [6, 7]);
+assert.equal(both.prev, before2, "an undo would go back to before #6");
+assert.equal(both.sha, git("rev-parse", "HEAD"));
+const backBoth = await dev.afterStart();
+assert.match(backBoth, /Self-fix #6 and #7 are live/);
+assert.match(backBoth, /#6: Fixed 6\.\n#7: Fixed 7\./);
+assert.ok(["live"].includes(dev.devItem(6).state) && dev.devItem(7).state === "live");
+
 // 8. The lessons file in the real repo has a Lessons list the Dev tab can count.
 assert.ok(dev.lessonCount(path.resolve(".")) >= 1);
 

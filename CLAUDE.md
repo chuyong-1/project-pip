@@ -161,7 +161,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   the app), with the same seals as other jobs. A new project gets a folder (`~/Projects`, or Downloads/Desktop/
   Documents if asked), git, and its first version; a **private** GitHub repo only if the owner's own message asked for
   one (`gh`, which the owner sets up once). Pip's own folder is never changed by a project job: changes to Pip itself
-  go only through self-fixes (2e), in a separate copy, live only after the owner's "ship N".
+  go only through self-fixes (2e), in a separate copy, live only once their checks pass.
 - **VS Code (owner's request on 2026-11-10: "open the whole folder… it should be able to work on it from there and i
   should be able to see the live changes"):** "open X in VS Code" opens the project's whole folder (`topFolder` in
   `src/projects.js`: the highest folder above it that is a project or git repo, never the user folder or
@@ -188,15 +188,22 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   `src/brain.js` or a skill changed, `npm run evals` (`runChecks`). The job's own "tests pass" isn't trusted.
 - **Tells the owner** what was wrong, how it was fixed, the files changed and the checks (`ISSUE:` / `FIX:` /
   `TESTS:` lines from the job). A job that needs the owner ends with `QUESTION:`; they answer with `/dev #N …`.
-- **Live only after "ship N"** typed by the owner (not forwarded; commands never run for forwarded messages). Ship
-  refuses when the checks failed (unless "ship N anyway"), when Pip's folder has uncommitted changes or isn't on
-  master; if master moved on, the fix is replayed on top and checked again. Then master is fast-forwarded and Pip
-  restarts when idle (`data/restart.flag`). `drop N` throws a self-fix away; nothing of it goes live.
+- **Goes live by itself once its checks pass (owner's request on 2026-11-12: "once its fixed it should redeploy
+  itself", replacing "Ask me first")**: `runDevJob` ships it straight away and tells the owner. **Except** a fix that
+  changes the safety rules or the undo machinery (`CLAUDE.md`, `AGENTS.md`, `start.bat`, `keepalive.ps1`,
+  `tools/ship-check.mjs`, `src/whatsapp-guard.js`, `src/incoming.js`, `src/gmail-guard.mjs`, `src/dev.js`:
+  `safetyFiles` in `src/dev.js`): that one waits for "ship N" typed by the owner. A fix whose checks failed never
+  ships by itself. `PIP_DEV_AUTOSHIP=0` brings back asking every time.
+- **Shipping** (by itself, or "ship N" typed by the owner; commands never run for forwarded messages) refuses when the
+  checks failed (unless "ship N anyway"), when Pip's folder has uncommitted changes or isn't on master; if master moved
+  on, the fix is replayed on top and checked again. Then master is fast-forwarded and Pip restarts when idle
+  (`data/restart.flag`). Fixes shipped before the restart go live together (one undo covers them all). `drop N` throws
+  a self-fix away; nothing of it goes live.
 - **Undo if it breaks Pip:** `start.bat` runs `tools/ship-check.mjs` (plain Node and git, nothing from src/) before
   every restart. After a ship it lets the new version try twice; on the third start it `git revert`s the self-fix (an
   undo commit, nothing lost). WhatsApp connecting marks the ship good (`afterStart`), and Pip tells the owner either way.
 - **Getting smarter:** `docs/SELF-FIX.md` holds the lessons. Every self-fix reads it first and adds or sharpens one
-  lesson as part of its change, so a lesson takes effect only when the owner ships that fix.
+  lesson as part of its change, so a lesson takes effect only when that fix goes live.
 - Self-fixes never loosen the rules in this file unless the owner's own request asks for exactly that; when a fix
   seems to need it, the job stops and asks (`QUESTION:`).
 - Engine: Claude Code, Sonnet (or the model the owner names: "use opus"), $5 cap (`PIP_DEV_BUDGET_USD`), 40 minutes;

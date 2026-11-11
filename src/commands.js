@@ -270,7 +270,7 @@ Text me anything to do and I'll make tasks. Also:
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
 • "shut down my laptop", "/run organise my downloads" → I ask for your *yes* first
 • "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" → a background job (after your yes)
-• "/dev the /week list skips Sundays" → I fix or improve my own code in a separate copy, tell you what was wrong and how I fixed it, and go live only when you say *ship N* (*/dev* lists them)
+• "/dev the /week list skips Sundays" → I fix or improve my own code in a separate copy, tell you what was wrong and how I fixed it, and go live by myself once my checks pass (*/dev* lists them)
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)

@@ -7,7 +7,8 @@
 // How it stays safe (CLAUDE.md 2e):
 // - The work happens in a separate copy of the code (a git worktree in ~/.pip-dev/dev-N, branch pip-dev/N). The
 //   running Pip and its folder are never touched while a job works.
-// - Pip commits the job's work and runs the tests itself; nothing goes live until the owner types "ship N".
+// - Pip commits the job's work and runs the tests itself. Once they pass it goes live by itself (owner's request,
+//   2026-11-12: "once its fixed it should redeploy itself"); a fix to the safety rules waits for the owner's "ship N".
 // - Shipping fast-forwards master and restarts Pip when it's idle (data/restart.flag). tools/ship-check.mjs (run by
 //   start.bat before Pip) reverts the update if Pip keeps failing to start; WhatsApp connecting marks it healthy.
 // This file only does git and bookkeeping; the job itself runs in src/laptop.js (runDevJob).
@@ -149,6 +150,13 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
 
 // ---- going live ----
 
+// Going live by itself (owner's request, 2026-11-12: "once its fixed it should redeploy itself"): a self-fix that
+// passed its checks ships straight away (runDevJob in src/laptop.js), unless it changes the safety rules or the
+// machinery that undoes a bad update: those still wait for the owner's "ship N". PIP_DEV_AUTOSHIP=0 turns it off.
+const SAFETY_FILES = /^(?:CLAUDE\.md|AGENTS\.md|start\.bat|keepalive\.ps1|tools\/ship-check\.mjs|src\/(?:whatsapp-guard\.js|incoming\.js|gmail-guard\.mjs|dev\.js))$/;
+export const autoShipOn = () => process.env.PIP_DEV_AUTOSHIP !== "0";
+export const safetyFiles = (files = []) => files.map((f) => String(f).replace(/\\/g, "/")).filter((f) => SAFETY_FILES.test(f));
+
 // "ship N": put the self-fix into Pip's own folder and restart when idle. Only from the owner's own typed message.
 // Refuses when Pip's folder has uncommitted changes (someone's working on it on the laptop) or isn't on master.
 export async function ship(id, { anyway = false } = {}) {
@@ -177,8 +185,13 @@ export async function ship(id, { anyway = false } = {}) {
   const ff = await git(["merge", "--ff-only", devBranch(id)]);
   if (ff.code !== 0) return { ok: false, text: `⚠️ Couldn't put #${id} in place: ${ff.out.split("\n").pop()}` };
   const sha = (await git(["rev-parse", "HEAD"])).out;
-  writeJson(SHIP_FILE, { id: Number(id), prev, sha, at: Date.now(), starts: 0 });
-  fs.writeFileSync(path.join(DATA_DIR, "restart.flag"), `dev ship #${id}`);
+  // Two fixes going live before Pip got to restart: one restart for both, and an undo would take back both (from the
+  // version before the first one), so a broken pair can't leave half of it in place.
+  const pending = readJson(SHIP_FILE, null);
+  const together = pending && !pending.rolledBack && !pending.starts ? pending : null;
+  const ids = [...(together ? together.ids || [together.id] : []), Number(id)];
+  writeJson(SHIP_FILE, { id: Number(id), ids, prev: together ? together.prev : prev, sha, at: Date.now(), starts: 0 });
+  fs.writeFileSync(path.join(DATA_DIR, "restart.flag"), `dev ship #${ids.join(", #")}`);
   saveDevItem({ id, state: "shipping", prev, sha });
   return { ok: true, text: `🚀 Shipping self-fix #${id} (${item.files?.length || 0} file${item.files?.length === 1 ? "" : "s"}). I'll restart as soon as I'm idle and tell you when I'm back. If the new version can't start, I go back to the old one by myself.` };
 }
@@ -189,14 +202,22 @@ export async function afterStart() {
   const s = readJson(SHIP_FILE, null);
   if (!s) return null;
   fs.rmSync(path.join(DATA_DIR, SHIP_FILE), { force: true });
-  const item = devItem(s.id);
+  const ids = s.ids || [s.id];
+  const names = ids.map((i) => `#${i}`).join(" and ");
+  const one = ids.length === 1;
   if (s.rolledBack) {
-    saveDevItem({ id: s.id, state: "rolled back" });
-    return `⚠️ Self-fix #${s.id} made me fail to start ${s.starts - 1} times, so I went back to the version before it (an "undo" commit, nothing lost). Its copy is kept in ${devDir(s.id)} for a look. Try again with */dev*${item?.request ? ` “${(item.title || item.request).slice(0, 60)}”` : ""}.`;
+    for (const i of ids) saveDevItem({ id: i, state: "rolled back" });
+    const item = devItem(ids[0]);
+    return `⚠️ Self-fix ${names} made me fail to start ${s.starts - 1} times, so I went back to the version before ${one ? "it" : "them"} (an "undo" commit, nothing lost). ${one ? "Its copy is" : "Their copies are"} kept in ${DEV_ROOT} for a look. Try again with */dev*${one && item?.request ? ` “${(item.title || item.request).slice(0, 60)}”` : ""}.`;
   }
-  saveDevItem({ id: s.id, state: "live" });
-  await removeWorktree(s.id, { keepBranch: false }).catch(() => {});
-  return `✅ Self-fix #${s.id} is live and I'm back.${item?.fix ? `\n${item.fix}` : ""}`;
+  const fixes = [];
+  for (const i of ids) {
+    saveDevItem({ id: i, state: "live" });
+    await removeWorktree(i, { keepBranch: false }).catch(() => {});
+    const item = devItem(i);
+    if (item?.fix) fixes.push(`${one ? "" : `#${i}: `}${item.fix}`);
+  }
+  return `✅ Self-fix ${names} ${one ? "is" : "are"} live and I'm back.${fixes.length ? `\n${fixes.join("\n")}` : ""}`;
 }
 
 // "drop N": throw a self-fix away (its copy and branch). Never touches what's live.
@@ -222,7 +243,7 @@ export const stateIcon = (s) => STATE_ICON[s] || "•";
 // /dev with nothing after it: the self-fixes, newest first.
 export function describeDev(items = loadDev().items, n = 8) {
   const head = `🔧 *Pip's self-fixes* · ${lessonCount()} lesson${lessonCount() === 1 ? "" : "s"} learned so far`;
-  if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first, and again before it goes live).`;
+  if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first; once it's fixed and my checks pass, it goes live by itself).`;
   const rows = [...items].reverse().slice(0, n).map((d) => {
     const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply *#${d.job} …*` : "";
     return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.title || d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
