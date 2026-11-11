@@ -11,11 +11,15 @@ import * as usage from "./usage.js";
 import { noteExit } from "./uptime.js";
 import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
 import * as graph from "./graph.js";
+import { commandMenu, suggestCommand } from "./command-list.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
-const VIEWS = ["chat", "tasks", "drafts", "apps", "graph", "search", "files", "log"];
-const LABEL = { chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", log: "Log" };
+// Inbox and Today sit to the left of Chat (Shift+Tab from Chat): the two "what's going on" tabs.
+const VIEWS = ["inbox", "today", "chat", "tasks", "drafts", "apps", "graph", "search", "files", "log"];
+const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", log: "Log" };
+// Tabs where ↑↓ pick a row and Enter acts on it (when the input is empty).
+const PICKABLE = new Set(["inbox", "tasks", "drafts"]);
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 const TIPS = [
@@ -165,12 +169,19 @@ export function taskGroup(t, now = new Date()) {
 const GROUPS = ["Overdue", "Today", "Tomorrow", "This week", "Later", "No date"];
 const GROUP_COLOR = { Overdue: "#ef4444", Today: "#f59e0b", Tomorrow: TEAL };
 
-function taskLines(data, width) {
+// Open tasks in the order the Tasks tab shows them (by group, then by time): what ↑↓ move through.
+export function taskOrder(tasks, now = new Date()) {
+  const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
+  const open = tasks.filter((t) => !t.done).sort((a, b) => key(a) - key(b) || a.id - b.id);
+  return GROUPS.flatMap((g) => open.filter((t) => taskGroup(t, now) === g));
+}
+
+function taskLines(data, width, selId = null) {
   const now = new Date();
   const open = data.tasks.filter((t) => !t.done);
   const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
   open.sort((a, b) => key(a) - key(b) || a.id - b.id);
-  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (/done N · /del N · /week · or just tell Pip)`, { dim: true })];
+  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (↑↓ pick · Enter = done · /undo · /del N · or just tell Pip)`, { dim: true })];
   // Today's progress: tasks due today, and how many are done (a little bar to fill up).
   const today = store.formatLocal(now, false);
   const dueToday = data.tasks.filter((t) => String(t.due || "").startsWith(today));
@@ -190,12 +201,14 @@ function taskLines(data, width) {
       // The reminder's time only, when it's on the same day as the task.
       const sameDay = t.remind_at && t.due && t.remind_at.slice(0, 10) === t.due.slice(0, 10);
       const remind = `${t.remind_at ? `  ⏰ ${sameDay ? t.remind_at.slice(11, 16) : friendly(t.remind_at, now)}` : ""}${t.repeat ? `  ↻ ${t.repeat}` : ""}`;
-      out.push({ parts: [
-        { text: "● ", color: PRI[t.priority] || PRI.normal },
+      const sel = t.id === selId;
+      out.push({ sel, parts: [
+        { text: sel ? "▶ " : "● ", color: sel ? TEAL : PRI[t.priority] || PRI.normal, bold: sel },
         { text: `#${t.id} `, dim: true },
-        { text: t.title, bold: true },
+        { text: t.title, bold: true, color: sel ? TEAL : undefined },
         { text: due, color: GROUP_COLOR[g], dim: !GROUP_COLOR[g] },
         { text: remind, dim: true },
+        { text: sel ? "   ↵ done" : "", color: TEAL },
       ] });
       if (t.notes) out.push(...block(t.notes, width, { dim: true }, "     "));
     }
@@ -208,12 +221,16 @@ function taskLines(data, width) {
   return out;
 }
 
-function draftLines(data, width) {
-  const pending = data.drafts.filter((d) => d.status === "pending").reverse();
-  const out = [L("Nothing is sent to anyone until you type /send N and press y.", { color: TEAL }), L("")];
+// Drafts waiting for your yes, newest first: what ↑↓ move through on the Drafts tab.
+export const draftOrder = (drafts) => drafts.filter((d) => d.status === "pending").reverse();
+
+function draftLines(data, width, selId = null) {
+  const pending = draftOrder(data.drafts);
+  const out = [L("Nothing is sent to anyone until you say so and press y.  (↑↓ pick · Enter = send, asks y/n · /discard N)", { color: TEAL }), L("")];
   if (!pending.length) out.push(L("No drafts. Try: tell Sam I'll be 10 minutes late", { dim: true }));
   for (const d of pending) {
-    out.push({ parts: [{ text: `#${d.id} `, dim: true }, { text: `→ ${d.toName}`, bold: true }, { text: `  written ${friendly(d.created)}`, dim: true }] });
+    const sel = d.id === selId;
+    out.push({ sel, parts: [{ text: sel ? "▶ " : "", color: TEAL, bold: true }, { text: `#${d.id} `, dim: true }, { text: `→ ${d.toName}`, bold: true, color: sel ? TEAL : undefined }, { text: `  written ${friendly(d.created)}`, dim: true }, { text: sel ? "   ↵ send (asks y/n)" : "", color: TEAL }] });
     out.push(...block(`“${d.text}”`, width, {}, "   "));
     out.push(L(`   /send ${d.id}   /discard ${d.id}`, { dim: true }), L(""));
   }
@@ -226,6 +243,117 @@ function draftLines(data, width) {
       const tick = d.status === "sent" ? (d.delivered ? ` ✓✓ delivered ${friendly(d.delivered)}` : " ✓") : "";
       out.push({ parts: [{ text: `  ${d.status}`, color, dim: !color }, { text: tick, color: TEAL }, { text: `  #${d.id} → ${d.toName}: ${d.text}`, dim: true }] });
     }
+  }
+  return out;
+}
+
+// "in 25 min", "in 3 h", "in 2 days" (for the next reminder).
+function inTime(d, now = new Date()) {
+  const min = Math.round((d - now) / 60000);
+  if (min < 1) return "now";
+  if (min < 90) return `in ${min} min`;
+  if (min < 36 * 60) return `in ${Math.round(min / 60)} h`;
+  return `in ${Math.round(min / 1440)} days`;
+}
+const clipTo = (s, n) => {
+  const t = String(s || "").replace(/\s+/g, " ").trim();
+  return [...t].length > n ? [...t].slice(0, n - 1).join("") + "…" : t;
+};
+
+// The Today tab: everything that needs you, on one screen. Built only from what's already on this PC (tasks, drafts,
+// applications, the question Pip is waiting on, jobs, and which chats have new messages). No AI.
+export function todayLines(data, width, now = new Date(), jobs = []) {
+  const out = [L(now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), { bold: true, color: TEAL })];
+  let things = 0;
+  const section = (title, color) => out.push(L(""), L(title, { bold: true, color, dim: !color }));
+  const open = taskOrder(data.tasks, now);
+  const taskRow = (t, color) => ({ parts: [
+    { text: "  ● ", color: PRI[t.priority] || PRI.normal },
+    { text: `#${t.id} `, dim: true },
+    { text: t.title, bold: true },
+    { text: t.due ? `  ${friendly(t.due, now)}` : "", color, dim: !color },
+    { text: t.remind_at && !t.reminded ? `  ⏰ ${t.remind_at.slice(11, 16)}` : "", dim: true },
+  ] });
+
+  if (data.waiting) {
+    things++;
+    section("❓ Pip is waiting for your answer", "#fbbf24");
+    out.push(...block(plain(data.waiting.question).replace(/\s*\(waiting for yes\/no\)\s*$/, ""), width, {}, "  "));
+  }
+  if (jobs.length) {
+    things++;
+    section(`🛠️ Working on the laptop (${jobs.length})`, "#fbbf24");
+    for (const j of jobs) out.push(L(`  #${j.id} ${j.progress || j.state}`, {}));
+  }
+  const overdue = open.filter((t) => taskGroup(t, now) === "Overdue");
+  if (overdue.length) {
+    things++;
+    section(`Overdue (${overdue.length})`, GROUP_COLOR.Overdue);
+    overdue.slice(0, 4).forEach((t) => out.push(taskRow(t, GROUP_COLOR.Overdue)));
+    if (overdue.length > 4) out.push(L(`  …and ${overdue.length - 4} more on the Tasks tab`, { dim: true }));
+  }
+  const today = open.filter((t) => taskGroup(t, now) === "Today");
+  if (today.length) {
+    things++;
+    section(`Today (${today.length})`, GROUP_COLOR.Today);
+    today.slice(0, 6).forEach((t) => out.push(taskRow(t, GROUP_COLOR.Today)));
+    if (today.length > 6) out.push(L(`  …and ${today.length - 6} more on the Tasks tab`, { dim: true }));
+  }
+  const next = open
+    .filter((t) => t.remind_at && !t.reminded && store.parseLocal(t.remind_at) > now)
+    .sort((a, b) => store.parseLocal(a.remind_at) - store.parseLocal(b.remind_at))[0];
+  if (next) {
+    out.push(L(""), { parts: [{ text: "⏰ Next reminder: ", bold: true }, { text: next.title }, { text: `  ${inTime(store.parseLocal(next.remind_at), now)} (${friendly(next.remind_at, now)})`, dim: true }] });
+  }
+  const drafts = draftOrder(data.drafts);
+  if (drafts.length) {
+    things++;
+    section(`📝 Drafts waiting for your yes (${drafts.length})`, "#fbbf24");
+    for (const d of drafts.slice(0, 3)) out.push({ parts: [{ text: `  #${d.id} `, dim: true }, { text: `→ ${d.toName}: `, bold: true }, { text: `“${clipTo(d.text, Math.max(20, width - 24 - strWidth(d.toName)))}”` }] });
+  }
+  const inbox = data.inbox || [];
+  if (inbox.length) {
+    things++;
+    section(`💬 New on WhatsApp (${inbox.length} chat${inbox.length === 1 ? "" : "s"})`, "#60a5fa");
+    out.push(L(`  ${clipTo(inbox.slice(0, 5).map((x) => `${x.chat.name} (${x.count})`).join(" · "), width - 4)}`, {}));
+    out.push(L("  Shift+Tab → Inbox to read them", { dim: true }));
+  }
+  const soon = (data.apps || [])
+    .filter((a) => ["interview", "test"].includes(a.status) && a.when && store.parseLocal(a.when) > now)
+    .sort((a, b) => store.parseLocal(a.when) - store.parseLocal(b.when));
+  if (soon.length) {
+    things++;
+    section("💼 Coming up", "#f59e0b");
+    for (const a of soon.slice(0, 3)) out.push({ parts: [{ text: `  ${a.status === "interview" ? "🎤" : "📝"} ` }, { text: a.company, bold: true }, { text: ` ${a.status}`, dim: true }, { text: `  ${friendly(a.when, now)}`, color: "#f59e0b" }] });
+  }
+  const tomorrow = open.filter((t) => taskGroup(t, now) === "Tomorrow");
+  if (tomorrow.length) {
+    section(`Tomorrow (${tomorrow.length})`, GROUP_COLOR.Tomorrow);
+    out.push(L(`  ${clipTo(tomorrow.map((t) => t.title).join(" · "), width - 4)}`, { dim: true }));
+  }
+  if (data.outbox) out.push(L(""), L(`📮 ${data.outbox} message${data.outbox === 1 ? "" : "s"} from Pip waiting for WhatsApp to come back`, { color: "#f59e0b" }));
+  if (!things) out.push(L(""), L("All clear: nothing due, nothing waiting for you. 🎉", { color: TEAL }));
+  return out;
+}
+
+// The Inbox tab: chats where other people wrote in the last day, newest first, with the latest line of each. Read
+// from the search index on this PC: nothing is marked as read on WhatsApp, and none of it goes to the AI.
+export function inboxLines(items, width, selId = null, connected = true) {
+  const out = [L("New from other people, last 24 hours. Reading here never marks them as read.", { dim: true })];
+  if (!connected) out.push(L("WhatsApp isn't connected right now, so this is what I saw earlier.", { color: "#f59e0b" }));
+  if (!items.length) return [...out, L(""), L("Nothing new. 🎉", { color: TEAL })];
+  for (const x of items) {
+    const sel = x.chat.id === selId;
+    const last = x.last;
+    const body = last.hasMedia ? `📎 ${last.filename || last.type}${last.body ? ` — ${last.body}` : ""}` : last.body;
+    const who = x.chat.isGroup ? `${last.from}: ` : "";
+    out.push(L(""), { sel, parts: [
+      { text: sel ? "▶ " : "  ", color: TEAL, bold: true },
+      { text: x.chat.name, bold: true, color: sel ? TEAL : "#60a5fa" },
+      { text: `  ${x.count} new · ${hhmm(last.ts * 1000)}`, dim: true },
+      { text: sel ? "   ↵ open" : "", color: TEAL },
+    ] });
+    out.push(L(`    ${clipTo(who + body, Math.max(20, width - 6))}`, { color: "#d1d5db" }));
   }
   return out;
 }
@@ -408,6 +536,10 @@ export function App() {
   const dataRef = useRef(null);
   const typingRef = useRef(0);
   const ctrlCRef = useRef(0); // first Ctrl+C press (quit needs two)
+  const [picked, setPicked] = useState({}); // the row ↑↓ chose on each pickable tab: { tasks: id, drafts: id, inbox: chatId }
+  const followRef = useRef(false); // keep the picked row in sight (until you scroll with PgUp/PgDn)
+  const shownScrollRef = useRef(0); // where the view is really scrolled to right now
+  const undoRef = useRef(null); // the task you last finished with Enter (for /undo)
 
   const reload = () => {
     const state = store.loadState();
@@ -422,6 +554,7 @@ export function App() {
       topic: state.topic || null, // the topic you're in (src/topics.js); null = the main conversation
       scene: state.scene || "auto", // Pip's background (src/scene.js): auto follows the clock; /scene to change
       graph: safeGraph(), // the knowledge graph (src/graph.js), rebuilt with the rest (reads are cached)
+      inbox: index.recentActivity(Math.floor(Date.now() / 1000) - 24 * 3600, 12), // chats with new messages (local index)
     };
   };
   if (!dataRef.current) reload();
@@ -589,12 +722,24 @@ export function App() {
       return pip.react(P, "happy", 2000, line);
     }
     if (lower === "/nap") return pip.react(P, "sleep", 6000, "zzz… (press any key)");
+    // /undo: the task you just finished with Enter on the Tasks tab is open again.
+    if (lower === "/undo") {
+      const t = undoRef.current;
+      if (!t) return note("Nothing to undo. (/undo brings back a task you finished with Enter on the Tasks tab.)");
+      store.setDone([t.id], false);
+      undoRef.current = null;
+      reload();
+      return note(`↩️ #${t.id} ${t.title} is open again.`);
+    }
     if (lower === "/help") {
       setView("chat");
       return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /pet · /quit");
     }
-    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph)$/);
-    if (viewCmd) return setView(viewCmd[1]);
+    const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph|today|inbox)$/);
+    if (viewCmd) {
+      setScroll(0);
+      return setView(viewCmd[1]);
+    }
     // The Graph tab: type a name to explore it (or "/know name" from any tab); "/know" alone shows the overview.
     if ((m = text.match(/^\/know(?:\s+(.+))?$/i)) && !/^learned$/i.test(m[1] || "")) {
       setView("graph");
@@ -658,7 +803,44 @@ export function App() {
       if (engineCmd && !showChat && view !== "chat") note(plain(reply).split("\n")[0]);
       return;
     }
-    note(`Unknown command ${text.split(" ")[0]}. Type /help.`);
+    // A typo ("/jbos"): the closest real command goes into the box, ready for Enter.
+    const word = text.split(" ")[0];
+    const typo = suggestCommand(word);
+    if (typo) setInput(typo + (text.includes(" ") ? text.slice(text.indexOf(" ")) : ""));
+    note(typo ? `No command ${word}. Did you mean ${typo}? It's in the box: press Enter.` : `Unknown command ${word}. Type / to see them all.`);
+  }
+
+  // The rows ↑↓ move through on the tab you're on, and what Enter does with the picked one.
+  function pickRows() {
+    const d = dataRef.current;
+    if (view === "tasks") return taskOrder(d.tasks).map((t) => ({ id: t.id, task: t }));
+    if (view === "drafts") return draftOrder(d.drafts).map((x) => ({ id: x.id, draft: x }));
+    if (view === "inbox") return (d.inbox || []).map((x) => ({ id: x.chat.id, chat: x.chat }));
+    return [];
+  }
+  async function act(row) {
+    if (row.task) {
+      // Finished: the next row is picked, and /undo brings this one back.
+      const rows = pickRows();
+      const at = rows.findIndex((r) => r.id === row.id);
+      store.setDone([row.id], true);
+      undoRef.current = { id: row.id, title: row.task.title };
+      setPicked((p) => ({ ...p, tasks: (rows[at + 1] || rows[at - 1])?.id ?? null }));
+      reload();
+      pip.react(P, "happy", 1500, "One down! ✔");
+      return note(`☑️ Done: #${row.id} ${row.task.title}   (/undo to bring it back)`);
+    }
+    if (row.draft) {
+      // The same path as typing /send N: you still get the y/n question before anything goes out.
+      await ask(`/send ${row.id}`, { confirmSend });
+      return reload();
+    }
+    if (row.chat) {
+      setView("chat");
+      setScroll(0);
+      await ask(`/chat ${row.chat.name}`, { confirmSend });
+      return reload();
+    }
   }
 
   useInput((ch, key) => {
@@ -683,6 +865,23 @@ export function App() {
       return;
     }
 
+    // Typing a command ("/dr"): Tab finishes it from the menu instead of switching tabs.
+    const menu = commandMenu(editRef.current.text);
+    if (key.tab && menu.length && !key.shift) return setInput(menu[0].cmd + (menu[0].arg ? " " : ""));
+    // On a pickable tab with an empty box: ↑↓ choose a row, Enter acts on it.
+    const rows = !editRef.current.text && PICKABLE.has(view) ? pickRows() : null;
+    if (rows && (key.upArrow || key.downArrow)) {
+      if (!rows.length) return;
+      const at = rows.findIndex((r) => r.id === picked[view]);
+      const to = at < 0 ? (key.downArrow ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + (key.downArrow ? 1 : -1)));
+      followRef.current = true;
+      return setPicked((p) => ({ ...p, [view]: rows[to].id }));
+    }
+    if (rows && key.return) {
+      const row = rows.find((r) => r.id === picked[view]);
+      if (!row) return note(rows.length ? "Pick a row with ↑↓ first, then Enter." : "Nothing here to pick.");
+      return void act(row).catch((e) => note(`Error: ${e.message}`));
+    }
     if (key.tab) {
       const i = VIEWS.indexOf(view);
       setView(VIEWS[(i + (key.shift ? VIEWS.length - 1 : 1)) % VIEWS.length]);
@@ -697,8 +896,13 @@ export function App() {
       return;
     }
     // PgUp stops at the top of the chat: it used to keep counting, so coming back down took just as many PgDn presses.
-    if (key.pageUp) return setScroll((s) => Math.min(maxScrollRef.current, s + 8));
-    if (key.pageDown) return setScroll((s) => Math.max(0, s - 8));
+    // Chat and Log start at the bottom (PgUp goes back in time); the other tabs start at the top (PgDn goes on).
+    if (key.pageUp || key.pageDown) {
+      const from = followRef.current ? shownScrollRef.current : Math.min(scroll, maxScrollRef.current);
+      followRef.current = false;
+      const dir = (key.pageUp ? 1 : -1) * (view === "chat" || view === "log" ? 1 : -1);
+      return setScroll(Math.max(0, Math.min(maxScrollRef.current, from + dir * 8)));
+    }
     if (key.upArrow) {
       if (!history.length) return;
       const pos = histPos < 0 ? history.length - 1 : Math.max(0, histPos - 1);
@@ -865,15 +1069,15 @@ export function App() {
 
   // Tabs
   const openApps = (data.apps || []).filter((a) => !["offer", "rejected"].includes(a.status)).length;
-  const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps };
+  const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps, inbox: (data.inbox || []).length };
   // Little icons on the tabs when there's room for them.
-  const ICON = { chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", log: "📜" };
-  const icons = cols >= 90;
+  const ICON = { inbox: "📥", today: "☀️", chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", log: "📜" };
+  const icons = cols >= 118;
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
     const active = v === view;
     const label = ` ${icons ? `${ICON[v]} ` : ""}${LABEL[v]}${badge[v] ? ` ${badge[v]}` : ""} `;
     return h(Text, { key: v, bold: active, color: active ? "#06201c" : v === "drafts" && badge.drafts ? "#fbbf24" : "#9ca3af", backgroundColor: active ? TEAL : undefined }, label + (i < VIEWS.length - 1 ? "" : ""));
-  }), h(Text, { dimColor: true }, "   Tab ⇥ to switch"));
+  }), h(Text, { dimColor: true }, cols >= 100 ? "   Tab ⇥ to switch" : ""));
 
   // Main content
   // Rows: stage + status + tabs + content + prompt (3) + footer, plus one spare row. Filling the very last row makes
@@ -887,12 +1091,20 @@ export function App() {
         h(Text, { dimColor: true }, String(w.type || "").startsWith("confirm_") ? "  · type yes or no" : "  · type your answer"),
         w.then?.length ? h(Text, { dimColor: true }, `  · ${w.then.length} more after this`) : null)
     : null;
-  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1 - (waitingRow ? 1 : 0));
+  // Typing a command: the matching ones, with a few words each, right above the box (Tab finishes the first).
+  const menu = confirm ? [] : commandMenu(edit.text);
+  const menuRows = menu.map((c, i) =>
+    h(Text, { key: "menu" + i, wrap: "truncate" },
+      h(Text, { color: i ? "#9ca3af" : TEAL, bold: !i }, (i ? "   " : " ⇥ ") + c.cmd.padEnd(12)),
+      h(Text, { dimColor: true }, " " + c.desc)));
+  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1 - (waitingRow ? 1 : 0) - menuRows.length);
   let lines;
   if (status.qr) lines = qrLines();
   else if (view === "chat") lines = chatLines(data, width, local, status.inflight);
-  else if (view === "tasks") lines = taskLines(data, width);
-  else if (view === "drafts") lines = draftLines(data, width);
+  else if (view === "today") lines = todayLines(data, width, new Date(), status.jobs || []);
+  else if (view === "inbox") lines = inboxLines(data.inbox || [], width, picked.inbox, status.whatsapp === "ready");
+  else if (view === "tasks") lines = taskLines(data, width, picked.tasks);
+  else if (view === "drafts") lines = draftLines(data, width, picked.drafts);
   else if (view === "apps") lines = appLines(data);
   else if (view === "graph") lines = graphLines(data, graphFocus);
   else if (view === "search") lines = resultLines(search, "Type words to search all your chats (stays on this PC).", width, false);
@@ -902,7 +1114,11 @@ export function App() {
   const anchorBottom = view === "chat" || view === "log";
   const maxScroll = Math.max(0, lines.length - contentH);
   maxScrollRef.current = maxScroll;
-  const s = Math.min(scroll, maxScroll);
+  let s = Math.min(scroll, maxScroll);
+  // Keep the picked row in sight while you move with ↑↓.
+  const selAt = followRef.current && !anchorBottom ? lines.findIndex((l) => l.sel) : -1;
+  if (selAt >= 0) s = Math.max(0, Math.min(maxScroll, selAt < s + 1 ? selAt - 2 : selAt > s + contentH - 3 ? selAt - contentH + 3 : s));
+  shownScrollRef.current = s;
   const visible = anchorBottom
     ? lines.slice(Math.max(0, lines.length - contentH - s), lines.length - s)
     : lines.slice(s, s + contentH);
@@ -913,7 +1129,9 @@ export function App() {
   const haikuMode = status.chatMode === "haiku";
   // The empty prompt shows a different idea every few seconds, so you find out what Pip can do.
   const tip = TIPS[Math.floor(Date.now() / 9000) % TIPS.length];
-  const placeholder = { search: "Search your chats…", files: "Find a file by name…", graph: "Type a name to explore (a person, company, course, project…)" }[view] ||
+  const placeholder = { search: "Search your chats…", files: "Find a file by name…", graph: "Type a name to explore (a person, company, course, project…)",
+    inbox: "↑↓ pick a chat, Enter opens it… or tell Pip: reply to Sam", tasks: "↑↓ pick a task, Enter marks it done… or tell Pip a new one",
+    drafts: "↑↓ pick a draft, Enter sends it (asks y/n)… or tell Pip: make it shorter" }[view] ||
     (haikuMode ? "Ask Claude Haiku anything… (/pip to go back)" : `Tell Pip what you need… try: ${tip}`);
   const promptBox = confirm
     ? h(Box, { borderStyle: "round", borderColor: "#fbbf24", paddingX: 1 },
@@ -926,10 +1144,12 @@ export function App() {
           ...promptParts(edit, placeholder, Math.max(10, cols - 8))));
 
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
-    flash ? ` ${flash}` : ` ↵ send · ⇥ views · /new fresh chat · /resume · ↑↓ history · PgUp/PgDn scroll · /pet · /quit`);
+    flash ? ` ${flash}`
+      : PICKABLE.has(view) ? ` ↑↓ pick · ↵ ${{ inbox: "open the chat", tasks: "mark done", drafts: "send (asks y/n)" }[view]} · ⇥ next tab · Esc chat · type / for commands`
+      : " ↵ send · ⇥ views (⇧⇥ Today, Inbox) · type / for commands · ↑↓ history · PgUp/PgDn scroll · /new · /quit");
 
   return h(Box, { flexDirection: "column", width: cols },
-    ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), promptBox, footer);
+    ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), ...menuRows, promptBox, footer);
 }
 
 export function runTui() {

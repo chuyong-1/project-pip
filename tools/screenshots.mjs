@@ -201,6 +201,38 @@ core.emit("update");
 await wait(900);
 await shoot("terminal-chat", app.lastFrame());
 
+// Today and Inbox (to the left of Chat), with made-up chats in the search index.
+{
+  const index = await import("../src/messages.js");
+  const sec = Math.floor(Date.now() / 1000);
+  const chats = [
+    [{ id: "study@g.us", name: "Study group", isGroup: true }, [["Priya", "deadline moved to friday!!", 4], ["Arjun", "who has the unit 3 notes?", 9]]],
+    [{ id: "mia@c.us", name: "Mia", isGroup: false }, [[null, "are we still on for saturday?", 38]]],
+    [{ id: "mom@c.us", name: "Mom", isGroup: false }, [[null, "call me when you're free ❤️", 95]]],
+  ];
+  let n = 0;
+  for (const [chat, msgs] of chats) {
+    index.rememberChat(chat);
+    for (const [who, body, minAgo] of msgs) index.add({ id: `demo${n++}`, body, t: sec - minAgo * 60, type: "chat", notifyName: who }, chat);
+  }
+  core.emit("update");
+  app.stdin.write("\x1b[Z"); // Shift+Tab: Today
+  await wait(600);
+  await shoot("terminal-today", app.lastFrame());
+  app.stdin.write("\x1b[Z"); // Inbox
+  await wait(300);
+  app.stdin.write("\x1b[B"); // pick the first chat
+  await wait(400);
+  await shoot("terminal-inbox", app.lastFrame());
+  app.stdin.write("\x1b"); // back to Chat
+  await wait(300);
+  for (const ch of "/s") app.stdin.write(ch); // the command menu
+  await wait(400);
+  await shoot("terminal-menu", app.lastFrame());
+  app.stdin.write("\x15");
+  await wait(200);
+}
+
 app.stdin.write("\t"); // Tasks
 await wait(500);
 await shoot("terminal-tasks", app.lastFrame());

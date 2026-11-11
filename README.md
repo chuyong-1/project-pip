@@ -40,6 +40,10 @@ other people's messages never reach the AI.
 
 <table>
   <tr>
+    <td width="50%"><img src="docs/img/terminal-today.png" alt="The Today tab"><p align="center"><sub><b>Today</b>: everything that needs you, on one screen</sub></p></td>
+    <td width="50%"><img src="docs/img/terminal-inbox.png" alt="The Inbox tab"><p align="center"><sub><b>Inbox</b>: chats with new messages; ↑↓ and Enter opens one (nothing is marked as read)</sub></p></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/img/terminal-tasks.png" alt="The Tasks view"><p align="center"><sub><b>Tasks</b>: grouped into overdue, today, tomorrow and this week, with friendly dates</sub></p></td>
     <td width="50%"><img src="docs/img/terminal-apps.png" alt="The Apps view"><p align="center"><sub><b>Apps</b>: your internship and job applications by status</sub></p></td>
   </tr>
@@ -179,8 +183,13 @@ only when a wrong guess would matter.
 | `/pet` · `/dance` · `/nap` | Play with Pip |
 | `/quit` (or Ctrl+C twice) | Stop Pip for real (it stays off until you start it) |
 
-In the app: **Tab** switches views (Chat, Tasks, Drafts, Search, Files, Log), **Esc** goes back to Chat, **↑/↓**
-recalls what you typed, **PgUp/PgDn** scrolls.
+In the app:
+- **Tab** switches tabs; **Shift+Tab** from Chat goes to **Today** (what needs you) and **Inbox** (chats with new
+  messages). **Esc** goes back to Chat. **PgUp/PgDn** scrolls.
+- **Type `/`** and a menu shows the matching commands with a few words each; **Tab** finishes the first one. A typo
+  like `/jbos` is fixed for you (`/jobs` goes into the box).
+- On **Tasks**, **Drafts** and **Inbox**, **↑/↓** pick a row and **Enter** acts on it: finish the task (`/undo` brings
+  it back), send the draft (you still get the y/n question), or open the chat. In Chat, ↑/↓ recall what you typed.
 
 </details>
 
