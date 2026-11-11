@@ -77,7 +77,11 @@ const mail = privateBlock('an email answer about "rahul"', "📧 Rahul wrote: SE
 assert.ok(!forAi(mail).includes("SECRET-EMAIL-BODY"));
 
 // 7. Laptop jobs: no connectors (Gmail) and no access to Pip's data or WhatsApp login.
-assert.match(fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8"), /"--strict-mcp-config", "--settings", JOB_SETTINGS/);
+// (Every Claude job gets JOB_SETTINGS unless it passes stricter ones: self-fixes add to it, see test/dev.test.js.)
+const laptopSrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
+assert.match(laptopSrc, /"--strict-mcp-config", "--settings", settings\]/);
+assert.match(laptopSrc, /function claudeRun\(\{[^}]*settings = JOB_SETTINGS \}\)/);
+assert.equal((laptopSrc.match(/settings: (?!DEV_SETTINGS)\w+/g) || []).length, 0, "only self-fixes pass their own settings");
 const deny = JSON.parse(JOB_SETTINGS).permissions.deny;
 assert.ok(deny.some((r) => /^Read\(\/\/c\/Users\/.*my personal\/data\/\*\*\)$/.test(r)), "jobs can't read Pip's data");
 assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the WhatsApp login");

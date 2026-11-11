@@ -13,6 +13,7 @@ import * as index from "./messages.js";
 import { fetchFile } from "./files.js";
 import { getPick, usedNote } from "./picks.js";
 import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./study.js";
+import * as dev from "./dev.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -20,9 +21,10 @@ import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./
 
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
-export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery } = {}) {
+export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery, dev: d } = {}) {
   const upd = updateEvery ?? project?.updateEvery;
   const updates = upd ? `, updates every ${upd} min` : "";
+  if (action === "dev") return `Work on my own code: “${String(target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; nothing goes live until you say ship)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
   const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
@@ -56,7 +58,7 @@ const jobSummary = (text) =>
     .slice(0, 400);
 
 export function jobsChanged() {
-  status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started, progress: j.progress?.line?.() || null }));
+  status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started, progress: j.progress?.line?.() || null, dev: j.dev?.id || null }));
   status.jobsRunning = jobs.size;
   changed();
 }
@@ -107,11 +109,11 @@ export function announce(text, label) {
 
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null } = {}) {
   if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already working, which is the most at once. Wait for one to finish, or */stop N* one (see */jobs*). Opening things, screenshots and everything else still work meanwhile.`;
-  // Project jobs bring their model already chosen (laptop.projectModel); other jobs pick theirs here.
-  const m = project ? { planner: null, builder } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  // Project jobs and self-fixes bring their model already chosen; other jobs pick theirs here.
+  const m = project ? { planner: null, builder } : d ? { planner: null, builder: d.model } : laptop.chooseModels(task, { planner, builder });
+  const job = { id: ++jobSeq, task, project, study, dev: d, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -137,7 +139,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       if (job.question) {
         // Waiting for you: keep everything needed to carry on ("#N your answer").
         store.recordJob({ id: job.id, task: task.slice(0, 300), state: "waiting for your answer", question: job.question, result: jobSummary(result),
-          resume: { task: task.slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome } });
+          resume: { task: task.slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome, ...(job.dev ? { dev: job.dev.id } : {}) } });
       } else {
         // A status answer comes from the project's own session: it goes to your chat, but not into Pip's prompts.
       const kept = job.project?.mode === "status" ? `Sent the owner where ${job.project.name} stands.` : jobSummary(result);
@@ -160,6 +162,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
     } catch (e) {
       log(`Job #${job.id} failed:`, e?.stack || e);
       store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.cancelled ? "stopped" : "failed", result: job.cancelled ? "" : String(e.message).slice(0, 200) });
+      if (job.dev) dev.saveDevItem({ id: job.dev.id, state: "failed", issue: job.cancelled ? "Stopped by you." : String(e.message).slice(0, 300) });
       announce(`⚠️ Job #${job.id} ${job.cancelled ? "was stopped" : `failed: ${e.message}`}.`, `job #${job.id}`);
     } finally {
       clearInterval(job.updateTimer);
@@ -167,6 +170,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       jobsChanged();
     }
   })();
+  if (d) return `🔧 *Self-fix #${d.id} started* (${laptop.modelLabel(job.builder)}, job #${job.id}). I'm working in a separate copy of my code, so I keep running normally meanwhile. I'll tell you what was wrong and how I fixed it, and ask before anything goes live.\n*/dev* to check · */stop ${job.id}* to cancel`;
   const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)} is on it`;
   const others = jobs.size > 1 ? ` ${jobs.size} jobs are working side by side now.` : "";
   const updates = job.updateEvery ? ` I'll send an update every ${job.updateEvery} min.` : "";
@@ -197,9 +201,50 @@ export function continueJob(id, answer) {
   if (!waiting) return `⚠️ Job #${id} isn't waiting for an answer.`;
   store.recordJob({ ...waiting, state: "continued", resume: undefined });
   const r = waiting.resume;
+  if (r.dev) return continueDev(r.dev, answer);
   const task = continuationTask(waiting, answer);
   return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome });
 }
+
+// ---- Pip working on its own code (self-fixes; src/dev.js, CLAUDE.md 2e) ----
+// "/dev <what to fix or add>", or "fix … in pip" (the projects skill, below): after your yes, a job works on a
+// separate copy of Pip's code, then Pip runs the checks and tells you what was wrong and how it fixed it.
+// Nothing goes live until you type "ship N". Claude Code (Sonnet) does it, or the model you name ("use opus");
+// Codex Sol when Claude is out of usage.
+const NAMED_MODEL = /\b(?:use|with|using)\s+(opus|sonnet|haiku|sol|terra|astra|codex)\b/i;
+export function devModel(text) {
+  const m = String(text || "").match(NAMED_MODEL);
+  const named = m ? (m[1].toLowerCase() === "codex" ? "sol" : m[1].toLowerCase()) : null;
+  if (named && laptop.isCodex(named) && !laptop.findCodex()) return "sonnet";
+  if (named) return named;
+  return laptop.claudeOutOfUsage() && laptop.findCodex() ? "sol" : "sonnet";
+}
+
+export function devAction(request, { confirmSend, model = null } = {}) {
+  const text = String(request || "").trim();
+  if (!text) return dev.describeDev();
+  const id = Math.max(0, ...dev.loadDev().items.map((d) => Number(d.id) || 0)) + 1;
+  const d = { id, request: text.slice(0, 1500), model: laptop.MODELS.includes(model) ? model : devModel(text) };
+  return laptopAction("dev", d.request, { confirmSend, dev: d });
+}
+
+// "/dev #N <answer or what to change>": carry on with self-fix N in its own copy (only the copy changes, so no
+// yes is needed; going live still needs "ship N"). Also how "#job answer" continues a self-fix that asked something.
+export function continueDev(id, answer) {
+  const item = dev.devItem(id);
+  if (!item) return `⚠️ There's no self-fix #${id}. */dev* lists them.`;
+  if (["working", "shipping", "live", "dropped", "rolled back"].includes(item.state)) return `⚠️ Self-fix #${id} is ${item.state}, so it can't carry on. Start a new one with */dev …*.`;
+  if (!fs.existsSync(dev.devDir(id))) return `⚠️ The copy for self-fix #${id} is gone. Start again with */dev …*.`;
+  const earlier = [item.question && `It asked: ${item.question}`, item.issue && `Issue: ${item.issue}`, item.fix && `Fix so far: ${item.fix}`, item.tests && `Checks: ${item.tests}`].filter(Boolean).join("\n");
+  return startJob(`Self-fix #${id}: ${item.request}`, { dev: { id: item.id, request: item.request, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });
+}
+
+export async function shipDev(id, { anyway = false } = {}) {
+  const r = await dev.ship(id, { anyway });
+  log(`Self-fix #${id} ship: ${r.text.split("\n")[0]}`);
+  return r.text;
+}
+export const dropDev = (id) => dev.drop(id);
 
 // ---- your coding projects, from WhatsApp (remote control for Claude Code and Codex) ----
 // status: read-only, runs straight away (it changes nothing; its answer goes to your chat, not into Pip's prompts).
@@ -243,7 +288,8 @@ export async function projectAction(p, { confirmSend } = {}) {
   // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
   // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
   if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
-  if (best.own) return "🔒 I can check on my own project, but I don't change my own code from WhatsApp. Do that on the laptop.";
+  // My own code: a self-fix (in a separate copy, checked, and live only after "ship N").
+  if (best.own) return project.instruction ? devAction(project.instruction, { confirmSend, model: p.model }) : `What should I fix or add in myself? For example: “/dev the /week list skips Sundays”.`;
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
   return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });
 }
@@ -340,6 +386,9 @@ export async function runLaptop(action, target, opts = {}) {
         return startJob(target, opts); // runs in the background; Pip messages you when done
       case "project": // continue or start a project (after your yes): opts.project says which and how
         return startJob(target, { builder: opts.builder, project: opts.project, updateEvery: opts.updateEvery });
+      case "dev": // a self-fix (after your yes): opts.dev = { id, request, model }
+        if (!opts.dev) return "⚠️ I lost track of which self-fix that was. Ask again with */dev …*.";
+        return startJob(`Self-fix #${opts.dev.id}: ${opts.dev.request}`, { dev: opts.dev });
       default:
         return `⚠️ I don't know how to “${action}” on the laptop.`;
     }
@@ -372,7 +421,7 @@ async function studyFor(asked) {
   return { ...r, study: { ...r.study, copy } };
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false, updateEvery = null } = {}) {
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false, updateEvery = null, dev: d = null } = {}) {
   let study = null;
   let studyLabel = null;
   if (action === "task" && isStudyRequest(target)) {
@@ -381,7 +430,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     study = r.study;
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
-  const opts = { planner, builder, chrome, project, screenshot, study, updateEvery };
+  const opts = { planner, builder, chrome, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}) };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -393,7 +442,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
   const prev = store.pendingOfType("confirm_laptop");
-  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, updateEvery, label }];
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, updateEvery, label, ...(d ? { dev: d } : {}) }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   const prompt = items.length > 1
     ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`

@@ -11,6 +11,7 @@ import { findClaude } from "./claude-cli.js";
 import { record } from "./usage.js";
 import { tracker, describeCommand, firstSentence, checkClaims, reportsProblem } from "./job-progress.js";
 import { topFolder } from "./projects.js";
+import * as dev from "./dev.js";
 
 const HOME = os.homedir();
 
@@ -377,7 +378,7 @@ function claudeStep(block, onEvent) {
 // cwd: the folder to work in (a project's own folder for project jobs). resume: continue from a copy of that Claude
 // Code session (--fork-session: the original is never changed). persist: keep the copy as a session you can open in
 // the app (continuing work) or not (a quick status check).
-function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false }) {
+function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false, settings = JOB_SETTINGS }) {
   const exe = findClaude();
   if (!exe) throw new Error("Claude Code isn't installed");
   const env = { ...process.env };
@@ -385,7 +386,7 @@ function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent
   // stream-json: each step arrives as it happens (for live progress); the last line is the same result as before.
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model, "--effort", "medium",
     ...(persist ? [] : ["--no-session-persistence"]), ...(resume ? ["--resume", resume, "--fork-session"] : []),
-    "--max-budget-usd", String(budgetUsd), "--strict-mcp-config", "--settings", JOB_SETTINGS];
+    "--max-budget-usd", String(budgetUsd), "--strict-mcp-config", "--settings", settings];
   if (readOnly) args.push("--tools", "Read,Glob,Grep"); // planning: look, don't touch
   else args.push("--permission-mode", "auto");
   return new Promise((resolve, reject) => {
@@ -435,10 +436,48 @@ function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent
         cost: Number(result.total_cost_usd) || 0,
         denied: result.permission_denials?.length || 0,
         error: result.is_error ? result.subtype || "error" : null,
+        session: result.session_id || null,
       });
     });
     child.stdin.end(prompt);
   });
+}
+
+// ---- Codex when Claude is out of usage (owner's request, 2026-11-12: "whenever claude is out of tokens use codex
+// for all of the work") ----
+// A Claude job that hits the plan's usage limit is done again by Codex Sol, from the start, with the same task and
+// seals (Codex can't open a Claude session, so it works from the files). For the next 30 minutes new Claude jobs go
+// straight to Codex instead of hitting the limit again; any Claude run that works clears that.
+// Only usage limits switch: a time limit, the spending cap or a crash are reported as they are.
+export const OUT_OF_USAGE = /usage limit|hit your (?:usage |session |weekly )?limit|(?:5-hour|five-hour|weekly|session|opus|sonnet) limit|out of (?:extra )?usage|rate[ _-]?limit|quota|credit balance|too many requests|\b429\b/i;
+let claudeLimitedUntil = 0;
+export const claudeOutOfUsage = (now = Date.now()) => now < claudeLimitedUntil;
+export const __setClaudeLimited = (until) => (claudeLimitedUntil = until); // tests
+export const outOfUsage = (text) => OUT_OF_USAGE.test(String(text || "")) && !/time limit reached/i.test(String(text || ""));
+
+// opts as for claudeRun. Resolves like claudeRun, plus { engine: "claude" | "codex", switched }.
+// onSwitch() is called when Codex takes over (to tell the owner).
+export async function claudeOrCodex(opts, { onSwitch = () => {}, run = claudeRun, codex = codexRun, hasCodex = () => Boolean(findCodex()) } = {}) {
+  const viaCodex = async () => {
+    onSwitch();
+    const r = await codex({ ...opts, model: "sol", resume: null, persist: false });
+    return { ...r, engine: "codex", switched: true };
+  };
+  if (claudeOutOfUsage() && hasCodex()) return viaCodex();
+  let r;
+  try {
+    r = await run(opts);
+  } catch (e) {
+    if (!outOfUsage(e?.message) || opts.job?.cancelled || !hasCodex()) throw e;
+    claudeLimitedUntil = Date.now() + 30 * 60_000;
+    return viaCodex();
+  }
+  if (r.error && outOfUsage(`${r.text} ${r.error}`) && !opts.job?.cancelled && hasCodex()) {
+    claudeLimitedUntil = Date.now() + 30 * 60_000;
+    return viaCodex();
+  }
+  if (!r.error) claudeLimitedUntil = 0;
+  return { ...r, engine: "claude", switched: false };
 }
 
 // ---- Codex runs ----
@@ -659,13 +698,15 @@ Owner's instruction: ${pj.instruction}`;
   const timeoutMs = (status ? 10 : 30) * 60_000;
   const b = isCodex(model)
     ? await codexRun({ ...opts, timeoutMs })
-    : await claudeRun({ ...opts, timeoutMs, budgetUsd: status ? 0.5 : Number(process.env.LAPTOP_BUILD_BUDGET_USD) || 3 });
+    : await claudeOrCodex({ ...opts, timeoutMs, budgetUsd: status ? 0.5 : Number(process.env.LAPTOP_BUILD_BUDGET_USD) || 3 },
+      { onSwitch: () => onUpdate(switchNote(job)) });
   let summary = b.text || "(no summary)";
   const q = summary.match(/^\s*QUESTION:\s*(.+)$/im);
   job.question = q ? q[1].trim().slice(0, 400) : null;
   summary = summary.replace(/^\s*QUESTION:.*$/gim, "").replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
-  const bill = isCodex(model) ? "on your ChatGPT plan" : `cost ≈ ${money(b.cost)}`;
-  const who = `${modelLabel(model)}${canResume ? `, from its ${pj.engine === "codex" ? "Codex" : "Claude Code"} session` : ""}`;
+  const viaCodex = isCodex(model) || b.switched;
+  const bill = viaCodex ? "on your ChatGPT plan" : `cost ≈ ${money(b.cost)}`;
+  const who = b.switched ? "Codex Sol, because Claude was out of usage" : `${modelLabel(model)}${canResume ? `, from its ${pj.engine === "codex" ? "Codex" : "Claude Code"} session` : ""}`;
   if (status) {
     const note = !canResume && pj.sessionId ? `\n_(Read from the project's files${pj.size > BIG_SESSION ? ": its session is too long to reopen for a quick check" : ""}.)_` : "";
     return `💻 *${pj.name}* — where it stands (${who}):\n${clipText(summary, 3000)}${note}\n_${bill}_`;
@@ -689,7 +730,134 @@ Owner's instruction: ${pj.instruction}`;
   return `🛠️ *${pj.name}*: job #${job.id} ${!check.ok ? "finished, but something's missing" : reportsProblem(summary) ? "finished, but it hit a problem" : "done"} (${who}) · ${progress.minutes()} min:\n${clipText(summary, 3000)}${check.text ? `\n${check.text}` : ""}${gh}\n📁 ${pj.cwd}\n_${bill}_`;
 }
 
+const switchNote = (job) => `🔁 Job #${job.id}: Claude is out of usage right now, so Codex Sol is doing it instead (on your ChatGPT plan).`;
+
+// ---- Pip working on its own code (self-fixes, src/dev.js; CLAUDE.md 2e) ----
+// job.dev = { id, request, model, dir?, session?, answer? }. The job works in a separate copy (git worktree) of Pip's
+// code and never in Pip's own folder: Claude Code's permission rules block editing that folder and any shell command
+// that names it, and Codex can only write inside its workspace (the copy). Pip's data, WhatsApp login and .env stay
+// sealed like for every job. Pip commits the work and runs the checks itself; nothing goes live until "ship N".
+const DEV_SETTINGS = JSON.stringify({
+  permissions: {
+    deny: [
+      ...JSON.parse(JOB_SETTINGS).permissions.deny,
+      `Edit(${claudePath(OWN_FOLDER)}/**)`, `Write(${claudePath(OWN_FOLDER)}/**)`,
+      "Bash(*my personal*)", "PowerShell(*my personal*)",
+      "Bash(git push*)", "Bash(*restart.flag*)", "PowerShell(*restart.flag*)",
+    ],
+  },
+});
+export const devSettings = () => DEV_SETTINGS;
+
+export function devPrompt({ request, dir, branch, notes, log, answer = null, earlier = null }) {
+  const again = answer
+    ? `\nThis continues your earlier work on the same request (the copy already has it). Your earlier question and the
+owner's answer:
+<earlier_job_report>${String(earlier || "").replace(/<\/?earlier_job_[a-z]+>/gi, "")}</earlier_job_report>
+The owner's answer (this is from the owner): “${answer}”\n`
+    : "";
+  return `You are improving Pip, the owner's personal WhatsApp assistant, because the owner asked for it in their own
+words (in their self-chat or Pip's terminal) and confirmed it with their yes.
+
+You are working in a SEPARATE COPY of Pip's code: ${dir} (git branch ${branch}). The live Pip runs from
+"${OWN_FOLDER}": never read or change anything there, and never restart Pip. Work only inside ${dir}.
+
+Before you change anything, read:
+1. CLAUDE.md — the owner's hard rules for this code. They apply in full. Don't loosen or remove any of them (the
+   WhatsApp guard, instructions only from the owner, the job seals, cheapest model…) unless the owner's request below
+   asks for exactly that in their own words.
+2. ${dev.NOTES.replace(/\\/g, "/")} — what earlier self-fixes learned. Follow those lessons.
+
+Latest changes (git log):
+${log || "(none)"}
+
+How to work:
+- Find the real cause first (read the code, reproduce it in a test if you can), then make the smallest change that
+  fixes it properly, written like the code around it (same style, comments and naming).
+- Add or update a test in test/ that would have caught it. A new test file must also be added to "test" in
+  package.json.
+- Run \`npm run lint\` and \`npm test\` and fix things until both pass. If you changed src/brain.js or a skill, also
+  run \`npm run evals\`. You can't run Pip itself here (no WhatsApp), and Pip's data/, .env and WhatsApp login are
+  sealed: don't try to reach them.
+- Don't commit, push or restart anything: Pip commits your work, runs the checks again, and asks the owner before
+  it goes live.
+- Teach your future self: add one entry at the top of the "## Lessons" list in ${dev.NOTES.replace(/\\/g, "/")}, in this form:
+  - **YYYY-MM-DD · <the request in a few words>** — Cause: … Fix: … Next time: … (2–4 lines)
+  Only a real, reusable lesson; if an existing lesson covers it, sharpen that one instead of adding a near-copy.
+- If you can't finish without the owner (a choice only they can make, or the request is unclear), stop and end
+  with one line: QUESTION: <one short question>.
+${ONLY_OWNER}
+${notes ? "" : "(The lessons file doesn't exist yet: create it with a short intro and a \"## Lessons\" heading.)\n"}${again}
+End your answer with exactly these three lines, in plain everyday words for a phone (no jargon, no code):
+ISSUE: <what was wrong or missing, 1–3 sentences>
+FIX: <what you changed and why, 1–4 sentences>
+TESTS: <what you ran and whether it passed>
+
+Owner's request: ${request}`;
+}
+
+async function runDevJob(job, onUpdate) {
+  const d = job.dev;
+  const dir = await dev.prepareWorktree(d.id);
+  const branch = dev.devBranch(d.id);
+  const progress = tracker(["working", "checking"], dir);
+  job.progress = progress;
+  const onEvent = (ev) => {
+    progress.add(ev);
+    job.onProgress?.(progress);
+  };
+  onEvent({ step: `made a separate copy of my code (${path.basename(dir)})` });
+  dev.saveDevItem({ id: d.id, request: d.request, state: "working", model: d.model, job: job.id, at: Date.now() });
+  const prompt = devPrompt({ request: d.request, dir, branch, notes: dev.readNotes(dir), log: await dev.recentLog(dir), answer: d.answer, earlier: d.earlier });
+  const opts = { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000 };
+  job.state = `fixing myself with ${modelLabel(d.model)}`;
+  let b;
+  if (isCodex(d.model)) b = { ...(await codexRun(opts)), engine: "codex" };
+  else {
+    b = await claudeOrCodex(
+      // Continuing after a question: the same Claude session, so it remembers what it did (it's small: one fix).
+      { ...opts, budgetUsd: Number(process.env.PIP_DEV_BUDGET_USD) || 5, settings: DEV_SETTINGS, persist: true, resume: d.answer && d.session ? d.session : null },
+      { onSwitch: () => onUpdate(switchNote(job)) },
+    );
+  }
+  const report = dev.parseReport(b.text);
+  const who = b.switched ? "Codex Sol, because Claude was out of usage" : modelLabel(b.engine === "codex" && !isCodex(d.model) ? "sol" : d.model);
+  const bill = b.engine === "codex" ? "on your ChatGPT plan" : `cost ≈ ${money(b.cost)}`;
+  const base = { id: d.id, engine: b.engine, session: b.engine === "claude" ? b.session : null };
+  if (report.question) {
+    job.question = report.question.slice(0, 400);
+    dev.saveDevItem({ ...base, state: "waiting for your answer", question: job.question, summary: report.summary });
+    return `❓ *Self-fix #${d.id} needs you* (${who}) · ${progress.minutes()} min:\n${clipText(report.summary || report.issue || "", 1200)}\n\n*${job.question}*\nReply */dev #${d.id} your answer* to continue, or */drop ${d.id}*.\n_${bill}_`;
+  }
+  // Pip checks it itself: commit what changed, then lint + tests (+ evals when the brain or a skill changed).
+  progress.next();
+  job.state = "checking the fix";
+  onEvent({ step: "running the tests" });
+  const { files, stat } = await dev.commitWork(dir, d.id, d.request);
+  if (!files.length) {
+    dev.saveDevItem({ ...base, state: b.error ? "failed" : "no changes", issue: report.issue, fix: report.fix, files: [] });
+    return `🔧 *Self-fix #${d.id}*: no code changed (${who}).\n${clipText(report.issue || report.summary || b.text || "", 1500)}${b.error ? `\n⚠️ It stopped early (${b.error}).` : ""}\n_${bill}_`;
+  }
+  const checks = await dev.runChecks(dir, files, { claudeOk: !claudeOutOfUsage() });
+  const state = checks.ok ? "ready to ship" : "tests failed";
+  dev.saveDevItem({ ...base, state, issue: report.issue, fix: report.fix, tests: checks.line, files, stat });
+  const shown = files.slice(0, 8).map((f) => `• ${f}`).join("\n") + (files.length > 8 ? `\n• …and ${files.length - 8} more` : "");
+  const failed = checks.ok ? "" : `\n\`\`\`\n${checks.steps.find((s) => !s.ok)?.tail.slice(0, 600) || ""}\n\`\`\``;
+  const next = checks.ok
+    ? `Reply *ship ${d.id}* to make it live (I restart when I'm idle), or *drop ${d.id}* to throw it away.`
+    : `It's not safe to ship. */dev #${d.id} <what to change>* to carry on, *drop ${d.id}* to throw it away.`;
+  return `🔧 *Self-fix #${d.id} ${checks.ok ? "is ready" : "failed its checks"}* (${who}) · ${progress.minutes()} min
+*What was wrong:* ${report.issue || "(it didn't say)"}
+*How I fixed it:* ${report.fix || clipText(report.summary || "(it didn't say)", 600)}
+*Changed:* ${stat || `${files.length} files`}
+${shown}
+*Checks:* ${checks.line}${failed}
+${next}
+_${bill}_`;
+}
+
 export async function runJob(job, onUpdate = () => {}) {
+  if (job.dev) return runDevJob(job, onUpdate);
   if (job.project) return runProjectJob(job, onUpdate);
   const { planner, builder } = chooseModels(job.task, job);
   const big = builder !== "haiku" || planner;
@@ -702,7 +870,10 @@ export async function runJob(job, onUpdate = () => {}) {
     job.onProgress?.(progress);
   };
   // Same job, either engine: Codex (ChatGPT plan, no dollar cap: the time limit bounds it) or Claude Code.
-  const runModel = (model, opts) => (isCodex(model) ? codexRun({ ...opts, model, onEvent }) : claudeRun({ ...opts, model, onEvent }));
+  // Claude out of usage: Codex Sol does that step instead (claudeOrCodex), and you're told once.
+  let toldSwitch = false;
+  const onSwitch = () => toldSwitch || ((toldSwitch = true), onUpdate(switchNote(job)));
+  const runModel = (model, opts) => (isCodex(model) ? codexRun({ ...opts, model, onEvent }) : claudeOrCodex({ ...opts, model, onEvent }, { onSwitch }));
   const blocker = isCodex(builder) ? "its sandbox blocks" : "Claude Code blocks";
   const OPEN_HOW = isCodex(builder)
     ? `- You can't open windows on the owner's screen yourself, and this job has no internet: use what's installed.
@@ -796,7 +967,7 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   // Codex names what to open; Pip opens it on your screen (checked paths only, see openRequested).
   let summary = b.text || "(no summary)";
   let opened = "";
-  if (isCodex(builder)) {
+  if (isCodex(builder) || b.switched) {
     const toOpen = openRequested(job.task, summary);
     for (const p of toOpen) openForOwner(p);
     summary = summary.replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
@@ -812,8 +983,8 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   const checked = check.text ? `\n${check.text}` : "";
   const denied = b.denied ? `\n_(${b.denied} step(s) were blocked by Claude Code's safety checks)_` : "";
   const failed = b.error ? `\n⚠️ It stopped early (${b.error === "error_max_budget_usd" ? `spending cap of ${money(buildBudget)} reached` : b.error}).` : "";
-  const who = planner ? ` (planned by ${modelLabel(planner)}, built by ${modelLabel(builder)})` : ` (${modelLabel(builder)})`;
-  const allCodex = isCodex(builder) && (!planner || isCodex(planner));
+  const who = b.switched ? " (Codex Sol, because Claude was out of usage)" : planner ? ` (planned by ${modelLabel(planner)}, built by ${modelLabel(builder)})` : ` (${modelLabel(builder)})`;
+  const allCodex = (isCodex(builder) || b.switched) && (!planner || isCodex(planner) || toldSwitch);
   const bill = allCodex ? "on your ChatGPT plan" : `cost ≈ ${money(cost)}${isCodex(builder) || isCodex(planner) ? " + ChatGPT plan" : ""}`;
   if (job.question) {
     return `❓ *Job #${job.id} needs you*${who} · ${progress.minutes()} min:\n${clipText(summary, 1500)}\n\n*${job.question}*\nReply *#${job.id} your answer* to continue, or */stop ${job.id}*.\n_${bill}_`;

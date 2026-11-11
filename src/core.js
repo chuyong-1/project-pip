@@ -14,6 +14,7 @@ import { groupTopic, inTopic } from "./topics.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, TOMORROW_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
 import { tellMe, replyWhere, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
+import { afterStart as afterShip } from "./dev.js";
 import { mediaName, saveFile } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
 import { runLaptop, interruptedJobs } from "./laptop-control.js";
@@ -269,6 +270,9 @@ export function start() {
       const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
       setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`, { keep: "job" }), 4000);
     }
+    // First start after "ship N" (a self-fix, src/dev.js): WhatsApp connecting proves the new version works, so say so
+    // (or that tools/ship-check.mjs had to undo it) and tidy up its copy.
+    setTimeout(() => afterShip().then((t) => t && tellMe(t, { keep: "job" })).catch((e) => log("Self-fix check after start failed:", e?.message || e)), 3500);
     if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
     setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);
     setInterval(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 24 * 3600_000);

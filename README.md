@@ -252,8 +252,27 @@ describe ("study planer" finds StudyPlanner).
 | "open pixelscrive in vs code" | Opens the whole project folder |
 | "start a new project called expense tracker, a web app for my spending, make a github repo" | **After your yes**: a folder (`~/Projects`), git, the first version, and a **private** GitHub repo |
 
-Pip never changes its own code from WhatsApp; it can only check its own status. GitHub needs a one-time
+Project jobs never change Pip's own code: that goes through self-fixes (below). GitHub needs a one-time
 `winget install GitHub.cli` and `gh auth login`.
+
+---
+
+## 🔧 Pip fixing itself
+
+Tell Pip what's wrong or what to add, on WhatsApp or in its terminal, and it works on its own code: in a separate
+copy, never the running Pip. It tells you what was wrong and how it fixed it, and goes live only when you say so.
+
+| Say | What happens |
+|---|---|
+| `/dev the /week list skips Sundays` · "fix the bug in pip where…" · "add a feature to pip: …" | **After your yes**, Claude Code (Sonnet; "use opus" for hard ones) works in a copy (`~/.pip-dev/dev-N`). Pip then runs lint, the tests (and the evals if the brain changed) itself, and sends you *what was wrong*, *how it fixed it*, the files and the checks |
+| `ship N` | Makes self-fix N live: Pip restarts when it's idle and tells you when it's back. If the new version can't start twice, it undoes the fix by itself (`tools/ship-check.mjs`) |
+| `drop N` | Throws self-fix N away; nothing of it went live |
+| `/dev #N <answer or change>` | Answers a self-fix that asked you something, or asks for more changes to it |
+| `/dev` · the **Dev** tab | Every self-fix with its state; the tab shows the running one live |
+
+Every self-fix reads `docs/SELF-FIX.md` first and adds what it learned, so it gets better each time (a lesson
+counts once you ship the fix that added it). If Claude is out of usage, Codex Sol takes over this and every other
+laptop job.
 
 ---
 

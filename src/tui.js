@@ -12,12 +12,13 @@ import { noteExit } from "./uptime.js";
 import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
 import * as graph from "./graph.js";
 import { commandMenu, suggestCommand } from "./command-list.js";
+import * as dev from "./dev.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
 // Inbox and Today sit to the left of Chat (Shift+Tab from Chat): the two "what's going on" tabs.
-const VIEWS = ["inbox", "today", "chat", "tasks", "drafts", "apps", "graph", "search", "files", "log"];
-const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", log: "Log" };
+const VIEWS = ["inbox", "today", "chat", "tasks", "drafts", "apps", "graph", "search", "files", "dev", "log"];
+const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", dev: "Dev", log: "Log" };
 // Tabs where ↑↓ pick a row and Enter acts on it (when the input is empty).
 const PICKABLE = new Set(["inbox", "tasks", "drafts"]);
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
@@ -437,6 +438,47 @@ function appLines(data) {
   return out;
 }
 
+// The Dev tab: Pip's self-fixes (src/dev.js). Live progress of a running one, then each fix with what was wrong,
+// how it was fixed, its checks and what you can do next. Built from data/dev.json and the running jobs.
+const DEV_COLOR = { "ready to ship": "#22c55e", "waiting for your answer": "#fbbf24", "tests failed": "#ef4444", failed: "#ef4444", "rolled back": "#f59e0b", working: TEAL, shipping: TEAL };
+export function devLines(data, width, jobs = []) {
+  const d = data.dev || { items: [], lessons: 0 };
+  const out = [
+    L("/dev <what to fix or add> · ship N (make it live) · drop N · /dev #N <answer or change>", { dim: true }),
+    L(`📘 ${d.lessons} lesson${d.lessons === 1 ? "" : "s"} learned so far (docs/SELF-FIX.md): each fix reads them first and adds its own.`, { dim: true }),
+  ];
+  const running = jobs.filter((j) => j.dev);
+  for (const j of running) {
+    out.push(L(""), L(`🛠️ Self-fix #${j.dev} · job #${j.id} · working now`, { bold: true, color: TEAL }));
+    out.push(...block(j.progress || j.state, width, { color: "#e5e7eb" }));
+  }
+  const items = [...(d.items || [])].reverse().filter((x) => !(x.state === "working" && running.some((j) => j.dev === x.id)));
+  if (!items.length && !running.length) return [...out, L(""), L("No self-fixes yet. Try: /dev the /week list skips Sundays", { dim: true })];
+  for (const x of items.slice(0, 12)) {
+    const color = DEV_COLOR[x.state];
+    out.push(L(""), { parts: [
+      { text: `${dev.stateIcon(x.state)} #${x.id} `, bold: true, color },
+      { text: x.state, color, bold: true },
+      { text: x.updated ? `  ${hhmm(x.updated)}` : "", dim: true },
+      { text: x.files?.length ? `  · ${x.files.length} file${x.files.length === 1 ? "" : "s"}` : "", dim: true },
+    ] });
+    out.push(...block(`“${x.request}”`, width, {}));
+    if (x.question && x.state === "waiting for your answer") out.push(...block(`❓ ${x.question}  → /dev #${x.id} your answer`, width, { color: "#fbbf24" }));
+    if (x.issue) out.push(...block(`What was wrong: ${x.issue}`, width, { color: "#d1d5db" }));
+    if (x.fix) out.push(...block(`How it was fixed: ${x.fix}`, width, { color: "#d1d5db" }));
+    if (x.tests) out.push(L(`  Checks: ${x.tests}`, { dim: true }));
+    if (x.state === "ready to ship") out.push(L(`  → ship ${x.id} to make it live · drop ${x.id} to throw it away`, { color: "#22c55e" }));
+  }
+  return out;
+}
+function safeDev() {
+  try {
+    return { items: dev.loadDev().items, lessons: dev.lessonCount() };
+  } catch {
+    return { items: [], lessons: 0 };
+  }
+}
+
 function resultLines(results, empty, width, files) {
   if (!results) return [L(empty, { dim: true })];
   if (!results.items.length) return [L(`Nothing found for “${results.query}”.`, { dim: true })];
@@ -548,6 +590,7 @@ export function App() {
       drafts: store.loadDrafts().drafts,
       history: state.history,
       apps: store.loadApps().apps,
+      dev: safeDev(), // self-fixes (src/dev.js)
       waiting: store.getPending(), // the question Pip is waiting on (asked on WhatsApp too)
       outbox: store.loadOutbox().length, // messages kept until WhatsApp is back (src/outbox.js)
       quiet: Boolean(state.quiet),
@@ -1069,9 +1112,10 @@ export function App() {
 
   // Tabs
   const openApps = (data.apps || []).filter((a) => !["offer", "rejected"].includes(a.status)).length;
-  const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps, inbox: (data.inbox || []).length };
+  const readyFixes = (data.dev?.items || []).filter((d) => ["ready to ship", "waiting for your answer"].includes(d.state)).length;
+  const badge = { tasks: openTasks, drafts: pendingDrafts, apps: openApps, inbox: (data.inbox || []).length, dev: readyFixes };
   // Little icons on the tabs when there's room for them.
-  const ICON = { inbox: "📥", today: "☀️", chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", log: "📜" };
+  const ICON = { inbox: "📥", today: "☀️", chat: "💬", tasks: "✅", drafts: "📝", apps: "💼", graph: "🕸️", search: "🔎", files: "📎", dev: "🔧", log: "📜" };
   const icons = cols >= 118;
   const tabs = h(Text, { wrap: "truncate" }, " ", ...VIEWS.map((v, i) => {
     const active = v === view;
@@ -1109,6 +1153,7 @@ export function App() {
   else if (view === "graph") lines = graphLines(data, graphFocus);
   else if (view === "search") lines = resultLines(search, "Type words to search all your chats (stays on this PC).", width, false);
   else if (view === "files") lines = fileLines(data, fileSearch, width);
+  else if (view === "dev") lines = devLines(data, width, status.jobs || []);
   else lines = logLines.slice(-300).flatMap((t) => wrap(t, width).map((x) => L(x, { dim: true })));
 
   const anchorBottom = view === "chat" || view === "log";
@@ -1131,7 +1176,8 @@ export function App() {
   const tip = TIPS[Math.floor(Date.now() / 9000) % TIPS.length];
   const placeholder = { search: "Search your chats…", files: "Find a file by name…", graph: "Type a name to explore (a person, company, course, project…)",
     inbox: "↑↓ pick a chat, Enter opens it… or tell Pip: reply to Sam", tasks: "↑↓ pick a task, Enter marks it done… or tell Pip a new one",
-    drafts: "↑↓ pick a draft, Enter sends it (asks y/n)… or tell Pip: make it shorter" }[view] ||
+    drafts: "↑↓ pick a draft, Enter sends it (asks y/n)… or tell Pip: make it shorter",
+    dev: "/dev what to fix or add in Pip… · ship N · drop N · /dev #N your answer" }[view] ||
     (haikuMode ? "Ask Claude Haiku anything… (/pip to go back)" : `Tell Pip what you need… try: ${tip}`);
   const promptBox = confirm
     ? h(Box, { borderStyle: "round", borderColor: "#fbbf24", paddingX: 1 },

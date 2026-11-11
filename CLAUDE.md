@@ -160,7 +160,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   like any laptop job. They work only inside that project's folder, in a copy of its session (kept, so it shows up in
   the app), with the same seals as other jobs. A new project gets a folder (`~/Projects`, or Downloads/Desktop/
   Documents if asked), git, and its first version; a **private** GitHub repo only if the owner's own message asked for
-  one (`gh`, which the owner sets up once). Pip's own folder is never changed from WhatsApp (status only).
+  one (`gh`, which the owner sets up once). Pip's own folder is never changed by a project job: changes to Pip itself
+  go only through self-fixes (2e), in a separate copy, live only after the owner's "ship N".
 - **VS Code (owner's request on 2026-11-10: "open the whole folder… it should be able to work on it from there and i
   should be able to see the live changes"):** "open X in VS Code" opens the project's whole folder (`topFolder` in
   `src/projects.js`: the highest folder above it that is a project or git repo, never the user folder or
@@ -169,6 +170,49 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   at most; `PIP_VSCODE_LIVE=0` turns it off). The opened project becomes the "current project" for follow-ups.
 - Models: one the owner named (if it can open that kind of session), else Codex Sol for Codex projects; Claude Code
   projects use Haiku for status (cheapest) and Sonnet to continue; new projects follow the laptop-job default.
+
+## 2e. Pip improving itself (owner's request on 2026-11-12: "if i tell on whatsapp chat or pips chat directly that i
+## want to add this feature or fix this bug in pip … it should be able to fix the issue on its own, tell me what the
+## issue is, and then how it fixed it"; choices: "Ask me first" before going live, "Both" a command and a Dev tab,
+## "Claude Code" as the engine; "save its own md file for fixing things … so its becoming smarter and smarter")
+
+- Only from the owner's own typed words: `/dev <what to fix or add>` (self-chat or terminal), or a request to change
+  Pip itself that the projects skill turns into "continue" on Pip's own project. Starting one needs the owner's yes
+  like any laptop job. `/dev #N <answer or change>` carries self-fix N on in its own copy (no yes: only the copy
+  changes). Code in `src/dev.js` (git and bookkeeping) and `runDevJob` in `src/laptop.js`.
+- **A separate copy, never Pip's folder:** each self-fix works in a git worktree, `~/.pip-dev/dev-N` on branch
+  `pip-dev/N`, made from master (node_modules linked from Pip's folder). Claude Code's rules for it (`DEV_SETTINGS`)
+  keep every job seal and also deny editing Pip's own folder, any shell command that names it, `git push` and
+  touching `restart.flag`; Codex can only write inside its workspace (the copy). The job never commits or restarts.
+- **Pip checks it itself:** Pip commits the job's work on the branch, then runs `npm run lint`, `npm test` and, when
+  `src/brain.js` or a skill changed, `npm run evals` (`runChecks`). The job's own "tests pass" isn't trusted.
+- **Tells the owner** what was wrong, how it was fixed, the files changed and the checks (`ISSUE:` / `FIX:` /
+  `TESTS:` lines from the job). A job that needs the owner ends with `QUESTION:`; they answer with `/dev #N …`.
+- **Live only after "ship N"** typed by the owner (not forwarded; commands never run for forwarded messages). Ship
+  refuses when the checks failed (unless "ship N anyway"), when Pip's folder has uncommitted changes or isn't on
+  master; if master moved on, the fix is replayed on top and checked again. Then master is fast-forwarded and Pip
+  restarts when idle (`data/restart.flag`). `drop N` throws a self-fix away; nothing of it goes live.
+- **Undo if it breaks Pip:** `start.bat` runs `tools/ship-check.mjs` (plain Node and git, nothing from src/) before
+  every restart. After a ship it lets the new version try twice; on the third start it `git revert`s the self-fix (an
+  undo commit, nothing lost). WhatsApp connecting marks the ship good (`afterStart`), and Pip tells the owner either way.
+- **Getting smarter:** `docs/SELF-FIX.md` holds the lessons. Every self-fix reads it first and adds or sharpens one
+  lesson as part of its change, so a lesson takes effect only when the owner ships that fix.
+- Self-fixes never loosen the rules in this file unless the owner's own request asks for exactly that; when a fix
+  seems to need it, the job stops and asks (`QUESTION:`).
+- Engine: Claude Code, Sonnet (or the model the owner names: "use opus"), $5 cap (`PIP_DEV_BUDGET_USD`), 40 minutes;
+  a fresh session in the copy (Pip's own Claude Code sessions are 16–27 MB, too big to reopen for each fix), which is
+  resumed when the job continues after a question.
+
+## 2f. Codex when Claude is out of usage (owner's request on 2026-11-12: "whenever claude is out of tokens use codex
+## for all of the work")
+
+- Every laptop job step that runs on Claude (jobs, planning, project jobs, self-fixes) that hits the Claude plan's
+  usage limit is done again by Codex Sol from the start, with the same task and Codex's own seals, and the owner is
+  told once (`claudeOrCodex` / `OUT_OF_USAGE` in `src/laptop.js`). For 30 minutes after, Claude jobs go straight to
+  Codex; a Claude run that works clears it. Only usage limits switch: a time limit, the spending cap or a crash are
+  reported as they are. Tested in `test/dev.test.js`.
+- Pip's own chat answers (Haiku, `src/claude-cli.js`) are not switched: that would send the owner's messages to
+  OpenAI, which the owner hasn't approved (rule 3).
 
 ## 3. Cheapest model only
 

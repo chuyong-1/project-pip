@@ -1,0 +1,231 @@
+// Pip improving its own code (owner's request, 2026-11-12: "if i tell on whatsapp chat or pips chat directly that i
+// want to add this feature or fix this bug in pip … it should be able to fix the issue on its own, tell me what the
+// issue is, and then how it fixed it"; choices: "Ask me first" before it goes live, "Both" a /dev command and a Dev
+// tab, "Claude Code" as the engine, Codex when Claude is out of usage; "save its own md file for fixing things so
+// it's becoming smarter every time it fixes itself": docs/SELF-FIX.md).
+//
+// How it stays safe (CLAUDE.md 2e):
+// - The work happens in a separate copy of the code (a git worktree in ~/.pip-dev/dev-N, branch pip-dev/N). The
+//   running Pip and its folder are never touched while a job works.
+// - Pip commits the job's work and runs the tests itself; nothing goes live until the owner types "ship N".
+// - Shipping fast-forwards master and restarts Pip when it's idle (data/restart.flag). tools/ship-check.mjs (run by
+//   start.bat before Pip) reverts the update if Pip keeps failing to start; WhatsApp connecting marks it healthy.
+// This file only does git and bookkeeping; the job itself runs in src/laptop.js (runDevJob).
+import { spawn } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { DATA_DIR, readJson, writeJson } from "./store/json.js";
+
+export const OWN_FOLDER = process.env.PIP_OWN_FOLDER || path.join(os.homedir(), "Desktop", "my personal"); // tests use a throwaway repo
+export const DEV_ROOT = process.env.PIP_DEV_ROOT || path.join(os.homedir(), ".pip-dev");
+export const NOTES = path.join("docs", "SELF-FIX.md");
+export const SHIP_FILE = "dev-ship.json"; // in data/, read by tools/ship-check.mjs
+const DEV_FILE = "dev.json";
+const MAIN = "master";
+
+export const devDir = (id) => path.join(DEV_ROOT, `dev-${id}`);
+export const devBranch = (id) => `pip-dev/${id}`;
+
+// A command, with its output (never throws). Long ones (npm test) get a time limit.
+export function sh(cmd, args, cwd, { timeoutMs = 120_000, shell = false } = {}) {
+  return new Promise((resolve) => {
+    const c = spawn(cmd, args, { cwd, windowsHide: true, shell, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const timer = setTimeout(() => {
+      out += `\n(stopped after ${Math.round(timeoutMs / 60000)} min)`;
+      spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+    }, timeoutMs);
+    c.stdout.on("data", (d) => (out += d));
+    c.stderr.on("data", (d) => (out += d));
+    c.on("error", (e) => (clearTimeout(timer), resolve({ code: -1, out: String(e.message) })));
+    c.on("close", (code) => (clearTimeout(timer), resolve({ code, out: out.trim() })));
+  });
+}
+const git = (args, cwd = OWN_FOLDER, opts) => sh("git", args, cwd, opts);
+
+// ---- the record of self-fixes (data/dev.json) ----
+// { id, request, state, model, engine, at, files, stat, issue, fix, tests, session, question }
+// states: working · waiting for your answer · ready to ship · tests failed · no changes · failed · shipping · live ·
+//         rolled back · dropped
+
+export function loadDev() {
+  return readJson(DEV_FILE, { items: [] });
+}
+export function devItem(id) {
+  return loadDev().items.find((d) => Number(d.id) === Number(id)) || null;
+}
+export function saveDevItem(item) {
+  const all = loadDev();
+  const old = all.items.find((d) => Number(d.id) === Number(item.id));
+  const merged = { ...old, ...item, updated: Date.now() };
+  all.items = [...all.items.filter((d) => Number(d.id) !== Number(item.id)), merged].sort((a, b) => a.id - b.id).slice(-30);
+  writeJson(DEV_FILE, all);
+  return merged;
+}
+
+// ---- the separate copy ----
+
+// The copy for self-fix N: made from master the first time, reused when the job continues after asking you something.
+// node_modules is linked from Pip's folder (a junction: no copying, and it's the exact set Pip runs with).
+export async function prepareWorktree(id) {
+  const dir = devDir(id);
+  if (fs.existsSync(path.join(dir, ".git"))) return dir;
+  fs.mkdirSync(DEV_ROOT, { recursive: true });
+  const r = await git(["worktree", "add", "-q", "-b", devBranch(id), dir, MAIN]);
+  if (r.code !== 0) throw new Error(`couldn't make a copy of my code: ${r.out.split("\n").pop()}`);
+  const mods = path.join(dir, "node_modules");
+  if (!fs.existsSync(mods)) await sh("cmd", ["/c", "mklink", "/J", mods, path.join(OWN_FOLDER, "node_modules")], dir);
+  return dir;
+}
+
+// Removes a copy and its branch. The node_modules junction goes first, so nothing can reach through it into Pip's
+// own node_modules while the folder is deleted.
+export async function removeWorktree(id, { keepBranch = false } = {}) {
+  const dir = devDir(id);
+  const mods = path.join(dir, "node_modules");
+  try {
+    if (fs.lstatSync(mods).isSymbolicLink() || fs.existsSync(mods)) fs.rmdirSync(mods); // a junction: removes only the link
+  } catch {}
+  await git(["worktree", "remove", "--force", dir]);
+  await git(["worktree", "prune"]);
+  if (!keepBranch) await git(["branch", "-D", devBranch(id)]);
+}
+
+// What the job should know before it starts: the lessons so far and the latest changes.
+export function readNotes(dir) {
+  try {
+    return fs.readFileSync(path.join(dir, NOTES), "utf8");
+  } catch {
+    return "";
+  }
+}
+export async function recentLog(dir, n = 12) {
+  return (await git(["log", "--oneline", `-${n}`], dir)).out;
+}
+
+// "ISSUE: … / FIX: … / TESTS: … / QUESTION: …" at the end of the job's answer. Missing parts stay empty.
+export function parseReport(text) {
+  const t = String(text || "");
+  const grab = (label) => {
+    const m = t.match(new RegExp(`^\\s*\\**${label}:?\\**:?\\s*([\\s\\S]*?)(?=^\\s*\\**(?:ISSUE|FIX|TESTS|QUESTION)\\b|$(?![\\s\\S]))`, "im"));
+    return m ? m[1].trim().replace(/\s+/g, " ").slice(0, 700) : "";
+  };
+  const rest = t.replace(/^\s*\**(?:ISSUE|FIX|TESTS|QUESTION)\b[\s\S]*$/im, "").trim();
+  return { issue: grab("ISSUE"), fix: grab("FIX"), tests: grab("TESTS"), question: grab("QUESTION"), summary: rest.slice(0, 1500) };
+}
+
+// After the job: Pip commits what changed (the job itself never commits), and lists it.
+export async function commitWork(dir, id, request) {
+  await git(["add", "-A"], dir);
+  const staged = await git(["diff", "--cached", "--name-only"], dir);
+  if (staged.out) await git(["commit", "-q", "-m", `Pip dev #${id}: ${String(request).replace(/\s+/g, " ").slice(0, 70)}`], dir);
+  const files = (await git(["diff", "--name-only", `${MAIN}...HEAD`], dir)).out.split("\n").filter(Boolean);
+  const stat = (await git(["diff", "--shortstat", `${MAIN}...HEAD`], dir)).out;
+  return { files, stat };
+}
+
+// Files whose change needs the evals too (CLAUDE.md: "After changing a skill or src/brain.js, run npm test and npm
+// run evals").
+export const needsEvals = (files) => files.some((f) => /^(?:src\/brain\.js|skills\/)/.test(f.replace(/\\/g, "/")));
+
+// Pip checks the work itself (the job's own "tests pass" isn't taken on trust): lint, the tests and, when the
+// brain or a skill changed, the evals (skipped while Claude is out of usage: they need Haiku).
+export async function runChecks(dir, files, { claudeOk = true } = {}) {
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const steps = [["lint", ["run", "lint"]], ["tests", ["test"]]];
+  if (needsEvals(files) && claudeOk) steps.push(["evals", ["run", "evals"]]);
+  const out = [];
+  for (const [name, args] of steps) {
+    const r = await sh(npm, args, dir, { timeoutMs: 10 * 60_000, shell: true });
+    const tail = r.out.split("\n").filter((l) => l.trim()).slice(-6).join("\n");
+    out.push({ name, ok: r.code === 0, tail });
+    if (r.code !== 0) break;
+  }
+  const ok = out.every((s) => s.ok);
+  const skipped = needsEvals(files) && !claudeOk ? " (evals skipped: Claude is out of usage)" : "";
+  return { ok, steps: out, line: `${out.map((s) => `${s.name} ${s.ok ? "✅" : "❌"}`).join(" · ")}${skipped}` };
+}
+
+// ---- going live ----
+
+// "ship N": put the self-fix into Pip's own folder and restart when idle. Only from the owner's own typed message.
+// Refuses when Pip's folder has uncommitted changes (someone's working on it on the laptop) or isn't on master.
+export async function ship(id, { anyway = false } = {}) {
+  const item = devItem(id);
+  if (!item) return { ok: false, text: `⚠️ There's no self-fix #${id}. */dev* lists them.` };
+  if (!["ready to ship", "tests failed"].includes(item.state)) return { ok: false, text: `⚠️ Self-fix #${id} is ${item.state}: nothing to ship.` };
+  if (item.state === "tests failed" && !anyway) return { ok: false, text: `⚠️ Self-fix #${id} failed its checks, so I won't ship it. Say *ship ${id} anyway* if you're sure, or */dev #${id} fix the failing tests*.` };
+  const dir = devDir(id);
+  if (!fs.existsSync(dir)) return { ok: false, text: `⚠️ The copy for self-fix #${id} is gone.` };
+  const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"])).out;
+  if (branch !== MAIN) return { ok: false, text: `⚠️ My folder is on the branch ${branch}, not ${MAIN}: ship it from the laptop.` };
+  const dirty = (await git(["status", "--porcelain", "--untracked-files=no"])).out;
+  if (dirty) return { ok: false, text: `⚠️ My folder has changes that aren't committed (someone's working on it on the laptop), so I didn't ship #${id}. Commit or undo those first.` };
+  // master moved on since the job started: replay the fix on top, and check again.
+  const behind = (await git(["merge-base", "--is-ancestor", MAIN, devBranch(id)])).code !== 0;
+  if (behind) {
+    const rb = await git(["rebase", MAIN], dir);
+    if (rb.code !== 0) {
+      await git(["rebase", "--abort"], dir);
+      return { ok: false, text: `⚠️ Self-fix #${id} clashes with changes made since it started. Ask again with */dev* so it starts from the latest code.` };
+    }
+    const checks = await runChecks(dir, item.files || []);
+    if (!checks.ok && !anyway) return { ok: false, text: `⚠️ After catching up with the latest code, #${id} fails its checks (${checks.line}). Not shipped.` };
+  }
+  const prev = (await git(["rev-parse", "HEAD"])).out;
+  const ff = await git(["merge", "--ff-only", devBranch(id)]);
+  if (ff.code !== 0) return { ok: false, text: `⚠️ Couldn't put #${id} in place: ${ff.out.split("\n").pop()}` };
+  const sha = (await git(["rev-parse", "HEAD"])).out;
+  writeJson(SHIP_FILE, { id: Number(id), prev, sha, at: Date.now(), starts: 0 });
+  fs.writeFileSync(path.join(DATA_DIR, "restart.flag"), `dev ship #${id}`);
+  saveDevItem({ id, state: "shipping", prev, sha });
+  return { ok: true, text: `🚀 Shipping self-fix #${id} (${item.files?.length || 0} file${item.files?.length === 1 ? "" : "s"}). I'll restart as soon as I'm idle and tell you when I'm back. If the new version can't start, I go back to the old one by myself.` };
+}
+
+// Called once WhatsApp is connected after a start: was this start the one after "ship N"? Then the update works:
+// say so and tidy up its copy. If tools/ship-check.mjs had to undo it, say that instead.
+export async function afterStart() {
+  const s = readJson(SHIP_FILE, null);
+  if (!s) return null;
+  fs.rmSync(path.join(DATA_DIR, SHIP_FILE), { force: true });
+  const item = devItem(s.id);
+  if (s.rolledBack) {
+    saveDevItem({ id: s.id, state: "rolled back" });
+    return `⚠️ Self-fix #${s.id} made me fail to start ${s.starts - 1} times, so I went back to the version before it (an "undo" commit, nothing lost). Its copy is kept in ${devDir(s.id)} for a look. Try again with */dev*${item?.request ? ` “${item.request.slice(0, 60)}”` : ""}.`;
+  }
+  saveDevItem({ id: s.id, state: "live" });
+  await removeWorktree(s.id, { keepBranch: false }).catch(() => {});
+  return `✅ Self-fix #${s.id} is live and I'm back.${item?.fix ? `\n${item.fix}` : ""}`;
+}
+
+// "drop N": throw a self-fix away (its copy and branch). Never touches what's live.
+export async function drop(id) {
+  const item = devItem(id);
+  if (!item) return `⚠️ There's no self-fix #${id}.`;
+  if (["live", "shipping"].includes(item.state)) return `⚠️ Self-fix #${id} is already ${item.state}; dropping it now wouldn't undo it.`;
+  await removeWorktree(id).catch(() => {});
+  saveDevItem({ id, state: "dropped" });
+  return `🗑️ Dropped self-fix #${id}. Nothing of it went live.`;
+}
+
+// The lessons in docs/SELF-FIX.md ("- **2026-11-12 · …**" entries under "## Lessons").
+export function lessonCount(dir = OWN_FOLDER) {
+  const text = readNotes(dir);
+  const lessons = text.split(/^## Lessons\s*$/m)[1] || "";
+  return (lessons.match(/^- \*\*/gm) || []).length;
+}
+
+const STATE_ICON = { working: "🛠️", "waiting for your answer": "❓", "ready to ship": "📦", "tests failed": "❌", "no changes": "➖", failed: "⚠️", shipping: "🚀", live: "✅", "rolled back": "↩️", dropped: "🗑️" };
+export const stateIcon = (s) => STATE_ICON[s] || "•";
+
+// /dev with nothing after it: the self-fixes, newest first.
+export function describeDev(items = loadDev().items, n = 8) {
+  const head = `🔧 *Pip's self-fixes* · ${lessonCount()} lesson${lessonCount() === 1 ? "" : "s"} learned so far`;
+  if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first, and again before it goes live).`;
+  const rows = [...items].reverse().slice(0, n).map((d) => {
+    const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply *#${d.job} …*` : "";
+    return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
+  });
+  return `${head}\n${rows.join("\n")}`;
+}

@@ -21,7 +21,8 @@ const at = (days, h, m = 0) => {
 };
 
 // 1. The command menu: what shows while you type, and typo fixes.
-assert.deepEqual(commandMenu("/dr").map((c) => c.cmd), ["/drafts"]);
+assert.deepEqual(commandMenu("/dr").map((c) => c.cmd), ["/drafts", "/drop"]);
+assert.deepEqual(commandMenu("/dra").map((c) => c.cmd), ["/drafts"]);
 assert.equal(commandMenu("/").length, 5, "just '/' shows the first few");
 assert.ok(commandMenu("/s").every((c) => c.cmd.startsWith("/s")));
 assert.deepEqual(commandMenu("/send 3"), [], "gone once you're typing the command's own words");

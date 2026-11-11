@@ -11,7 +11,7 @@ import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback } from "./learning.js";
 import { mailCheck } from "./mail-bridge.js";
@@ -270,6 +270,7 @@ Text me anything to do and I'll make tasks. Also:
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
 • "shut down my laptop", "/run organise my downloads" → I ask for your *yes* first
 • "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" → a background job (after your yes)
+• "/dev the /week list skips Sundays" → I fix or improve my own code in a separate copy, tell you what was wrong and how I fixed it, and go live only when you say *ship N* (*/dev* lists them)
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
@@ -390,6 +391,13 @@ function jobCommands(text, lower, { confirmSend }) {
     if (!old?.task || old.task === "(earlier job)") return `⚠️ I don't have the instructions for job #${m[1]} any more.`;
     return laptopAction("task", old.task, { confirmSend });
   }
+  // Self-fixes (src/dev.js): "/dev <what to fix or add>" asks for your yes; "/dev #N …" carries one on in its copy;
+  // "ship N" makes one live (your typed word is the go-ahead); "drop N" throws one away. /dev alone lists them.
+  if (lower === "/dev") return devAction("");
+  if ((m = text.trim().match(/^\/dev\s+#(\d+)\s+([\s\S]{1,1000})$/i))) return continueDev(Number(m[1]), m[2].trim());
+  if ((m = text.trim().match(/^\/dev\s+([\s\S]{3,1500})$/i))) return devAction(m[1], { confirmSend });
+  if ((m = lower.match(/^\/?ship\s+#?(\d+)(\s+anyway)?[\s.!]*$/))) return shipDev(Number(m[1]), { anyway: Boolean(m[2]) });
+  if ((m = lower.match(/^\/?drop\s+#?(\d+)[\s.!]*$/))) return dropDev(Number(m[1]));
   if (lower === "/mail" || lower === "/mail now") return mailCheck(); // only when you ask
   if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
   return null;
@@ -456,7 +464,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

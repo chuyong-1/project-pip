@@ -125,6 +125,12 @@ const cases = [
     check: ({ did }) => (did.project.length === 1 && did.project[0].action === "continue" && /pixel/i.test(did.project[0].query || "") && /font/i.test(did.project[0].instruction || "")) || JSON.stringify(did.project),
   },
   {
+    // A self-fix (CLAUDE.md 2e): "continue" on Pip's own project, which the app runs as /dev (asks yes, ships on "ship N").
+    name: "'fix the bug in pip' becomes a self-fix with the details",
+    text: "fix the bug in pip where the /week list skips sundays",
+    check: ({ did }) => (did.project.length === 1 && did.project[0].action === "continue" && /pip/i.test(did.project[0].query || "") && /sunday/i.test(did.project[0].instruction || "") && !did.laptop.length) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
     name: "new project with a GitHub repo",
     text: "start a new project called expense tracker, a simple web app to log my spending, and make a github repo for it",
     check: ({ did }) => (did.project.length === 1 && did.project[0].action === "new" && /expense/i.test(did.project[0].name || "") && did.project[0].github === true && /spend/i.test(did.project[0].instruction || "")) || JSON.stringify(did.project),

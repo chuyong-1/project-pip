@@ -1,7 +1,7 @@
 ---
 name: projects
 description: The user's coding projects in Claude Code and Codex on the laptop — where a project stands, carrying one on from where its session left off, and starting a new project (folder, git, GitHub repo).
-triggers: \b(?:projects?|repo|repos|repository|github|codebase|code ?base|claude code|codex (?:chats?|sessions?|projects?)|status of|where (?:is|are|am|did)\b.{0,30}\b(?:at|up to|left off)|carry on|pick up where|continue (?:with|on|working)|left off|new project|start (?:a |the )?project|kahan tak)\b
+triggers: \b(?:projects?|repo|repos|repository|github|codebase|code ?base|claude code|codex (?:chats?|sessions?|projects?)|status of|where (?:is|are|am|did)\b.{0,30}\b(?:at|up to|left off)|carry on|pick up where|continue (?:with|on|working)|left off|new project|start (?:a |the )?project|kahan tak|(?:bug|feature|fix|code)\b.{0,40}\bpip|pip\b.{0,40}\b(?:bug|feature|code)|(?:fix|improve|upgrade) yourself|your (?:own )?code)\b
 fields: project
 data: your_projects
 ---
@@ -21,6 +21,11 @@ PROJECTS — put the request in "project" as {action, query, instruction, name, 
 - "Current project" at the top of your_projects is the one just opened or talked about. A request to change, build,
   fix or add something that names no other project or place ("add a dark mode", "fix the login bug", "make the
   buttons bigger") is "continue" on the current project, with their words as the instruction.
+- Pip itself (the user asks to fix, change or add something in Pip, in "you" as the assistant, or in "your code":
+  "fix the bug in pip where /week skips Sunday", "add a dark mode to pip", "pip should show my jobs on the Today
+  tab") → "continue" with query "pip" and every detail they gave as the instruction. The app runs it as a self-fix:
+  in a separate copy, checked, and live only after they say *ship N*. A plain preference ("remind me twice", "be
+  shorter") is not a code change: handle that as usual.
 - "new" (name = a short folder name, instruction = what to build, where = "downloads" / "desktop" / "documents" if
   they said, github = true only if they asked for a repo / GitHub): "start a new project called expense tracker, a
   web app for my spending, make a github repo". After the user's yes the app makes the folder, starts git, does the

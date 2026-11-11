@@ -12,8 +12,8 @@ const HOME = os.homedir();
 const CLAUDE_DIR = path.join(HOME, ".claude", "projects");
 const CODEX_DIR = path.join(HOME, ".codex");
 export const OWN_FOLDER = path.join(HOME, "Desktop", "my personal");
-// Scratch and temporary places are not projects.
-const NOT_A_PROJECT = /\\AppData\\|\\Temp\\|scratch|^[A-Za-z]:\\Users\\[^\\]+\\?$/i;
+// Scratch and temporary places are not projects, and neither are the copies Pip fixes itself in (~/.pip-dev, src/dev.js).
+const NOT_A_PROJECT = /\\AppData\\|\\Temp\\|\\\.pip-dev\\|scratch|^[A-Za-z]:\\Users\\[^\\]+\\?$/i;
 
 const words = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, " ").trim().split(" ").filter(Boolean);
 
