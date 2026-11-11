@@ -126,6 +126,30 @@ export async function commitWork(dir, id, request) {
   return { files, stat };
 }
 
+// The change so far (for a reviewer), clipped so a huge diff can't swamp it.
+export async function diffText(dir, max = 60_000) {
+  const d = (await git(["diff", `${MAIN}...HEAD`], dir)).out;
+  return d.length > max ? `${d.slice(0, max)}\n… (diff clipped: ${d.length - max} more characters; read the files for the rest)` : d;
+}
+
+// Only the lessons that matter reach a self-fix (context management, owner's request 2026-11-12: "find ways to manage
+// context … and implement it"): the intro, the lessons that share words with the request, then the newest, at most
+// `max` of them. Older ones stay in the file; the job is told how many it didn't see.
+const LESSON_STOP = new Set("the a an to of in on for and or is it this that be with as at by from not when pip what next time cause fix".split(" "));
+const lessonWords = (s) => new Set(String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length > 2 && !LESSON_STOP.has(w)));
+export function selectLessons(text, request, max = 12) {
+  const parts = String(text || "").split(/^## Lessons\s*$/m);
+  if (parts.length < 2) return text;
+  const lessons = parts[1].split(/\n(?=- \*\*)/).map((s) => s.trim()).filter((s) => s.startsWith("- **"));
+  if (lessons.length <= max) return text;
+  const want = lessonWords(request);
+  const score = (l) => [...lessonWords(l)].filter((w) => want.has(w)).length;
+  const keep = new Set(lessons.map((l, i) => ({ i, s: score(l) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, Math.ceil(max / 2)).map((x) => x.i));
+  for (let i = 0; i < lessons.length && keep.size < max; i++) keep.add(i); // then the newest
+  const shown = lessons.filter((_, i) => keep.has(i));
+  return `${parts[0]}## Lessons\n\n${shown.join("\n")}\n\n(${lessons.length - shown.length} older lessons not shown: read docs/SELF-FIX.md if you need them.)\n`;
+}
+
 // Files whose change needs the evals too (CLAUDE.md: "After changing a skill or src/brain.js, run npm test and npm
 // run evals").
 export const needsEvals = (files) => files.some((f) => /^(?:src\/brain\.js|skills\/)/.test(f.replace(/\\/g, "/")));
@@ -140,7 +164,7 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
   for (const [name, args] of steps) {
     const r = await sh(npm, args, dir, { timeoutMs: 10 * 60_000, shell: true });
     const tail = r.out.split("\n").filter((l) => l.trim()).slice(-6).join("\n");
-    out.push({ name, ok: r.code === 0, tail });
+    out.push({ name, ok: r.code === 0, tail, out: r.out.slice(-4000) }); // tail for you; out for the next round
     if (r.code !== 0) break;
   }
   const ok = out.every((s) => s.ok);
@@ -245,7 +269,7 @@ export function describeDev(items = loadDev().items, n = 8) {
   const head = `🔧 *Pip's self-fixes* · ${lessonCount()} lesson${lessonCount() === 1 ? "" : "s"} learned so far`;
   if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first; once it's fixed and my checks pass, it goes live by itself).`;
   const rows = [...items].reverse().slice(0, n).map((d) => {
-    const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply *#${d.job} …*` : "";
+    const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply */dev #${d.id} …*` : "";
     return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.title || d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
   });
   return `${head}\n${rows.join("\n")}`;

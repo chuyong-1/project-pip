@@ -17,6 +17,15 @@ How a self-fix works, in short:
 Newest first. Each one: what went wrong, what fixed it, and what to do next time. Sharpen an old lesson rather than
 adding a near-copy.
 
+- **2026-11-12 · What the AI sends isn't always what the code expects** — Cause: dates came as "2026-11-20 15:00:00"
+  or "…T15:00Z", which `parseLocal` couldn't read, so those reminders never fired, silently; a repeating reminder with no
+  due date lost its time when finished; one that wasn't marked done fired once and never again. Fix: `parseLocal` /
+  `normalizeWhen` read those forms (and refuse 30 Feb), an unreadable date is asked about, `nextOf` keeps the reminder,
+  `rollRepeating` brings it back the next day. Next time: test every field the AI fills with the odd forms it really
+  sends (seconds, "T", "Z", words, empty), and make "can't read it" say so out loud.
+- **2026-11-12 · Waiting must re-check, not sleep** — Cause: a wait for an agent's limit slept for the time first worked
+  out, even if another agent was back sooner. Fix: `runAgents` looks again every 15 s. Next time: anything that waits
+  for the world to change should poll the condition, and stop when the job is stopped.
 - **2026-11-12 · Files sent to the self-chat got lost silently** — Cause: `receiveFile` tried the download once, only
   logged a failure, and the one-slot `state.attachment` deleted the previous file when a new one came. Fix: retries
   with a wait (`downloadSent`), downloads one at a time, older files wait in `state.moreAttachments`, and failures are

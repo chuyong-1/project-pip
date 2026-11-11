@@ -14,6 +14,8 @@ import { fetchFile } from "./files.js";
 import { getPick, usedNote } from "./picks.js";
 import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./study.js";
 import * as dev from "./dev.js";
+import { rememberAnswer, recallAnswer } from "./decisions.js";
+import { keepAwake } from "./awake.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
@@ -43,6 +45,9 @@ export function describeLaptop(action, target, { planner, builder, chrome, proje
 // A job runs on its own so Pip stays free; you get a "plan ready" update and a "done" message in your chat.
 
 export const jobs = new Map();
+// Jobs asked for while MAX_JOBS were already working: they wait here and start by themselves, oldest first, as soon
+// as one finishes (you may be away, so nothing should need asking again). Kept in memory: a restart tells you.
+export const queue = [];
 export const interruptedJobs = store.markJobsInterrupted(); // core.js tells you about these once WhatsApp is ready
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
 // How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
@@ -61,6 +66,8 @@ const jobSummary = (text) =>
 export function jobsChanged() {
   status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started, progress: j.progress?.line?.() || null, dev: j.dev?.id || null }));
   status.jobsRunning = jobs.size;
+  status.jobsQueued = queue.length;
+  keepAwake(jobs.size > 0); // the laptop doesn't sleep while jobs work (src/awake.js)
   changed();
 }
 
@@ -110,11 +117,17 @@ export function announce(text, label) {
 
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null } = {}) {
-  if (jobs.size >= MAX_JOBS) return `⏳ ${jobs.size} jobs are already working, which is the most at once. Wait for one to finish, or */stop N* one (see */jobs*). Opening things, screenshots and everything else still work meanwhile.`;
+// chain: how many times in a row this job carried on with an answer from memory (src/decisions.js), so it can't loop.
+export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0 } = {}) {
+  if (jobs.size >= MAX_JOBS) {
+    queue.push({ task, opts: { planner, builder, chrome, project, screenshot, study, updateEvery, dev: d, chain } });
+    log(`Job queued (${queue.length} waiting): ${String(task).slice(0, 120)}`);
+    jobsChanged();
+    return `⏳ ${jobs.size} jobs are already working (the most at once), so this one is *#${queue.length} in line*. It starts by itself as soon as one finishes, and I'll tell you. */jobs* shows the line.`;
+  }
   // Project jobs and self-fixes bring their model already chosen; other jobs pick theirs here.
   const m = project ? { planner: null, builder } : d ? { planner: null, builder: d.model } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, dev: d, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -137,16 +150,27 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
         announce(update, `job #${job.id}`);
       });
       log(`Job #${job.id} done: ${jobSummary(result).slice(0, 200)}`);
+      const where = job.dev ? "pip" : job.project?.cwd || "laptop"; // where an answer applies (src/decisions.js)
       if (job.question) {
-        // Waiting for you: keep everything needed to carry on ("#N your answer").
+        // Waiting for you: keep everything needed to carry on ("#N your answer"). A project job carries on in its own
+        // folder and session (before, the answer started a plain job in your home folder, lost from the project).
         store.recordJob({ id: job.id, task: task.slice(0, 300), state: "waiting for your answer", question: job.question, result: jobSummary(result),
-          resume: { task: task.slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome, ...(job.dev ? { dev: job.dev.id } : {}) } });
+          resume: { task: (job.project ? job.project.instruction || task : task).slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome, chain: job.chain || 0, where,
+            ...(job.project ? { project: { ...job.project, mode: "continue", sessionId: job.session || job.project.sessionId, size: 0 } } : {}),
+            ...(job.dev ? { dev: job.dev.id } : {}) } });
       } else {
         // A status answer comes from the project's own session: it goes to your chat, but not into Pip's prompts.
       const kept = job.project?.mode === "status" ? `Sent the owner where ${job.project.name} stands.` : jobSummary(result);
       store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
+      // Asked something you've answered before (same place)? Carry on with that answer instead of waiting for you.
+      const known = job.question ? recallAnswer(job.question, where, { chain: job.chain || 0 }) : null;
+      if (known) {
+        log(`Job #${job.id}: answered from memory (“${known.answer}”, ${Math.round(known.score * 100)}% alike)`);
+        announce(`🧠 *You've answered this before* (“${known.answer}”, on ${known.at}), so I'm carrying on with that instead of waiting for you. Not right this time? */stop* the new job and tell me what you want.`, `job #${job.id}`);
+        announce(continueJob(job.id, known.answer, { auto: true }), `job #${job.id}`);
+      }
       // The study pack itself goes to your chat (PDF if it was made, else the HTML page).
       const pack = !job.question && studyOutput(job.study);
       if (pack) {
@@ -169,6 +193,11 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       clearInterval(job.updateTimer);
       jobs.delete(job.id);
       jobsChanged();
+      // A job was waiting in line: it starts now.
+      if (queue.length && jobs.size < MAX_JOBS) {
+        const next = queue.shift();
+        announce(`▶️ A job that was waiting in line is starting now:\n${startJob(next.task, next.opts)}`, "queue");
+      }
     }
   })();
   if (d) return `🔧 *Self-fix #${d.id} started* (${laptop.modelLabel(job.builder)}, job #${job.id}). I'm working in a separate copy of my code, so I keep running normally meanwhile. I'll tell you what was wrong and how I fixed it; once my checks pass it goes live by itself.\n*/dev* to check · */stop ${job.id}* to cancel`;
@@ -197,14 +226,19 @@ Carry on from where it stopped; don't redo finished steps.`;
 // "#N your answer": a job that stopped to ask you something carries on with your answer. Your typed reply to its
 // question is your go-ahead for that job to continue (same models, same Chrome access); it starts as a new job
 // that knows what was already done.
-export function continueJob(id, answer) {
+// auto: the answer came from memory (src/decisions.js), not from you: it isn't learned again, and counts towards the
+// limit of answers from memory in a row. Your own answers are remembered for the next time a job asks the same.
+export function continueJob(id, answer, { auto = false } = {}) {
   const waiting = store.recentJobs().find((j) => Number(j.id) === Number(id) && j.state === "waiting for your answer" && j.resume);
   if (!waiting) return `⚠️ Job #${id} isn't waiting for an answer.`;
-  store.recordJob({ ...waiting, state: "continued", resume: undefined });
+  store.recordJob({ ...waiting, state: auto ? "continued with your earlier answer" : "continued", resume: undefined });
   const r = waiting.resume;
-  if (r.dev) return continueDev(r.dev, answer);
+  if (!auto) rememberAnswer(waiting.question, answer, r.where || (r.dev ? "pip" : r.project?.cwd || "laptop"));
+  const chain = auto ? (r.chain || 0) + 1 : 0;
+  if (r.dev) return continueDev(r.dev, answer, { auto, chain });
   const task = continuationTask(waiting, answer);
-  return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome });
+  if (r.project) return startJob(`Carry on with ${r.project.name}: ${String(answer).slice(0, 200)}`, { builder: r.builder, project: { ...r.project, instruction: task }, chain });
+  return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome, chain });
 }
 
 // ---- Pip working on its own code (self-fixes; src/dev.js, CLAUDE.md 2e) ----
@@ -245,13 +279,14 @@ export function fixMistakes(ids, { confirmSend, model = null } = {}) {
 
 // "/dev #N <answer or what to change>": carry on with self-fix N in its own copy (only the copy changes, so no
 // yes is needed; going live still needs "ship N"). Also how "#job answer" continues a self-fix that asked something.
-export function continueDev(id, answer) {
+export function continueDev(id, answer, { auto = false, chain = 0 } = {}) {
   const item = dev.devItem(id);
+  if (item && !auto && item.state === "waiting for your answer" && item.question) rememberAnswer(item.question, answer, "pip");
   if (!item) return `⚠️ There's no self-fix #${id}. */dev* lists them.`;
   if (["working", "shipping", "live", "dropped", "rolled back"].includes(item.state)) return `⚠️ Self-fix #${id} is ${item.state}, so it can't carry on. Start a new one with */dev …*.`;
   if (!fs.existsSync(dev.devDir(id))) return `⚠️ The copy for self-fix #${id} is gone. Start again with */dev …*.`;
   const earlier = [item.question && `It asked: ${item.question}`, item.issue && `Issue: ${item.issue}`, item.fix && `Fix so far: ${item.fix}`, item.tests && `Checks: ${item.tests}`].filter(Boolean).join("\n");
-  return startJob(`Self-fix #${id}: ${item.title || item.request}`.slice(0, 600), { dev: { id: item.id, request: item.request, title: item.title, mistakes: item.mistakes, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });
+  return startJob(`Self-fix #${id}: ${item.title || item.request}`.slice(0, 600), { chain, dev: { id: item.id, request: item.request, title: item.title, mistakes: item.mistakes, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });
 }
 
 export async function shipDev(id, { anyway = false } = {}) {
@@ -310,8 +345,9 @@ export async function projectAction(p, { confirmSend } = {}) {
 }
 
 export function listJobs() {
-  if (!jobs.size) return "No jobs running.";
-  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}`;
+  const line = queue.length ? `\n⏳ *Waiting in line* (they start by themselves)\n${queue.map((q, i) => `${i + 1}) ${String(q.task).slice(0, 100)}`).join("\n")}` : "";
+  if (!jobs.size) return queue.length ? line.trim() : "No jobs running.";
+  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}${line}`;
 }
 
 export function stopJob(id) {

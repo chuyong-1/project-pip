@@ -87,8 +87,7 @@ laptop.__setClaudeLimited(0);
 await assert.rejects(laptop.claudeOrCodex({ prompt: "p", model: "sonnet" }, { ...fake, run: async () => { throw new Error("time limit reached (30 min)"); } }), /time limit/);
 out = await laptop.claudeOrCodex({ prompt: "p", model: "sonnet" }, { ...fake, run: async () => ({ text: "ok", error: "error_max_budget_usd", cost: 3 }) });
 assert.equal(out.engine, "claude", "the spending cap is reported, not switched");
-out = await laptop.claudeOrCodex({ prompt: "p", model: "sonnet" }, { ...fake, hasCodex: () => false, run: async () => ({ text: "Claude AI usage limit reached", error: "error_during_execution", cost: 0 }) });
-assert.equal(out.engine, "claude", "no Codex installed: the limit is reported as it is");
+await assert.rejects(laptop.claudeOrCodex({ prompt: "p", model: "sonnet" }, { ...fake, hasCodex: () => false, run: async () => ({ text: "Claude AI usage limit reached", error: "error_during_execution", cost: 0 }) }), /Claude is out of usage/, "nobody to stand in (and not waiting): said plainly");
 laptop.__setClaudeLimited(0);
 
 // 6. The rollback rule: let the new version try twice, undo on the third start.

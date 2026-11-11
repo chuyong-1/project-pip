@@ -258,6 +258,18 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
 
 ---
 
+## 🌍 Working while you're away
+
+- **Three agents stand in for each other:** a job's first choice is Claude, Codex or Gemini; if it's out of usage the
+  next one carries on, and if all three are out the job **waits for the first to come back** and continues by itself.
+  Gemini (sign in once with `gemini`) only uses its Pro models and only works inside a project's own folder.
+- **It learns your answers:** when a job asks something you've already answered for that project, it carries on with
+  your answer and tells you (never for money, logins, sending or deleting). `/answers` · `/forget-answer N`.
+- **The laptop stays awake while jobs run**, and lets go when they're done (closing the lid still sleeps it).
+- **Jobs wait in line** when 3 are already working, and start by themselves. `/jobs` shows the line.
+- **Checked work:** a job that says it made a file that isn't there gets one more go first; self-fixes retry until
+  their tests pass (3 rounds) and get reviewed by a second agent before they go live.
+
 ## 🔧 Pip fixing itself
 
 Tell Pip what's wrong or what to add, on WhatsApp or in its terminal, and it works on its own code: in a separate

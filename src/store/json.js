@@ -35,12 +35,31 @@ export function writeJson(file, value) {
 }
 // ---- dates ("YYYY-MM-DD" or "YYYY-MM-DD HH:mm", local time) ----
 
+// Also reads what an AI sends instead (seconds "…15:00:00", a "T", milliseconds, a UTC "Z" or an offset, which is
+// turned into local time). An impossible date (30 Feb, 25:99) is null instead of quietly rolling over into another
+// day: before, "2026-11-20 15:00:00" was unreadable, so that reminder never fired.
 export function parseLocal(str) {
   if (!str) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(str.trim());
+  const s = String(str).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(s);
   if (!m) return null;
-  const [, y, mo, d, h, mi] = m;
-  return new Date(+y, +mo - 1, +d, h ? +h : 0, mi ? +mi : 0);
+  const [, y, mo, d, h, mi, , zone] = m;
+  if (h && (+h > 23 || +mi > 59)) return null;
+  if (zone) {
+    const t = new Date(s.replace(" ", "T"));
+    return Number.isNaN(t.getTime()) ? null : t;
+  }
+  const date = new Date(+y, +mo - 1, +d, h ? +h : 0, mi ? +mi : 0);
+  return date.getMonth() === +mo - 1 && date.getDate() === +d ? date : null;
+}
+
+// A date the way Pip keeps it ("YYYY-MM-DD", or "YYYY-MM-DD HH:mm" when it has a time). null for none ("" or null),
+// undefined when it can't be read (so the caller can say so instead of keeping a date that never fires).
+export function normalizeWhen(str) {
+  if (str === null || str === undefined || String(str).trim() === "") return null;
+  const d = parseLocal(str);
+  if (!d) return undefined;
+  return formatLocal(d, /\d[ T]\d{2}:\d{2}/.test(String(str)));
 }
 
 export function formatLocal(date, withTime = true) {

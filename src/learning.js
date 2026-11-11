@@ -100,7 +100,9 @@ export const LIKELY_WITHIN_MS = 3 * 60_000;
 export function likelyMistake(text, prev, { pending = null, now = Date.now() } = {}) {
   const t = String(text || "").trim();
   if (!prev?.ts || pending || now - prev.ts > LIKELY_WITHIN_MS || t.startsWith("/") || parseFeedback(t)) return null;
-  if (prev.via === "command" && !FAILED.test(prev.answer || "")) return null; // "send it" → "Sent" and then "no": not about that
+  // A command is code, not the AI: when one says "there's no #7" it's usually a typo in what you typed, not Pip's
+  // mistake, and fixing it with a self-fix only wastes money (found 2026-11-12: "ship 3", "/dev mistake 7").
+  if (prev.via === "command") return null;
   if (CORRECTION.test(t)) return "you corrected it";
   if (FAILED.test(prev.answer || "") && t.split(/\s+/).length <= 12) return "it failed and you tried again";
   return null;

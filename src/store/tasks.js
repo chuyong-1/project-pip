@@ -1,5 +1,5 @@
 // Your tasks and reminders (data/tasks.json), and how they're written in WhatsApp.
-import { readJson, writeJson, parseLocal, formatLocal } from "./json.js";
+import { readJson, writeJson, parseLocal, formatLocal, normalizeWhen } from "./json.js";
 
 // ---- tasks ----
 
@@ -32,16 +32,35 @@ export function nextOccurrence(str, repeat, from = new Date()) {
   return formatLocal(d, hasTime);
 }
 
+// due / remind_at kept as "YYYY-MM-DD[ HH:mm]". A date that can't be read is left out and named in `unread` on the
+// returned copy (not saved), so Pip asks instead of keeping a reminder that would never fire.
+function setDates(task, from, { keepNull = false } = {}) {
+  const unread = [];
+  for (const f of ["due", "remind_at"]) {
+    if (from[f] === undefined || (keepNull && from[f] === null)) continue;
+    const v = normalizeWhen(from[f]);
+    if (v === undefined) unread.push(String(from[f]));
+    else task[f] = v;
+  }
+  return unread;
+}
+const withUnread = (task, unread) => (unread.length ? { ...task, unread } : task);
+const toId = (x) => (typeof x === "string" && /^\s*#?\d+\s*$/.test(x) ? Number(x.replace("#", "")) : x);
+const toIds = (ids) => (Array.isArray(ids) ? ids : [ids]).map(toId);
+
 export function addTasks(items) {
   const db = loadTasks();
   const created = [];
   for (const item of items) {
     const task = { id: db.nextId++, done: false, reminded: false, created: formatLocal(new Date()) };
     for (const f of FIELDS) task[f] = item[f] ?? null;
-    task.priority = task.priority || "normal";
+    task.title = String(task.title || "").trim() || "Untitled task";
+    task.due = task.remind_at = null;
+    const unread = setDates(task, item);
+    task.priority = ["high", "normal", "low"].includes(task.priority) ? task.priority : "normal";
     if (!REPEATS.includes(task.repeat)) task.repeat = null;
     db.tasks.push(task);
-    created.push(task);
+    created.push(withUnread(task, unread));
   }
   saveTasks(db);
   return created;
@@ -49,35 +68,46 @@ export function addTasks(items) {
 
 export function updateTask(id, changes) {
   const db = loadTasks();
-  const task = db.tasks.find((t) => t.id === id);
+  const task = db.tasks.find((t) => t.id === toId(id));
   if (!task) return null;
   for (const f of FIELDS) {
+    if (f === "due" || f === "remind_at") continue;
     if (changes[f] !== undefined && changes[f] !== null) task[f] = changes[f];
   }
+  const unread = setDates(task, changes, { keepNull: true }); // null = unchanged, "" = cleared
   if (task.repeat === "none" || (task.repeat && !REPEATS.includes(task.repeat))) task.repeat = null;
   if (changes.due || changes.remind_at) task.reminded = false;
   saveTasks(db);
-  return task;
+  return withUnread(task, unread);
+}
+
+// The next one of a repeating task. Its reminder moves with it, even when there's no due date ("remind me every day
+// at 8pm": before, the next one lost its 8 pm reminder and got a made-up 9:00 due time instead). A repeating task with
+// no date at all gets just the next day, never a time (so no reminder appears out of nowhere).
+export function nextOf(t, now = new Date()) {
+  const due = t.due ? nextOccurrence(t.due, t.repeat, now) : t.remind_at ? null : nextOccurrence(formatLocal(now, false), t.repeat, now);
+  const r = parseLocal(t.remind_at);
+  const d0 = parseLocal(t.due);
+  const d1 = parseLocal(due);
+  const remind_at = !r ? null : d0 && d1 ? formatLocal(new Date(r.getTime() + (d1 - d0))) : nextOccurrence(t.remind_at, t.repeat, now);
+  return { due, remind_at };
 }
 
 export function setDone(ids, done = true) {
   const db = loadTasks();
-  const changed = db.tasks.filter((t) => ids.includes(t.id));
+  const want = toIds(ids);
+  const changed = db.tasks.filter((t) => want.includes(t.id));
   for (const t of changed) {
     const wasDone = t.done;
     t.done = done;
     t.completed = done ? formatLocal(new Date()) : null;
     // Repeating task: finishing it schedules the next one.
     if (done && !wasDone && t.repeat && !t.followUp) {
-      const next = { ...t, id: db.nextId++, done: false, reminded: false, completed: null, followUp: null, created: formatLocal(new Date()) };
-      next.due = nextOccurrence(t.due, t.repeat);
-      if (t.remind_at) {
-        const shift = (parseLocal(next.due) || new Date()) - (parseLocal(t.due) || new Date());
-        next.remind_at = t.due ? formatLocal(new Date(parseLocal(t.remind_at).getTime() + shift)) : null;
-      }
+      const next = { ...t, id: db.nextId++, done: false, reminded: false, completed: null, followUp: null, created: formatLocal(new Date()), ...nextOf(t) };
+      delete next.nextDue;
       db.tasks.push(next);
       t.followUp = next.id;
-      t.nextDue = next.due;
+      t.nextDue = next.due || next.remind_at;
     }
   }
   saveTasks(db);
@@ -86,8 +116,9 @@ export function setDone(ids, done = true) {
 
 export function deleteTasks(ids) {
   const db = loadTasks();
-  const removed = db.tasks.filter((t) => ids.includes(t.id));
-  db.tasks = db.tasks.filter((t) => !ids.includes(t.id));
+  const want = toIds(ids);
+  const removed = db.tasks.filter((t) => want.includes(t.id));
+  db.tasks = db.tasks.filter((t) => !want.includes(t.id));
   saveTasks(db);
   return removed;
 }
@@ -103,15 +134,40 @@ export function reminderTime(task) {
   return null;
 }
 
+// A repeating reminder you didn't mark done comes back at its next time (it used to fire once and then never again,
+// so "remind me every day at 8pm to take my meds" stopped after day one). Once that next time has come, the task moves
+// on to it: the latest one due, never one message per missed day (e.g. after the laptop was off for a week).
+export function rollRepeating(t, now = new Date()) {
+  if (t.done || !t.reminded || !REPEATS.includes(t.repeat) || t.followUp) return false;
+  const at = reminderTime(t);
+  if (!at) return false;
+  let cur = at;
+  for (let i = 0; i < 1000; i++) {
+    const next = parseLocal(nextOccurrence(formatLocal(cur), t.repeat, cur));
+    if (!next || next <= cur || next > now) break;
+    cur = next;
+  }
+  if (cur.getTime() === at.getTime()) return false;
+  const shift = cur - at;
+  for (const f of ["due", "remind_at"]) {
+    const d = parseLocal(t[f]);
+    if (d) t[f] = formatLocal(new Date(d.getTime() + shift), String(t[f]).includes(":"));
+  }
+  t.reminded = false;
+  return true;
+}
+
 export function takeDueReminders(now = new Date()) {
   const db = loadTasks();
+  let rolled = false;
+  for (const t of db.tasks) rolled = rollRepeating(t, now) || rolled;
   const due = db.tasks.filter((t) => {
     if (t.done || t.reminded) return false;
     const at = reminderTime(t);
     return at && at <= now;
   });
   for (const t of due) t.reminded = true;
-  if (due.length) saveTasks(db);
+  if (due.length || rolled) saveTasks(db);
   return due;
 }
 // ---- formatting for WhatsApp ----

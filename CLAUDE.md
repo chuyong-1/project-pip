@@ -203,23 +203,58 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   every restart. After a ship it lets the new version try twice; on the third start it `git revert`s the self-fix (an
   undo commit, nothing lost). WhatsApp connecting marks the ship good (`afterStart`), and Pip tells the owner either way.
 - **Getting smarter:** `docs/SELF-FIX.md` holds the lessons. Every self-fix reads it first and adds or sharpens one
-  lesson as part of its change, so a lesson takes effect only when that fix goes live.
+  lesson as part of its change, so a lesson takes effect only when that fix goes live. Only the relevant lessons reach a
+  job (`selectLessons`: those sharing words with the request, then the newest, at most 12).
+- **The loop (owner's request on 2026-11-12: "harness engineering and loop engineering … implement it"; "we can use 3
+  ai agents for loop engineering"):** build → Pip's own checks → when they fail, the same agent (same Claude session)
+  gets the failing output and tries again, at most `PIP_DEV_ROUNDS` (3) rounds → when they pass, a **different** agent
+  reviews the diff read-only (Gemini if Claude built it, else Claude or Codex; `reviewFix`, `PIP_DEV_REVIEW=0` turns it
+  off) → a real problem it names gets one more round, checked again. A fix only goes live when the checks pass and the
+  review passed or its problems were fixed; otherwise it waits ("ship N anyway" if the owner is sure).
 - Self-fixes never loosen the rules in this file unless the owner's own request asks for exactly that; when a fix
   seems to need it, the job stops and asks (`QUESTION:`).
 - Engine: Claude Code, Sonnet (or the model the owner names: "use opus"), $5 cap (`PIP_DEV_BUDGET_USD`), 40 minutes;
   a fresh session in the copy (Pip's own Claude Code sessions are 16–27 MB, too big to reopen for each fix), which is
   resumed when the job continues after a question.
 
-## 2f. Codex when Claude is out of usage (owner's request on 2026-11-12: "whenever claude is out of tokens use codex
-## for all of the work")
+## 2f. Three agents that stand in for each other (owner's requests on 2026-11-12: "whenever claude is out of tokens
+## use codex for all of the work"; "i have gemini pro as well"; "see fallback, if one doesnt then switch to the other";
+## "if the limit runs out wait for the limit to come back and continue"; "use only good models on gemini")
 
-- Every laptop job step that runs on Claude (jobs, planning, project jobs, self-fixes) that hits the Claude plan's
-  usage limit is done again by Codex Sol from the start, with the same task and Codex's own seals, and the owner is
-  told once (`claudeOrCodex` / `OUT_OF_USAGE` in `src/laptop.js`). For 30 minutes after, Claude jobs go straight to
-  Codex; a Claude run that works clears it. Only usage limits switch: a time limit, the spending cap or a crash are
-  reported as they are. Tested in `test/dev.test.js`.
+- Every laptop job step (jobs, planning, project jobs, self-fixes, reviews) runs through `runAgents` in
+  `src/laptop.js`: its first choice (Claude, Codex or Gemini, from the model) and then the others, in order
+  (`orderFor`). An agent that hits its usage limit is skipped until the time its message gives (`resetTime`, else 30
+  minutes); the owner is told once per switch. When every agent is out, the job **waits** until one is back and
+  carries on by itself (it re-checks every 15 s, at most 12 hours; `/stop N` still stops it). Only usage limits switch
+  or wait: a time limit, the spending cap or a crash are reported as they are. Tested in `test/harness.test.js`.
+- **Gemini** (Google's Gemini CLI, signed in with the owner's own Google account: the owner signs in themselves; an
+  `GEMINI_API_KEY` in `.env` also works; `PIP_GEMINI=0` turns it off): read-only work in its `plan` mode, other work in
+  `auto_edit` (it edits files in its workspace but runs no commands; Pip runs the checks). Its file tools reach its whole
+  workspace, so it only runs inside a project's own folder or a self-fix copy, never from the home folder or any folder
+  that contains Pip's (`geminiAllowed`). Only its best Pro model (`PIP_GEMINI_MODEL`, else the newest "pro" it lists,
+  else gemini-2.5-pro; never Flash or Lite: `bestGeminiModel`).
 - Pip's own chat answers (Haiku, `src/claude-cli.js`) are not switched: that would send the owner's messages to
-  OpenAI, which the owner hasn't approved (rule 3).
+  OpenAI or Google, which the owner hasn't approved (rule 3).
+
+## 2g. Working while the owner is away (owner's request on 2026-11-12: "remote control should be made as perfect as it
+## can be so that i can be somewhere else and my work is still being done"; choices: "Repeat job questions", "Awake
+## while jobs run")
+
+- **Learned answers** (`src/decisions.js`): the owner's answer to a job's `QUESTION:` is remembered with where it was
+  asked (the project's folder, "pip", or "laptop"). When a later job in the same place asks an alike question (75% of
+  its real words, at least two), it carries on with that answer and tells the owner, who can `/stop` it. Never for
+  anything about money, payments, logins, accounts, sending, deleting, restarting or agreeing to terms (`SENSITIVE`),
+  and at most twice in a row for one job. `/answers` lists them, `/forget-answer N` removes one. Yes/no gates (2b) are
+  never answered from memory.
+- **Awake while jobs run** (`src/awake.js`): while any job works, a hidden PowerShell asks Windows not to sleep
+  (`SetThreadExecutionState`, like a video player) and lets go when the last job ends, when Pip stops, or if Pip dies.
+  It changes no setting; closing the lid can still sleep the laptop. `PIP_KEEP_AWAKE=0` turns it off.
+- **The job line**: a job asked for while `MAX_JOBS` are working waits in line and starts by itself, oldest first, when
+  one finishes (`queue` in `src/laptop-control.js`; `/jobs` shows it). It lives in memory: a restart loses the line.
+- **A project job that asked something** carries on in its own folder and its kept session with the owner's answer
+  (before, it became a plain job in the home folder).
+- **Verify, then one more go**: a laptop job whose answer names files that aren't on the laptop gets one automatic
+  retry with exactly what's missing before the owner hears about it.
 
 ## 3. Cheapest model only
 
@@ -246,6 +281,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   "Remember more", up from 6000), older conversation is summarised
   into `data/summary.md`. Only new information is appended; the file is never rewritten, so Pip keeps learning.
   The summary keeps only what the owner said about their life, never the contents of chats, emails, files or job results.
+- **What goes in each prompt (owner's request on 2026-11-12: "find ways to manage context … and implement it"):** the
+  recent conversation is the last 16 exchanges but only as many as fit in ~35% of the budget, newest first
+  (`recentFor`); the learned notes are the ones sharing words with the message first, then the newest (`pickNotes`), not
+  just the newest part of the file. Self-fix jobs get only the relevant lessons (2e).
 
 ## 4a. Learning from mistakes (owner's request, 2026-11-10: "keep improving further")
 
@@ -259,7 +298,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - Pip also notices likely mistakes itself (`likelyMistake` in `src/learning.js`): when the owner's next message, within
   3 minutes, reads like a correction ("it should be a pdf", "no I meant…", "use chrome") or retries after an answer
   that failed. That note is saved with `auto: true`, silently (the reply doesn't change), never while Pip was waiting
-  for the owner's yes/no. `/doctor` shows how many are kept.
+  for the owner's yes/no. `/doctor` shows how many are kept. Not after a command (code, not the AI): "there's no #7" is
+  usually a typo in what the owner typed, not Pip's mistake.
 - **Fixing them (owner's choice on 2026-11-12: "Learn from mistakes"):** `/mistakes` lists the saved ones and whether
   each is fixed; `/dev mistakes` (the open ones, at most 5) or `/dev mistake N` starts a self-fix (2e, after the owner's
   yes) that finds why it happened, fixes the cause and adds the case to `test/evals.test.js`. The job gets only the

@@ -124,6 +124,42 @@ export function conversationFor(lanes, history) {
     .join("\n");
 }
 
+// ---- context management (owner's request, 2026-11-12: "find ways to manage context and improve it") ----
+// The recent conversation: the last 16 exchanges ("Remember more"), but only as many as fit in about a third of the
+// budget, newest kept first, so a few long answers can't push out the notes, tasks and your message.
+const RECENT_MAX = 16;
+const RECENT_MIN = 4;
+export function recentFor(lanes, history = store.recentHistory(RECENT_MAX), budget = BUDGET) {
+  let n = Math.min(RECENT_MAX, history.length);
+  let text = conversationFor(lanes, history.slice(-n));
+  while (n > RECENT_MIN && estimateTokens(text) > budget * 0.35) text = conversationFor(lanes, history.slice(-(--n)));
+  return text;
+}
+
+// What Pip has learned about you (data/summary.md): when it's longer than its share, the notes that share words with
+// your message come first, then the newest, kept in their original order. Before, only the newest part was sent, so a
+// note from last week about "Shanvi" was gone exactly when you asked about her.
+const NOTE_STOP = new Set("the a an to of in on for and or is it this that be with as at by from user user's they their them pip about when what wants".split(" "));
+const noteWords = (s) => new Set(String(s || "").toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, " ").split(" ").filter((w) => w.length > 2 && !NOTE_STOP.has(w)));
+export function pickNotes(text, query, chars) {
+  const all = String(text || "");
+  if (all.length <= chars) return all;
+  const lines = all.split("\n").filter((l) => /^\s*-\s+\S/.test(l));
+  const want = noteWords(query);
+  const scored = lines.map((l, i) => ({ l, i, s: [...noteWords(l)].filter((w) => want.has(w)).length }));
+  const keep = new Set();
+  let used = 0;
+  const take = (x) => {
+    if (keep.has(x.i) || used + x.l.length + 1 > chars) return;
+    keep.add(x.i);
+    used += x.l.length + 1;
+  };
+  for (const x of scored.filter((x) => x.s > 0).sort((a, b) => b.s - a.s || b.i - a.i)) if (used < chars / 2) take(x);
+  for (const x of [...scored].reverse()) take(x); // then the newest
+  const shown = scored.filter((x) => keep.has(x.i)).map((x) => x.l);
+  return `(${lines.length - shown.length} older notes not shown; these are the ones about this message, then the newest)\n${shown.join("\n")}`;
+}
+
 // The skill set a pending yes/no question belongs to.
 export function laneOfPending(p) {
   if (!p) return null;
@@ -150,7 +186,7 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
   const pending = store.getPending();
   const pendingVisible = pending && (!laneOfPending(pending) || lanes.includes(laneOfPending(pending)));
   const attachment = want("file_you_just_sent") ? store.loadState().attachment || null : null;
-  const recent = conversationFor(lanes, store.recentHistory(16)); // owner's choice, 2026-11-12: "Remember more" (was 10)
+  const recent = recentFor(lanes);
   const notes = store.readSummary();
   // The bits of the knowledge graph this message is about (src/graph.js), from the areas loaded for it. When there
   // are some, the older free-text notes get a smaller share of the prompt.
@@ -169,7 +205,7 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
   return [
     `Now: ${weekday} ${store.formatLocal(now)} (${tz})`,
     `Skills loaded for this message: core${lanes.length ? `, ${lanes.join(", ")}` : ""}`,
-    notes ? data("learned_notes", clip(notes.slice(-notesChars), notesChars)) : "",
+    notes ? data("learned_notes", pickNotes(notes, userText, notesChars)) : "",
     data("memory", memory.length ? memory.map((f) => `#${f.id} ${f.text}`).join("\n") : "(empty)"),
     known ? data("what_pip_knows", known) : "",
     want("open_tasks") ? data("open_tasks", JSON.stringify(tasks.filter((t) => !t.done).map(slim))) : "",
@@ -295,14 +331,17 @@ export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
+const NEEDS_TARGET = new Set(["open", "task", "find_file", "send_file", "search_text"]);
 export async function applyPlan(plan, actions, lastUserText = "") {
   const lines = [];
+  // A date the app couldn't read is left off the task and asked about, never kept as a reminder that can't fire.
+  const unreadNote = (t) => (t.unread?.length ? `\n⚠️ I couldn't read the time “${t.unread.join("”, “")}” for #${t.id}. When should it be?` : "");
   for (const t of store.addTasks((plan.add || []).map((a) => ({ ...a, title: a.title || "Untitled task" })))) {
-    lines.push(`✅ ${store.describeTask(t)}`);
+    lines.push(`✅ ${store.describeTask(t)}${unreadNote(t)}`);
   }
   for (const { id, ...changes } of plan.update || []) {
     const t = store.updateTask(id, changes);
-    lines.push(t ? `✏️ ${store.describeTask(t)}` : `⚠️ No task #${id}`);
+    lines.push(t ? `✏️ ${store.describeTask(t)}${unreadNote(t)}` : `⚠️ No task #${id}`);
   }
   for (const t of store.setDone(plan.complete || [], true)) {
     lines.push(`☑️ Done: #${t.id} ${t.title}${t.nextDue ? ` (next: ${t.nextDue})` : ""}`);
@@ -338,6 +377,11 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   const updateEvery = updatesEvery(lastUserText);
   for (const job of plan.laptop || []) {
     if (shotAfter && job.action === "screenshot") continue;
+    // An action that needs something to act on but got nothing ("Open null on the laptop?", an empty job): ask instead.
+    if (NEEDS_TARGET.has(job.action) && !String(job.target ?? "").trim()) {
+      extras.push(`🤔 ${{ open: "What should I open?", task: "What should the laptop job do?", find_file: "Which file should I look for?", send_file: "Which file should I send?", search_text: "What should I search your documents for?" }[job.action]}`);
+      continue;
+    }
     // A model is used only when YOU named it in this very message (never chosen by the AI on its own); otherwise the
     // job uses the default (Codex Sol, see chooseModels in src/laptop.js). "codex" on its own means Sol.
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
@@ -484,6 +528,8 @@ export const SMART_MODEL = "sonnet";
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = askForTests || (process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli);
   const smart = forwarded ? { on: false, text: userText } : thinkHarder(userText);
+  // "/smart" with nothing after it: ask, instead of sending an empty question to Sonnet.
+  if (smart.on && !smart.text) return "🧠 What should I think harder about? For example: */smart should I take the Zomato offer or wait for Swiggy?*";
   userText = smart.text || userText;
   const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
   takeCalls(); // start this message's record of Claude calls (for /why)

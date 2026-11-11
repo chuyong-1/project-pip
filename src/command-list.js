@@ -34,6 +34,8 @@ export const COMMANDS = [
   { cmd: "/ship", desc: "make a self-fix live: /ship 2", arg: true },
   { cmd: "/drop", desc: "throw a self-fix away: /drop 2", arg: true },
   { cmd: "/mistakes", desc: "mistakes Pip saved, and which are fixed" },
+  { cmd: "/answers", desc: "answers Pip reuses when a job asks again" },
+  { cmd: "/forget-answer", desc: "stop reusing one: /forget-answer 2", arg: true },
   { cmd: "/smart", desc: "think harder (Claude Sonnet) for one message: /smart …", arg: true },
   { cmd: "/topics", desc: "your conversations (#study, #work…)" },
   { cmd: "/new", desc: "fresh chat (the old one is saved)" },
