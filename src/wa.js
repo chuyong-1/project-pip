@@ -2,7 +2,7 @@
 import pkg from "whatsapp-web.js";
 import * as index from "./messages.js";
 import * as store from "./store.js";
-import { registerSelfChat, isSelfChat, sendToSelf } from "./whatsapp-guard.js";
+import { registerSelfChat, isSelfChat, sendToSelf, sendToSoloGroup } from "./whatsapp-guard.js";
 import { flushOutbox } from "./outbox.js";
 import { ctx, BOT_MARK, BACKFILL, BACKFILL_CHATS, status, changed, log, myIds, sentByBot, selfTests, health, normId } from "./ctx.js";
 
@@ -28,6 +28,22 @@ export async function tellMe(text, { keep = null, meta = null } = {}) {
     log(`Kept a ${keep} message for later: WhatsApp is ${status.whatsapp === "ready" ? "connected but the send failed" : status.whatsapp}.`);
   }
   return false;
+}
+
+// A reply to something you typed in a solo group (a group with only you in it) goes back into that group; the guard
+// checks again, right then, that you're still alone there. If not (or the send fails), it goes to your self-chat.
+// Only direct replies go to a group: reminders, job updates and everything else always use your self-chat.
+export async function replyWhere(chatId, text) {
+  if (String(chatId).endsWith("@g.us") && status.whatsapp === "ready") {
+    try {
+      const msg = await sendToSoloGroup(ctx.wa, chatId, `${BOT_MARK} ${text}`);
+      if (msg?.id?._serialized) sentByBot.add(msg.id._serialized);
+      return true;
+    } catch (e) {
+      log("Couldn't reply in that group, using your self-chat:", e.message);
+    }
+  }
+  return tellMe(text);
 }
 
 // Sends what the outbox kept, once WhatsApp is back.

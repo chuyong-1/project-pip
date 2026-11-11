@@ -22,7 +22,29 @@ export function splitTopic(text) {
   return { topic: MAIN_NAMES.has(name) ? MAIN : name, rest: (m[2] || "").trim() };
 }
 
-export const currentTopic = (state = store.loadState()) => state.topic || MAIN;
+// A solo group's own topic, from its name: "Pip · Study" → "study", "Work stuff 📁" → "work-stuff". Null when the
+// name has nothing usable (then the group just shares the conversation you're in).
+export function groupTopic(name) {
+  const words = String(name || "").normalize("NFKD").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const rest = words[0] === "pip" && words.length > 1 ? words.slice(1) : words;
+  const slug = rest.join("-").slice(0, 20).replace(/-+$/, "");
+  if (!/^\p{L}[\p{L}\p{N}_-]{1,19}$/u.test(slug)) return null;
+  return MAIN_NAMES.has(slug) ? MAIN : slug;
+}
+
+// Runs fn inside a topic's conversation, then goes back to the one you were in. (Solo groups: each group keeps its
+// own conversation without changing which topic your self-chat is on.)
+export async function inTopic(name, fn) {
+  const before = currentTopic();
+  if (!name || name === before || !switchTopic(name).ok) return fn();
+  try {
+    return await fn();
+  } finally {
+    switchTopic(before);
+  }
+}
+
+export const currentTopic =(state = store.loadState()) => state.topic || MAIN;
 export const topicLabel = (t = currentTopic()) => (t === MAIN ? "" : `#${t}`);
 
 // Switches the conversation: the current one is put aside, the topic's own comes back. → { ok, topic, count, isNew }

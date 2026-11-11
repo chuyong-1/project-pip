@@ -9,9 +9,10 @@ import qrcode from "qrcode-terminal";
 import * as store from "./store.js";
 import * as index from "./messages.js";
 import { findClaude } from "./claude-cli.js";
-import { registerSelfChat } from "./whatsapp-guard.js";
+import { registerSelfChat, soloGroup } from "./whatsapp-guard.js";
+import { groupTopic, inTopic } from "./topics.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, TOMORROW_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
-import { tellMe, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
+import { tellMe, replyWhere, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
 import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
 import { mediaName, saveFile } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
@@ -297,7 +298,10 @@ export function start() {
     }
     // Only text YOU type in your own "Message yourself" chat is an instruction; every other chat is read-only data
     // (src/incoming.js, tested on its own).
-    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK });
+    // A group where you are the ONLY member is another chat with yourself (owner's choice, 2026-11-11: "Yes, solo
+    // groups"). Checked live for every message of yours in a group; any doubt means it's an ordinary group.
+    const group = msg.fromMe && chatId.endsWith("@g.us") ? await soloGroup(ctx.wa, chatId) : { solo: false };
+    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK, soloGroup: group.solo });
     if (c.kind === "pip") return;
     if (c.kind === "data") {
       index.add(
@@ -322,26 +326,36 @@ export function start() {
 
     health.lastSelfMessage = new Date().toISOString();
     if (c.kind === "file") {
-      ctx.selfChatId = chatId;
-      registerSelfChat(chatId);
+      // (A file sent in a solo group is taken too; Pip's answer about it comes to your self-chat.)
+      if (!group.solo) {
+        ctx.selfChatId = chatId;
+        registerSelfChat(chatId);
+      }
       receiveFile(msg, c.forwarded).catch((e) => log("Receiving a file failed:", e?.stack || e));
       return;
     }
     if (c.kind === "ignore") return;
     const body = c.body;
-    ctx.selfChatId = chatId; // reply where you wrote
-    registerSelfChat(chatId);
+    if (!group.solo) {
+      ctx.selfChatId = chatId; // reply where you wrote
+      registerSelfChat(chatId);
+    }
     core.emit("incoming", body);
     // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
     // and the AI treats them as data only.
     const forwarded = c.kind === "forwarded";
-    if (!forwarded) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
-    const instant = !forwarded && skipsQueue(body); // commands and quick lookups don't wait behind Claude
+    if (!forwarded && !group.solo) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
+    // A solo group keeps its own conversation (a topic named after the group), so it always takes its turn in line.
+    const topic = group.solo ? groupTopic(group.name) : null;
+    if (group.solo) log(`From your solo group "${group.name}" (only you are in it)${topic ? `, conversation #${topic}` : ""}.`);
+    const instant = !forwarded && !group.solo && skipsQueue(body); // commands and quick lookups don't wait behind Claude
     const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
     const job = async () => {
       if (forwarded) working(item);
-      const reply = forwarded ? await think(body, "whatsapp", { forwarded: true }) : await route(body, "whatsapp", { item, quick: instant });
-      await tellMe(reply);
+      const answer = () => (forwarded ? think(body, "whatsapp", { forwarded: true }) : route(body, "whatsapp", { item, quick: instant }));
+      const reply = group.solo ? await inTopic(topic, answer) : await answer();
+      // The answer goes back where you wrote: your self-chat, or the solo group (checked again right before sending).
+      await (group.solo ? replyWhere(chatId, reply) : tellMe(reply));
     };
     if (instant) job().catch((e) => log("Error:", e?.stack || e)); // no waiting behind Claude
     else enqueue(job).finally(() => untrack(item));

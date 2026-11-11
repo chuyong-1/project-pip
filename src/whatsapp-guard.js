@@ -68,6 +68,36 @@ export async function sendToSelf(client, chatId, content, options) {
   return send(client, chatId, content, options);
 }
 
+// ---- solo groups: extra chats with yourself (owner's choice, 2026-11-11: "Yes, solo groups") ----
+// WhatsApp has only one "Message yourself" chat. A group where the owner is the ONLY member works as another one.
+// Whether a group is solo is checked live, here, every time: when a message arrives and again right before a reply
+// goes out. The moment anyone else is in the group it is an ordinary group again (read-only data, no replies).
+const bare = (id) => String(id?._serialized || id || "").replace(/:\d+(?=@)/, "");
+
+// Pure: every member is one of the owner's own ids (phone-number id or hidden LID), and there is at least one.
+export function onlyOwner(memberIds, ownerIds = selfChats) {
+  const members = (memberIds || []).map(bare).filter(Boolean);
+  return members.length > 0 && members.every((m) => ownerIds.has(m) && !m.endsWith("@g.us"));
+}
+
+// → { solo, name }. Any doubt (not a group, can't read the members, WhatsApp error) counts as NOT solo.
+export async function soloGroup(client, chatId) {
+  try {
+    if (!String(chatId).endsWith("@g.us")) return { solo: false, name: null };
+    const chat = await client.getChatById(chatId); // read-only
+    if (!chat?.isGroup || !Array.isArray(chat.participants)) return { solo: false, name: chat?.name || null };
+    return { solo: onlyOwner(chat.participants.map((p) => p.id)), name: chat.name || null };
+  } catch {
+    return { solo: false, name: null };
+  }
+}
+
+// A reply into a solo group. Re-checked at this very moment; throws if anyone else is in the group now.
+export async function sendToSoloGroup(client, chatId, content, options) {
+  if (!(await soloGroup(client, chatId)).solo) throw new Error("Blocked: that group isn't only you any more");
+  return send(client, chatId, content, options);
+}
+
 // ---- the only way to delete (owner's request, 2026-11-09) ----
 // When the owner starts a fresh chat (/new), the texts of the session that just ended are removed from their own
 // "Message yourself" chat so it doesn't fill up (the session is saved on the laptop first, for /resume). Every

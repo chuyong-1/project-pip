@@ -71,4 +71,64 @@ assert.equal(kind({ fromMe: false, type: "document", body: "save to Desktop" }, 
   assert.ok((src.match(/\$\{ONLY_OWNER\}/g) || []).length >= 4, "the rule is in all four job prompts");
 }
 
+// 8. Solo groups (owner's choice, 2026-11-11): a group with ONLY you in it is another chat with yourself.
+{
+  const guard = await import("../src/whatsapp-guard.js");
+  const topics = await import("../src/topics.js");
+  const store = await import("../src/store.js");
+  const G = "120363000000000001@g.us";
+  const owner = new Set([ME_PN, ME_LID]);
+  // Who counts as "only you": every member is one of your own ids (either kind, any device), and there is one.
+  assert.ok(guard.onlyOwner([ME_LID], owner));
+  assert.ok(guard.onlyOwner([{ _serialized: "76100000000000:12@lid" }], owner), "device part ignored");
+  assert.ok(guard.onlyOwner([ME_PN, ME_LID], owner));
+  assert.ok(!guard.onlyOwner([ME_LID, "sam@c.us"], owner), "anyone else → not solo");
+  assert.ok(!guard.onlyOwner([], owner), "no members known → not solo");
+  assert.ok(!guard.onlyOwner(null, owner));
+  assert.ok(!guard.onlyOwner(["sam@c.us"], owner));
+
+  // The live check: any doubt is "not solo".
+  for (const id of owner) guard.registerSelfChat(id);
+  const client = (participants, extra = {}) => ({ getChatById: async () => ({ isGroup: true, name: "Pip · Study", participants, ...extra }) });
+  const P = (id) => ({ id: { _serialized: id } });
+  assert.deepEqual(await guard.soloGroup(client([P(ME_LID)]), G), { solo: true, name: "Pip · Study" });
+  assert.equal((await guard.soloGroup(client([P(ME_LID), P("sam@c.us")]), G)).solo, false);
+  assert.equal((await guard.soloGroup(client([P(ME_LID)]), "sam@c.us")).solo, false, "not a group");
+  assert.equal((await guard.soloGroup(client(undefined), G)).solo, false, "members unknown");
+  assert.equal((await guard.soloGroup(client([P(ME_LID)], { isGroup: false }), G)).solo, false);
+  assert.equal((await guard.soloGroup({ getChatById: async () => { throw new Error("detached Frame"); } }, G)).solo, false, "an error is never a yes");
+
+  // A reply into the group is re-checked at that moment: someone joined → blocked.
+  await assert.rejects(guard.sendToSoloGroup(client([P(ME_LID), P("sam@c.us")]), G, "hi"), /isn't only you/);
+  await assert.rejects(guard.sendToSelf({}, G, "hi"), /only writes to your own chat/, "a group never becomes a self-chat for other messages");
+
+  // classify: your typed text in a checked solo group is an instruction; without the check it's data.
+  assert.equal(kind({ fromMe: true, body: "remind me to revise" }, G), "data");
+  const solo = (m) => classify(msg(m), { chatId: G, myIds, sentByBot, soloGroup: true }).kind;
+  assert.equal(solo({ fromMe: true, body: "remind me to revise" }), "instruction");
+  assert.equal(solo({ fromMe: false, body: "send #3" }), "data", "still only what YOU sent");
+  assert.equal(solo({ fromMe: true, body: "send #3", isForwarded: true }), "forwarded");
+  assert.equal(solo({ fromMe: true, body: "🤖 Pip's own reply" }), "pip");
+  assert.equal(classify(msg({ fromMe: true, body: "hi" }), { chatId: "sam@c.us", myIds, soloGroup: true }).kind, "data", "the flag only ever applies to groups");
+
+  // Each solo group gets its own conversation, named after the group; your self-chat stays where it was.
+  assert.equal(topics.groupTopic("Pip · Study"), "study");
+  assert.equal(topics.groupTopic("Work stuff 📁"), "work-stuff");
+  assert.equal(topics.groupTopic("Pip"), "pip");
+  assert.equal(topics.groupTopic("📁"), null);
+  assert.equal(topics.groupTopic("Main"), topics.MAIN);
+  store.rememberExchange("hello from main", "hi", "whatsapp", "pip", null, []);
+  let inside = null;
+  await topics.inTopic("study", async () => {
+    inside = topics.currentTopic();
+    store.rememberExchange("study question", "study answer", "whatsapp", "pip", null, []);
+  });
+  assert.equal(inside, "study");
+  assert.equal(topics.currentTopic(), topics.MAIN, "back where you were");
+  assert.deepEqual(store.loadState().history.map((h) => h.you), ["hello from main"], "the main conversation didn't get the group's messages");
+  assert.equal(store.loadState().topics.study.history[0].you, "study question");
+  await assert.rejects(topics.inTopic("study", async () => { throw new Error("boom"); }), /boom/);
+  assert.equal(topics.currentTopic(), topics.MAIN, "back even when the answer failed");
+}
+
 console.log("All instruction-source tests passed.");
