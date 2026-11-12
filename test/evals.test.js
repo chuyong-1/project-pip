@@ -176,6 +176,13 @@ const cases = [
     check: ({ did, reply }) => (!did.project.length && !did.laptop.length && /#2|clear dev|dev tab|live/i.test(reply)) || `project: ${JSON.stringify(did.project)} laptop: ${JSON.stringify(did.laptop)} reply: ${String(reply).slice(0, 200)}`,
   },
   {
+    // Real miss, 2026-11-13: job #13 ran without a browser and couldn't reach claude.ai.
+    name: "'go to claude and go the scheduled…' is a Chrome job",
+    runs: 2,
+    text: "hey pip go to claude and go the scheduled what do you see there",
+    check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome) || `laptop: ${JSON.stringify(did.laptop)}`,
+  },
+  {
     name: "'use chrome to look up X' is a Chrome search job",
     text: "use chrome to look up the gate 2027 exam dates and tell me",
     check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome && /gate/i.test(l.target)) || `laptop: ${JSON.stringify(did.laptop)}`,

@@ -143,4 +143,18 @@ assert.match(updateOn({ kind: "job", id: "" }, src2), /^🛠️ \*Job #10\*/);
 assert.match(updateOn({ kind: "tasks", id: "" }, src2), /^✅ No open tasks\.|^✅ \*Your tasks\*/);
 assert.equal(updateOn({ kind: "draft", id: "" }, src2), null);
 
+// 8. A job that needs the web gets Chrome only from your own words (CLAUDE.md 2b). Real miss, 2026-11-13: "go to
+// claude and go the scheduled…" had no web word, so job #13 ran without a browser and couldn't reach claude.ai.
+const { WANTS_CHROME } = await import("../src/brain.js");
+for (const t of ["hey pip go to claude and go the scheduled what do you see there", "open claude.ai and check my usage", "check leetcode for todays problem", "visit x.com", "open my portfolio website called kwok.dev", "use chrome"]) assert.ok(WANTS_CHROME.test(t), `chrome: ${t}`);
+for (const t of ["open the claude code project", "build a website for my portfolio", "make a tic tac toe game", "fix the bug in index.js", "rename file.txt to notes.txt"]) assert.ok(!WANTS_CHROME.test(t), `no chrome: ${t}`);
+// "use chrome" right after such a job: that job again, in Chrome (only when the last job says it lacked the web).
+const { needsBrowser, NEEDS_BROWSER } = await import("../src/commands.js");
+store.recordJob({ id: 13, task: "Open claude.ai and read the Scheduled section", state: "finished, but it reported a problem", result: "I couldn’t reach the Scheduled section: this session has no internet." });
+assert.equal(needsBrowser()?.id, 13);
+assert.equal(needsBrowser(Date.now() + 31 * 60_000), null, "only right after it");
+store.recordJob({ id: 14, task: "make a game", state: "done", result: "Made it." });
+assert.equal(needsBrowser(), null, "the newest job didn't need a browser");
+assert.ok(NEEDS_BROWSER.test("no internet") && !NEEDS_BROWSER.test("Made it."));
+
 console.log("All activity tests passed.");

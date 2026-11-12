@@ -340,7 +340,9 @@ export function limitForwarded(plan) {
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
-export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?)\b/i;
+export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?|urls?|(?:go|went) (?:on|to) (?:the )?(?:web|site)|(?:go to|open|visit|check|on|in) (?:the )?(?:claude(?![\s.-]*code)|chatgpt|github|notion|canva|leetcode|outlook|figma|coursera|udemy|netflix|discord|slack|perplexity)(?:\.(?:ai|com))?)\b|\b[a-z0-9-]+\.(?:com|ai|in|org|io|net|dev|app|co|edu|gov|me)\b/i;
+// Real miss, 2026-11-13: "go to claude and go the scheduled what do you see there" had none of the web words, so job
+// #13 ran without Chrome and couldn't reach claude.ai. Web addresses, "website/url" and "go to/open <known site>" count.
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 

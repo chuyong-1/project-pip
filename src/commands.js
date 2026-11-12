@@ -45,6 +45,14 @@ import { forDisplay, forAi } from "./private.js";
 export { privateBlock, forDisplay, forAi } from "./private.js";
 export { actions, sendDraftNow, replyContext, wantsReply, EVERYONE } from "./actions.js";
 
+// The newest job (last 30 minutes) whose answer says it needed a browser it didn't have. null otherwise.
+export const NEEDS_BROWSER = /no internet|internet access|couldn[’']?t (?:reach|open|access|load)|can[’']?t (?:reach|open|access)|offline|no network|network access|no browser|browser|chrome|web ?page|website/i;
+export function needsBrowser(now = Date.now()) {
+  const last = store.recentJobs().at(-1);
+  if (!last?.task || !last.at || now - (store.parseLocal(last.at)?.getTime() || 0) > 30 * 60_000) return null;
+  return NEEDS_BROWSER.test(String(last.result || "")) ? last : null;
+}
+
 // ---- the brain ----
 
 export async function think(text, source, { forwarded = false, confirmSend, retry = null } = {}) {
@@ -429,10 +437,17 @@ function jobCommands(text, lower, { confirmSend }) {
   // "#5 use the blue one": your answer to a job that stopped to ask you something. It continues with your answer.
   if ((m = text.trim().match(/^#(\d+)\s+([\s\S]{1,1000})$/))) return continueJob(Number(m[1]), m[2].trim());
   // /rerun N: start an earlier job again with the same instructions (asks for your yes like any job).
-  if ((m = lower.match(/^\/rerun\s+#?(\d+)$/))) {
+  // "/rerun N chrome": the same, in your Chrome (you typed "chrome": your words decide, CLAUDE.md 2b).
+  if ((m = lower.match(/^\/rerun\s+#?(\d+)(\s+(?:in\s+|with\s+)?chrome)?[\s.!]*$/))) {
     const old = store.recentJobs().find((j) => String(j.id) === m[1]);
     if (!old?.task || old.task === "(earlier job)") return `⚠️ I don't have the instructions for job #${m[1]} any more.`;
-    return laptopAction("task", old.task, { confirmSend });
+    return laptopAction("task", old.task, { confirmSend, chrome: Boolean(m[2]) });
+  }
+  // "use chrome" / "try again in chrome" right after a job that couldn't reach the web (no browser): that job again,
+  // in your Chrome, after your yes (real miss, 2026-11-13: job #13 couldn't reach claude.ai and said "try again").
+  if (/^(?:(?:ok(?:ay)?|then|so|yes)[\s,]+)?(?:use|try(?: it)?(?: again)?(?: in| with| using)?|do it(?: again)?(?: in| with| using)?|run it(?: again)?(?: in| with| using)?|open it in)\s+(?:my\s+)?chrome[\s.!?]*$/.test(lower)) {
+    const old = needsBrowser();
+    if (old) return laptopAction("task", old.task, { confirmSend, chrome: true });
   }
   // Self-fixes (src/dev.js): "/dev <what to fix or add>" asks for your yes; "/dev #N …" carries one on in its copy;
   // "ship N" makes one live (your typed word is the go-ahead); "drop N" throws one away. /dev alone lists them.

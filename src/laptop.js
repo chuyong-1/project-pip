@@ -1413,7 +1413,11 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   // The job's own words count: if it says something failed, the heading says so too.
   const head = !check.ok ? `🛠️ Job #${job.id} finished${who}, but something's missing` : reportsProblem(summary) ? `⚠️ Job #${job.id} finished${who}, but it hit a problem` : `🛠️ Job #${job.id} done${who}`;
   job.problem = reportsProblem(summary);
-  return `${head} · ${progress.minutes()} min:\n${clipText(summary, 3000)}${checked}${opened}${failed}${denied}\n_${bill}_`;
+  // It needed the web but ran without your Chrome (decided by your words, 2b): say how to give it the browser.
+  const browser = !job.chrome && job.problem && /no internet|internet access|couldn[’']?t (?:reach|open|access|load)|offline|no network|browser|chrome|web ?page|website/i.test(summary)
+    ? `\n🌐 This job ran without a browser. Say *use chrome* and I'll do it again in your Chrome (after your yes).`
+    : "";
+  return `${head} · ${progress.minutes()} min:\n${clipText(summary, 3000)}${checked}${opened}${failed}${denied}${browser}\n_${bill}_`;
 }
 
 // Simple one-step task (same default models as any job).
