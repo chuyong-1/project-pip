@@ -23,6 +23,7 @@ const VIEWS = ["today", "chat", "tasks", "drafts", "dev"];
 const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", drafts: "Drafts", apps: "Apps", graph: "Graph", search: "Search", files: "Files", dev: "Dev", log: "Log" };
 // Tabs where ↑↓ pick a row and Enter acts on it (when the input is empty).
 const PICKABLE = new Set(["inbox", "tasks", "drafts"]);
+const CONFIRM_MS = Number(process.env.PIP_CONFIRM_MINUTES || 15) * 60_000; // an unanswered y/n gives up after this
 const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 const TIPS = [
@@ -184,7 +185,7 @@ function taskLines(data, width, selId = null) {
   const open = data.tasks.filter((t) => !t.done);
   const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
   open.sort((a, b) => key(a) - key(b) || a.id - b.id);
-  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (↑↓ pick · Enter = done · /undo · /del N · or just tell Pip)`, { dim: true })];
+  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (↑↓ pick · Enter = done · /undo · /remove task N · /clear tasks · or just tell Pip)`, { dim: true })];
   // Today's progress: tasks due today, and how many are done (a little bar to fill up).
   const today = store.formatLocal(now, false);
   const dueToday = data.tasks.filter((t) => String(t.due || "").startsWith(today));
@@ -727,14 +728,27 @@ export function App() {
     setTimeout(() => process.exit(0), 200);
   }
 
+  // The y/n question. Unanswered, it gives up after CONFIRM_MS as a no (2026-11-12: one sat on screen for 9 hours,
+  // Pip counted as busy the whole time, so nothing else ran and it never restarted onto new code).
+  function askYesNo(draft) {
+    return new Promise((resolve) => {
+      const c = { draft, resolve: (yes) => (clearTimeout(c.timer), resolve(yes)) };
+      c.timer = setTimeout(() => {
+        setConfirm((cur) => (cur === c ? null : cur));
+        c.resolve(false);
+        note(`⏱️ No answer in ${Math.max(1, Math.round(CONFIRM_MS / 60000))} minutes, so I didn't ${draft.kind === "laptop" ? "start it" : "send it"}. Ask again when you're ready.`);
+      }, CONFIRM_MS);
+      setConfirm(c);
+    });
+  }
   function confirmSend(draft) {
     if (draft?.kind === "laptop") {
       setView("chat");
-      return new Promise((resolve) => setConfirm({ draft, resolve }));
+      return askYesNo(draft);
     }
     if (!draft || draft.status !== "pending") return Promise.resolve(true); // core reports the error
     setView("drafts");
-    return new Promise((resolve) => setConfirm({ draft, resolve }));
+    return askYesNo(draft);
   }
 
   async function submit(raw) {
@@ -837,7 +851,7 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip|smart|think)\b/i.test(text); // plain Haiku chat, switching modes, thinking harder
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.

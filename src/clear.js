@@ -4,6 +4,9 @@
 //   /clear          the chat (every topic), done tasks, old drafts, finished laptop jobs and the log
 //   /clear chat | tasks | drafts | jobs | log      just that one
 //   /clear apps     rejected applications            /clear saved   saved conversations (/resume)
+//   /clear tasks    every task, open ones too (owner's request, 2026-11-12: "an option to clear tasks … so that i can
+//                   remove all tasks or remove a specific one like /remove task 1"); /clear done tasks: only finished
+//                   ones, as plain /clear does. One task: /remove task N (src/commands.js).
 // What it never touches: open tasks, drafts still waiting for your yes, your memory, picks, applications still open,
 // the search index of your chats, and WhatsApp itself (only /new clears Pip's own texts there, see CLAUDE.md rule 1).
 // The chat is saved for /resume before it's cleared, and the nightly backup (backups/) keeps the last 14 days.
@@ -31,6 +34,10 @@ export function clearPlan(keys = DEFAULT) {
     } else if (key === "tasks") {
       const n = store.loadTasks().tasks.filter((t) => t.done).length;
       out.push({ key, count: n, line: `✅ Tasks: ${plural(n, "done task")} (open ones stay)` });
+    } else if (key === "alltasks") {
+      const all = store.loadTasks().tasks;
+      const open = all.filter((t) => !t.done).length;
+      out.push({ key, count: all.length, line: `✅ Tasks: *all ${plural(all.length, "task")}* (${open} open, ${all.length - open} done)` });
     } else if (key === "drafts") {
       const n = store.loadDrafts().drafts.filter((d) => !["pending", "approved"].includes(d.status)).length;
       out.push({ key, count: n, line: `📝 Drafts: ${plural(n, "sent or discarded draft")} (waiting ones stay)` });
@@ -77,6 +84,10 @@ export function doClear(keys) {
       const ids = store.loadTasks().tasks.filter((t) => t.done).map((t) => t.id);
       store.deleteTasks(ids);
       done.push(`✅ ${plural(ids.length, "done task")}`);
+    } else if (key === "alltasks") {
+      const ids = store.loadTasks().tasks.map((t) => t.id);
+      store.deleteTasks(ids);
+      done.push(`✅ ${plural(ids.length, "task")}`);
     } else if (key === "drafts") {
       done.push(`📝 ${plural(store.removeFinishedDrafts(), "old draft")}`);
     } else if (key === "jobs") {
@@ -112,6 +123,9 @@ export function doClear(keys) {
 
 // "/clear", "/clear tasks drafts", "/clear all". Asks first (your yes is read in src/answers.js). Null for anything else.
 export function clearCommand(text) {
+  // Said in words ("clear the tasks", "remove all my tasks", "delete all tasks"): the same question as /clear tasks,
+  // decided by code so the AI never wipes the list on its own.
+  if (/^(?:please\s+)?(?:clear|remove|delete|wipe)\s+(?:all\s+(?:of\s+)?)?(?:the\s+|my\s+)?(?:existing\s+)?tasks?(?:\s+list)?(?:\s+please)?[\s.!]*$/i.test(text.trim()) && !/^(?:clear|remove|delete|wipe)\s+(?:the\s+|my\s+)?task[\s.!]*$/i.test(text.trim())) text = "/clear tasks";
   const m = text.trim().match(/^\/clear(?:\s+(.+))?$/i);
   if (!m) return null;
   const words = (m[1] || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
@@ -120,10 +134,13 @@ export function clearCommand(text) {
   else if (words.length) {
     keys = [...new Set(words.map((w) => WORDS[w]).filter(Boolean))];
     if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph. E.g. */clear tasks*, or */clear* for the usual ones.`;
+    // Naming tasks means all of them; "done"/"finished" keeps it to the finished ones.
+    if (keys.includes("tasks") && !words.some((w) => /^(done|finished|completed|old)$/.test(w))) keys = keys.map((k) => (k === "tasks" ? "alltasks" : k));
   }
   const plan = clearPlan(keys).filter((p) => p.count > 0);
   if (!plan.length) return "🧹 Nothing to clear there. It's already tidy.";
-  const prompt = `🧹 *Clear these?*\n${plan.map((p) => p.line).join("\n")}\nStays: open tasks, waiting drafts, your memory, picks and open applications. WhatsApp itself isn't touched.\nReply *yes* to clear, or *no*.`;
+  const stays = keys.includes("alltasks") ? "waiting drafts, your memory, picks and open applications" : "open tasks, waiting drafts, your memory, picks and open applications";
+  const prompt = `🧹 *Clear these?*\n${plan.map((p) => p.line).join("\n")}\nStays: ${stays}. WhatsApp itself isn't touched.\nReply *yes* to clear, or *no*.`;
   store.askPending({ question: `Clear ${plan.map((p) => p.key).join(", ")}? (waiting for yes/no)`, type: "confirm_clear", keys: plan.map((p) => p.key), prompt });
   return prompt;
 }

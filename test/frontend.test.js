@@ -7,6 +7,7 @@ import path from "path";
 
 process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "assistant-frontend-"));
 delete process.env.ANTHROPIC_API_KEY;
+process.env.PIP_CONFIRM_MINUTES = "0.03"; // an unanswered y/n gives up after ~2 s here (15 min for real)
 const store = await import("../src/store.js");
 const index = await import("../src/messages.js");
 const { commandMenu, suggestCommand, COMMANDS } = await import("../src/command-list.js");
@@ -142,6 +143,14 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
   assert.match(frame(), /Press y or n · Send draft #1 to Sam\?/, "your y is still needed (the key hint first, so a long line can't hide it)");
   await type("n", 300);
   assert.equal(store.loadDrafts().drafts[0].status, "pending", "nothing was sent");
+  // Nobody answers: the question gives up as a no, so Pip isn't stuck on it (it once sat there for 9 hours).
+  await type("\r", 300);
+  assert.match(frame(), /Press y or n/);
+  await new Promise((r) => setTimeout(r, 2600));
+  assert.doesNotMatch(frame(), /Press y or n/, "the question went away by itself");
+  assert.equal(store.loadDrafts().drafts[0].status, "pending", "and nothing was sent");
+  await type("y", 300);
+  assert.equal(store.loadDrafts().drafts[0].status, "pending", "a late y does nothing");
   app.unmount();
 }
 

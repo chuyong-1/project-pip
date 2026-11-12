@@ -8,6 +8,7 @@ export const COMMANDS = [
   { cmd: "/week", desc: "the next 7 days" },
   { cmd: "/done", desc: "finish a task: /done 3", arg: true },
   { cmd: "/del", desc: "delete a task: /del 3", arg: true },
+  { cmd: "/remove", desc: "remove a task: /remove task 1", arg: true },
   { cmd: "/undo", desc: "bring back the task you just finished here" },
   { cmd: "/drafts", desc: "messages waiting for your yes" },
   { cmd: "/send", desc: "send a draft (asks y/n): /send 2", arg: true },

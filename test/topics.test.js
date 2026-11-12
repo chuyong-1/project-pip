@@ -103,7 +103,31 @@ await command("/clear saved");
 assert.match(store.getPending().prompt, /Saved conversations: \d+ \(\*can't be undone\*/);
 assert.match(await command("yes"), /saved conversation/);
 assert.equal(store.listSessions(10).length, 0);
-assert.match(await command("/clear tasks"), /Nothing to clear there/);
+assert.match(await command("/clear done tasks"), /Nothing to clear there/, "finished ones only: none left");
+// /clear tasks: every task, open ones too (owner's request, 2026-11-12), after a yes.
+store.addTasks([{ title: "second open one" }]);
+r = await command("/clear tasks");
+assert.match(r, /all 2 tasks\* \(2 open, 0 done\)/);
+assert.doesNotMatch(r, /Stays: open tasks/);
+assert.equal(store.loadTasks().tasks.length, 2, "nothing removed before your yes");
+assert.match(await command("yes"), /🧹 Cleared: ✅ 2 tasks/);
+assert.equal(store.loadTasks().tasks.length, 0);
+// /remove task N: one (or a few) at once, no question; a wrong number says so.
+const [t1, t2, t3] = store.addTasks([{ title: "buy milk" }, { title: "call mum" }, { title: "pay rent" }]);
+assert.equal(await command(`/remove task ${t1.id}`), `🗑️ Removed: #${t1.id} buy milk`);
+r = await command(`/remove tasks ${t2.id}, ${t3.id} and 99`);
+assert.match(r, new RegExp(`Removed: #${t2.id} call mum\\n🗑️ Removed: #${t3.id} pay rent\\n⚠️ No task #99\\.`));
+assert.equal(store.loadTasks().tasks.length, 0);
+assert.match(await command("/remove task"), /Which one\? \*\/remove task 3\*/);
+assert.match(await command("/del 42"), /No task #42/);
+// In words: the same yes/no question (never straight to the AI, which once "remembered" to wipe them on its own).
+store.addTasks([{ title: "keep me" }]);
+for (const phrase of ["clear the tasks", "remove all my tasks", "Delete all tasks please"]) {
+  assert.match(await command(phrase), /Clear these\?\*\n✅ Tasks: \*all 1 task\*/, phrase);
+  assert.match(await command("no"), /kept everything/);
+}
+assert.equal(store.loadTasks().tasks.length, 1);
+assert.doesNotMatch(String(await command("clear the task")), /Clear these/, "one task, unnamed: not a wipe");
 assert.match(await command("/clear banana"), /I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph/);
 
 // A question waiting behind /clear is kept (clearing the chat doesn't drop it).

@@ -275,7 +275,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // ---- your own commands ----
 // These never go to the AI, so only you can approve a draft. Each handler looks at your message and returns a reply,
@@ -422,7 +422,7 @@ function studyCommand(text, lower, { confirmSend }) {
   return isStudyRequest(text) && text.trim().length < 200 ? laptopAction("task", text.trim(), { confirmSend }) : null;
 }
 
-// /done N, /del N
+// /done N, /del N, /remove task N
 function taskShortcuts(text, lower) {
   let m;
   if ((m = lower.match(/^\/done\s+#?(\d+)$/))) {
@@ -430,11 +430,18 @@ function taskShortcuts(text, lower) {
     changed();
     return t ? `☑️ Done: #${t.id} ${t.title}` : `⚠️ No task #${m[1]}.`;
   }
-  if ((m = lower.match(/^\/(?:del|delete)\s+#?(\d+)$/))) {
-    const [t] = store.deleteTasks([Number(m[1])]);
+  // "/del 3", "/remove task 1", "/remove tasks 2 5", "/delete #4" (owner's request, 2026-11-12: "remove a specific one
+  // like /remove task 1"). All of them: /clear tasks (asks first, src/clear.js).
+  if ((m = lower.match(/^\/(?:del|delete|remove|rm)\s+(?:(?:the\s+)?tasks?\s+)?(#?\d+(?:(?:\s*,\s*|\s+and\s+|\s+)#?\d+)*)[\s.!]*$/))) {
+    const want = [...new Set(m[1].match(/\d+/g).map(Number))];
+    const gone = store.deleteTasks(want);
     changed();
-    return t ? `🗑️ Removed: #${t.id} ${t.title}` : `⚠️ No task #${m[1]}.`;
+    const missing = want.filter((id) => !gone.some((t) => t.id === id));
+    const lines = gone.map((t) => `🗑️ Removed: #${t.id} ${t.title}`);
+    if (missing.length) lines.push(`⚠️ No task ${missing.map((id) => `#${id}`).join(", ")}.`);
+    return lines.join("\n");
   }
+  if (/^\/(?:remove|rm)\s+(?:all\s+)?(?:the\s+)?tasks?[\s.!]*$/.test(lower)) return "Which one? */remove task 3* removes task #3 (the Tasks tab shows the numbers). To remove all of them: */clear tasks*.";
   return null;
 }
 
@@ -477,7 +484,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|remove|rm|discard|stop|resume)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);
