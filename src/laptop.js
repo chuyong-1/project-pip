@@ -1110,8 +1110,7 @@ export function mergeReviews(reviews) {
       const k = l.toLowerCase().replace(/\s*\([a-z]+\)$/, "").replace(/\W+/g, " ");
       return seen.has(k) ? false : (seen.add(k), true);
     })
-    .slice(0, 8)
-    .join("\n");
+    .join("\n"); // no cap here: each review already holds at most 5, and a dropped problem would never be fixed
   const who = got.map((r) => ENGINE_LABEL[r.engine] || r.engine).join(" and ");
   return { ok: !notes, notes, who, engines: got.map((r) => r.engine), cost: got.reduce((n, r) => n + (r.cost || 0), 0) };
 }
