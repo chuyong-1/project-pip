@@ -45,7 +45,7 @@ export const COMMANDS = [
   { cmd: "/new", desc: "fresh chat (the old one is saved)" },
   { cmd: "/resume", desc: "earlier chats" },
   { cmd: "/clean", desc: "wipe the chat now (saved for /resume)" },
-  { cmd: "/clear", desc: "clear what a tab shows" },
+  { cmd: "/clear", desc: "clear what a tab shows (/clear whatsapp: my old texts)" },
   { cmd: "/memory", desc: "what Pip remembers" },
   { cmd: "/forget", desc: "forget one thing: /forget 2", arg: true },
   { cmd: "/know", desc: "explore what Pip knows: /know Priya", arg: true },

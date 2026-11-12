@@ -10,7 +10,7 @@ const READ_ONLY = /^(_|get|fetch|reload|download|is|search|serialize|toJSON)/;
 // setDeviceName is called by the library at startup; it only relabels the local browser and is a no-op without options.
 const CLIENT_LIFECYCLE = new Set(["constructor", "inject", "initialize", "attachEventListeners", "initWebVersionCache", "destroy", "setDeviceName"]);
 const originalSendMessage = pkg.Client.prototype.sendMessage;
-const originalDelete = pkg.Message.prototype.delete; // used ONLY by deleteSessionTexts below
+const originalDelete = pkg.Message.prototype.delete; // used ONLY by deleteSessionTexts and deleteOldPipTexts below
 
 function lock(cls, allowExtra = new Set()) {
   if (!cls?.prototype) return;
@@ -98,29 +98,63 @@ export async function sendToSoloGroup(client, chatId, content, options) {
   return send(client, chatId, content, options);
 }
 
-// ---- the only way to delete (owner's request, 2026-11-09) ----
+// ---- the ways to delete (owner's requests, 2026-11-09 and 2026-11-13): only these two functions ----
 // When the owner starts a fresh chat (/new), the texts of the session that just ended are removed from their own
 // "Message yourself" chat so it doesn't fill up (the session is saved on the laptop first, for /resume). Every
 // message is re-checked here before it goes: it must be in the owner's self-chat, sent from the owner's own account,
 // a plain text message (never a photo, file or voice note), not forwarded and not starred, and on the list of ids Pip
 // recorded during that session. "Delete for me", so no "message deleted" placeholders are left. Nothing else can
 // delete anything.
+// The one check every delete goes through: in the owner's self-chat, sent from the owner's own account, a plain text
+// message (never a photo, file or voice note), not forwarded and not starred.
+const norm = (id) => String(id || "").replace(/:\d+(?=@)/, ""); // same rule as chatIdOf in ctx.js: device suffixes dropped
+function deletable(msg) {
+  const remote = typeof msg?.id?.remote === "object" ? msg.id.remote?._serialized : msg?.id?.remote;
+  const inSelfChat = isSelfChat(norm(remote || msg?.to));
+  return Boolean(msg && msg.fromMe && inSelfChat && msg.type === "chat" && !msg.hasMedia && !msg.isStarred && !(msg.isForwarded || msg._data?.isForwarded));
+}
+
 export async function deleteSessionTexts(client, ids, { pauseMs = 150, deleteFn = originalDelete } = {}) {
   let deleted = 0;
   let skipped = 0;
   for (const id of ids) {
     try {
       const msg = await client.getMessageById(id);
-      // The chat the message is in (same rule as chatIdOf in ctx.js: device suffixes like ":12@" dropped).
-      const norm = (id) => String(id || "").replace(/:\d+(?=@)/, "");
-      const remote = typeof msg?.id?.remote === "object" ? msg.id.remote?._serialized : msg?.id?.remote;
-      const inSelfChat = isSelfChat(norm(remote || msg?.to));
-      const ok = msg && msg.fromMe && inSelfChat && msg.type === "chat" && !msg.hasMedia && !msg.isStarred && !(msg.isForwarded || msg._data?.isForwarded);
-      if (!ok) {
+      if (!deletable(msg)) {
         skipped++;
         continue;
       }
       await deleteFn.call(msg, false); // false = delete for me (tests pass a recorder instead)
+      deleted++;
+      if (pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
+    } catch {
+      skipped++;
+    }
+  }
+  return { deleted, skipped };
+}
+
+// ---- the second delete (owner's request, 2026-11-13: "deletes old messages sent by pip on whatsapp chat to clear its
+// own chat"; only after their yes on /clear whatsapp) ----
+// Pip's own texts in the owner's self-chat that are older than `olderThanSec` and start with Pip's mark, found by
+// reading the chat, so it also reaches texts the session list lost (a restart, more than 3000, an old session). Same
+// per-message check as above, plus "starts with Pip's mark": the owner's own typed messages are never touched.
+export async function deleteOldPipTexts(client, chatId, { mark, olderThanSec = 86400, limit = 1000, pauseMs = 150, nowSec = Date.now() / 1000, deleteFn = originalDelete } = {}) {
+  if (!mark) throw new Error("Blocked: deleteOldPipTexts needs Pip's mark");
+  if (!isSelfChat(norm(chatId))) throw new Error("Blocked: deleteOldPipTexts only works in your own chat");
+  const chat = await client.getChatById(chatId); // read-only
+  const msgs = await chat.fetchMessages({ limit }); // read-only
+  let deleted = 0;
+  let skipped = 0;
+  for (const msg of msgs) {
+    try {
+      const old = Number(msg?.timestamp) > 0 && nowSec - Number(msg.timestamp) >= olderThanSec;
+      const pips = typeof msg?.body === "string" && msg.body.startsWith(mark);
+      if (!old || !pips || !deletable(msg)) {
+        skipped++;
+        continue;
+      }
+      await deleteFn.call(msg, false);
       deleted++;
       if (pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
     } catch {

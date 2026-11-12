@@ -17,6 +17,11 @@ How a self-fix works, in short:
 Newest first. Each one: what went wrong, what fixed it, and what to do next time. Sharpen an old lesson rather than
 adding a near-copy.
 
+- **2026-11-13 · Delete Pip's old WhatsApp messages** — Cause: the only delete (`/new`) worked from a list of ids Pip
+  recorded, so texts it lost track of (restart, old sessions) stayed. Fix: `/clear whatsapp` (after a yes) reads the
+  self-chat and deletes Pip's own old texts through `deleteOldPipTexts`, sharing one `deletable` check with the other
+  delete; CLAUDE.md rule 1 names it. Next time: a new WhatsApp write goes in `src/whatsapp-guard.js` with the shared
+  check and a test with a recorder `deleteFn`, and CLAUDE.md must say so (guard + CLAUDE.md need the owner's `ship N`).
 - **2026-11-13 · Several agents at the same time** — Cause: the self-fix review asked only one other agent, one step
   after another. Fix: `reviewFix` now asks every agent except the builder at once (`Promise.all`), and `mergeReviews`
   joins the answers (any problem counts, repeats said once). `PIP_DEV_PARALLEL=0` goes back to one reviewer. Next time:

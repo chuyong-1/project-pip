@@ -22,7 +22,14 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   is saved first (`data/sessions/`, for `/resume`), then `deleteSessionTexts` in the guard removes only that session's
   plain texts from the self-chat ("delete for me"): the ids Pip recorded (your typed messages to Pip and Pip's text
   replies), re-checked one by one (self-chat, sent by you, plain text, not forwarded, not starred). Never photos, files,
-  forwarded messages, other chats or anything from before Pip. It is the only delete in the code.
+  forwarded messages, other chats or anything from before Pip. 
+- **Second delete exception (owner's request on 2026-11-13: "deletes old messages sent by pip on whatsapp chat to clear
+  its own chat"):** `/clear whatsapp` (or `/clean whatsapp`), only after the owner's yes (`y` / `yes`), deletes Pip's own
+  plain texts older than a day from the "Message yourself" chat ("delete for me"), found by reading the chat
+  (`deleteOldPipTexts` in the guard). Each must start with Pip's mark, be in the self-chat, sent by the owner's account,
+  plain text, not forwarded, not starred: never the owner's own messages, photos, files, other chats or groups. It is
+  not part of plain `/clear` or `/clear all`. These two functions (`deleteSessionTexts`, `deleteOldPipTexts`) are the
+  only deletes in the code.
 
 ## 2. Only the owner gives instructions (prompt-injection safety)
 

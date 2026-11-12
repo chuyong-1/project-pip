@@ -129,7 +129,7 @@ for (const phrase of ["clear the tasks", "remove all my tasks", "Delete all task
 }
 assert.equal(store.loadTasks().tasks.length, 1);
 assert.doesNotMatch(String(await command("clear the task")), /Clear these/, "one task, unnamed: not a wipe");
-assert.match(await command("/clear banana"), /I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph/);
+assert.match(await command("/clear banana"), /I can clear: chat, tasks, drafts, jobs, log, apps, saved, graph or whatsapp/);
 
 // A question waiting behind /clear is kept (clearing the chat doesn't drop it).
 store.setPending(null);

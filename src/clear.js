@@ -3,15 +3,18 @@
 // just the screen), after your yes:
 //   /clear          the chat (every topic), done tasks, old drafts, finished laptop jobs and the log
 //   /clear chat | tasks | drafts | jobs | log      just that one
+//   /clear whatsapp   Pip's own texts in your WhatsApp self-chat older than a day (owner's request, 2026-11-13); never
+//                   your own messages, photos, files, starred or forwarded ones. Not part of plain /clear or /clear all.
 //   /clear apps     rejected applications            /clear saved   saved conversations (/resume)
 //   /clear tasks    every task, open ones too (owner's request, 2026-11-12: "an option to clear tasks … so that i can
 //                   remove all tasks or remove a specific one like /remove task 1"); /clear done tasks: only finished
 //                   ones, as plain /clear does. One task: /remove task N (src/commands.js).
 // What it never touches: open tasks, drafts still waiting for your yes, your memory, picks, applications still open,
-// the search index of your chats, and WhatsApp itself (only /new clears Pip's own texts there, see CLAUDE.md rule 1).
+// the search index of your chats, and WhatsApp itself (only /new and /clear whatsapp delete Pip's own texts there, see CLAUDE.md rule 1).
 // The chat is saved for /resume before it's cleared, and the nightly backup (backups/) keeps the last 14 days.
 import * as store from "./store.js";
-import { core, changed } from "./ctx.js";
+import { core, changed, ctx, status, log, BOT_MARK } from "./ctx.js";
+import { deleteOldPipTexts } from "./whatsapp-guard.js";
 import { lines as logLines } from "./console-capture.js";
 import { startFreshChat } from "./brain.js";
 import { listLearned, clearLearned } from "./graph.js";
@@ -19,7 +22,8 @@ import { loadDev, saveDevItem } from "./dev.js";
 
 const DEFAULT = ["chat", "tasks", "drafts", "jobs", "log"];
 const ALL = [...DEFAULT, "apps", "saved", "graph"];
-const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved", graph: "graph", knowledge: "graph", learned: "graph" };
+const WA_KEEP_SEC = 86400; // /clear whatsapp leaves the last day of Pip's texts
+const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved", whatsapp: "whatsapp", wa: "whatsapp", graph: "graph", knowledge: "graph", learned: "graph" };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What would be cleared, with counts. → [{ key, count, line }]
@@ -54,6 +58,9 @@ export function clearPlan(keys = DEFAULT) {
     } else if (key === "saved") {
       const n = store.listSessions(1000).length;
       out.push({ key, count: n, line: `🗂️ Saved conversations: ${n} (*can't be undone*: /resume won't find them)` });
+    } else if (key === "whatsapp") {
+      // Counted only when it runs (it has to read the chat), so it always counts as one thing to confirm.
+      out.push({ key, count: 1, line: "💚 WhatsApp: my own texts in your self-chat older than a day (*can't be undone*; your messages, photos, files, starred and forwarded ones stay)" });
     } else if (key === "graph") {
       const n = listLearned().length;
       out.push({ key, count: n, line: `🕸️ Knowledge graph: ${plural(n, "link")} learned from what you said (what comes from your tasks, apps and picks stays)` });
@@ -113,6 +120,8 @@ export function doClear(keys) {
       done.push(`💼 ${plural(n, "rejected application")}`);
     } else if (key === "saved") {
       done.push(`🗂️ ${plural(store.clearSessions(), "saved conversation")}`);
+    } else if (key === "whatsapp") {
+      done.push(clearWhatsApp());
     } else if (key === "graph") {
       done.push(`🕸️ ${plural(clearLearned(), "learned link")}`);
     }
@@ -120,6 +129,16 @@ export function doClear(keys) {
   core.emit("cleared", keys); // the screen drops what it was showing, too
   changed();
   return `🧹 Cleared: ${done.join(" · ")}.`;
+}
+
+// Deletes Pip's own old texts from the self-chat, in the background (reading the chat takes a while). → the line for the reply
+export function clearWhatsApp() {
+  if (status.whatsapp !== "ready") return "💚 WhatsApp isn't connected, so nothing was deleted there";
+  setTimeout(async () => {
+    const r = await deleteOldPipTexts(ctx.wa, ctx.selfChatId || ctx.myId, { mark: BOT_MARK, olderThanSec: WA_KEEP_SEC }).catch((e) => ({ deleted: 0, skipped: 0, error: e?.message }));
+    log(r.error ? `Couldn't clear my old texts from your self-chat: ${r.error}` : `Cleared ${r.deleted} of my old text(s) from your self-chat.`);
+  }, 500);
+  return "💚 clearing my old texts from your self-chat now";
 }
 
 // Cleaning the Dev tab (owner's request, 2026-11-12: "i asked it to be able to clean the dev tab… it cleans the chat
@@ -159,6 +178,7 @@ export function clearCommand(text) {
   // Said in words ("clear the tasks", "remove all my tasks", "delete all tasks"): the same question as /clear tasks,
   // decided by code so the AI never wipes the list on its own.
   if (/^(?:please\s+)?(?:clear|remove|delete|wipe)\s+(?:all\s+(?:of\s+)?)?(?:the\s+|my\s+)?(?:existing\s+)?tasks?(?:\s+list)?(?:\s+please)?[\s.!]*$/i.test(text.trim()) && !/^(?:clear|remove|delete|wipe)\s+(?:the\s+|my\s+)?task[\s.!]*$/i.test(text.trim())) text = "/clear tasks";
+  if (/^\/clean\s+(?:my\s+)?(?:whatsapp|wa)[\s.!]*$/i.test(text.trim())) text = "/clear whatsapp"; // /clean whatsapp, like /clean dev
   const m = text.trim().match(/^\/clear(?:\s+(.+))?$/i);
   if (!m) return null;
   const words = (m[1] || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
@@ -166,14 +186,14 @@ export function clearCommand(text) {
   if (words.includes("all") || words.includes("everything")) keys = words.includes("saved") ? ALL : [...DEFAULT, "apps"];
   else if (words.length) {
     keys = [...new Set(words.map((w) => WORDS[w]).filter(Boolean))];
-    if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps, saved or graph. E.g. */clear tasks*, or */clear* for the usual ones.`;
+    if (!keys.length) return `🧹 I can clear: chat, tasks, drafts, jobs, log, apps, saved, graph or whatsapp. E.g. */clear tasks*, or */clear* for the usual ones.`;
     // Naming tasks means all of them; "done"/"finished" keeps it to the finished ones.
     if (keys.includes("tasks") && !words.some((w) => /^(done|finished|completed|old)$/.test(w))) keys = keys.map((k) => (k === "tasks" ? "alltasks" : k));
   }
   const plan = clearPlan(keys).filter((p) => p.count > 0);
   if (!plan.length) return "🧹 Nothing to clear there. It's already tidy.";
   const stays = keys.includes("alltasks") ? "waiting drafts, your memory, picks and open applications" : "open tasks, waiting drafts, your memory, picks and open applications";
-  const prompt = `🧹 *Clear these?*\n${plan.map((p) => p.line).join("\n")}\nStays: ${stays}. WhatsApp itself isn't touched.\nReply *yes* to clear, or *no*.`;
+  const prompt = `🧹 *Clear these?*\n${plan.map((p) => p.line).join("\n")}\nStays: ${stays}.${keys.includes("whatsapp") ? "" : " WhatsApp itself isn't touched."}\nReply *yes* to clear, or *no*.`;
   store.askPending({ question: `Clear ${plan.map((p) => p.key).join(", ")}? (waiting for yes/no)`, type: "confirm_clear", keys: plan.map((p) => p.key), prompt });
   return prompt;
 }
