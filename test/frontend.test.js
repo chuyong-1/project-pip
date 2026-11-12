@@ -139,7 +139,7 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
   await type("\x1b[B");
   assert.match(frame(), /▶ #1 → Sam.*↵ send \(asks y\/n\)/);
   await type("\r", 300);
-  assert.match(frame(), /Send draft #1 to Sam\?.*\[y\/n\]/, "your y is still needed");
+  assert.match(frame(), /Press y or n · Send draft #1 to Sam\?/, "your y is still needed (the key hint first, so a long line can't hide it)");
   await type("n", 300);
   assert.equal(store.loadDrafts().drafts[0].status, "pending", "nothing was sent");
   app.unmount();

@@ -2,7 +2,7 @@
 //  Safe, run directly:      findFiles, screenshot, status, lock
 //  Need the owner's "yes":  runTask (Claude Code with tools), power (shutdown/restart/sleep), open (app/website)
 // See CLAUDE.md. Callers in core.js decide which ones need the yes; this file only does the work.
-import { spawn, spawnSync } from "child_process";
+import { spawn, spawnSync, execFile } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -505,10 +505,13 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
   const giveUpAt = Date.now() + maxWaitMs;
   const first = order[0];
   let last = first;
+  const tried = new Set(); // turned out not to be set up: not tried again in this step
+  const ready = (e) => !tried.has(e) && HAS[e]();
   for (;;) {
     for (const e of order) {
       if (opts.job?.cancelled) throw new Error("stopped by you");
-      if (!HAS[e]() || outUntil(e)) continue;
+      if (!ready(e) || outUntil(e)) continue;
+      const before = last;
       if (e !== last) {
         onSwitch(last, e);
         last = e;
@@ -518,6 +521,13 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
       try {
         r = await RUN[e](run);
       } catch (err) {
+        // Not set up after all (Gemini not signed in, settings Pip won't run with): the next one carries on.
+        if (err?.unavailable && !opts.job?.cancelled) {
+          console.log(`${ENGINE_LABEL[e]} skipped: ${String(err.message).slice(0, 160)}`);
+          tried.add(e);
+          last = before;
+          continue;
+        }
         if (opts.job?.cancelled || !outOfUsage(err?.message)) throw err;
         limitedUntil[e] = resetTime(err.message);
         continue;
@@ -529,7 +539,7 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
       if (!r.error) limitedUntil[e] = 0;
       return { ...r, engine: e, switched: e !== first };
     }
-    const usable = order.filter((e) => HAS[e]());
+    const usable = order.filter(ready);
     if (!usable.length) throw new Error(`none of ${order.map((e) => ENGINE_LABEL[e]).join(", ")} is set up on the laptop`);
     const back = Math.min(...usable.map((e) => outUntil(e) || Date.now()));
     if (!wait || back > giveUpAt) throw new Error(`${usable.map((e) => ENGINE_LABEL[e]).join(", ")} ${usable.length === 1 ? "is" : "are all"} out of usage${wait ? " for more than 12 hours" : ""}`);
@@ -549,70 +559,132 @@ export const waitText = (job, until) => `⏸️ Job #${job.id}: Claude, Codex an
 // The usual order for a job whose first choice is this model.
 export const orderFor = (model) => ({ claude: ["claude", "codex", "gemini"], codex: ["codex", "claude", "gemini"], gemini: ["gemini", "claude", "codex"] })[engineOf(model)];
 
-// ---- Gemini (Google's Gemini CLI, signed in with the owner's Google account; owner's request, 2026-11-12: "i have
-// gemini pro as well … use only good models on gemini") ----
-// Runs `gemini -p` headless. Planning and reviews in its read-only "plan" mode; work in "auto_edit" (it may edit files
-// in its workspace but not run commands; Pip runs the checks itself). Its workspace is the folder it runs in, so it
-// only ever runs inside a project's folder or a self-fix copy (geminiAllowed), never from your home folder.
-// Only its best Pro model: PIP_GEMINI_MODEL, else the newest "pro" one it lists, else gemini-2.5-pro (never Flash/Lite).
+// ---- Gemini, through Google's Antigravity CLI (`agy`), signed in with the owner's Google account (owner's requests,
+// 2026-11-12: "i have gemini pro as well … use only good models on gemini"; Google switched the Gemini CLI off for
+// personal and AI Pro accounts in June 2026, so: "i guess we can try the antigravity cli once") ----
+// Runs `agy` headless (stream-json in and out; the prompt goes on stdin, never on the command line). Planning and
+// reviews in its read-only "plan" mode; work in "accept-edits" (it may edit files in its workspace; commands, web pages
+// and MCP tools would need an approval, which headless runs can't get, so they're refused; Pip runs the checks).
+// Its workspace is the folder it runs in, so it only ever runs inside a project's folder or a self-fix copy
+// (geminiAllowed), never from your home folder. It isn't used at all when its settings file loosens that
+// (agySettingsProblem). Only its best Gemini model, never Flash, Lite or a non-Gemini model (bestGeminiModel).
 export function findGemini() {
-  if (process.env.GEMINI_ENTRY && fs.existsSync(process.env.GEMINI_ENTRY)) return process.env.GEMINI_ENTRY;
-  const base = path.join(process.env.APPDATA || path.join(HOME, "AppData", "Roaming"), "npm", "node_modules", "@google", "gemini-cli");
+  if (process.env.AGY_EXE && fs.existsSync(process.env.AGY_EXE)) return process.env.AGY_EXE;
+  const exe = path.join(process.env.LOCALAPPDATA || path.join(HOME, "AppData", "Local"), "agy", "bin", "agy.exe");
+  return fs.existsSync(exe) ? exe : null;
+}
+export const AGY_SETTINGS = () => path.join(HOME, ".gemini", "antigravity-cli", "settings.json");
+// Why Pip won't use agy with these settings, or null. The settings are the owner's, for their own agy use; Pip only
+// reads them, and steps aside when they would let a headless run do more than edit files in its folder.
+export function agySettingsProblem(s) {
+  if (!s || typeof s !== "object") return null;
+  if (s.toolPermission && !["request-review", "strict"].includes(s.toolPermission)) return `its settings say toolPermission "${s.toolPermission}"`;
+  if (s.allowNonWorkspaceAccess === true) return "its settings allow work outside its folder";
+  if ((s.permissions?.allow || []).length) return "its settings have allow rules";
+  if (Array.isArray(s.hooks) ? s.hooks.length : s.hooks && Object.keys(s.hooks).length) return "its settings have hooks";
+  return null;
+}
+function readAgySettings() {
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(base, "package.json"), "utf8"));
-    const bin = typeof pkg.bin === "string" ? pkg.bin : Object.values(pkg.bin || {})[0];
-    const entry = bin && path.join(base, bin);
-    return entry && fs.existsSync(entry) ? entry : null;
+    return JSON.parse(fs.readFileSync(AGY_SETTINGS(), "utf8"));
   } catch {
     return null;
   }
 }
-// Signed in (Google account) or an API key in .env.
-export const geminiSignedIn = () => Boolean(process.env.GEMINI_API_KEY) || fs.existsSync(path.join(HOME, ".gemini", "oauth_creds.json"));
-export const geminiReady = () => process.env.PIP_GEMINI !== "0" && Boolean(findGemini()) && geminiSignedIn();
+// The sign-in lives in Windows Credential Manager, so Pip finds out on the first run: a run that says it isn't
+// signed in puts Gemini aside for 30 minutes (the others carry on), and the owner is told how to sign in.
+let geminiSignInFailedAt = 0;
+export const __setGeminiSignIn = (at) => (geminiSignInFailedAt = at); // tests
+export const geminiSignedIn = () => Date.now() - geminiSignInFailedAt > 30 * 60_000;
+export const geminiReady = () => process.env.PIP_GEMINI !== "0" && Boolean(findGemini()) && geminiSignedIn() && !agySettingsProblem(readAgySettings());
 export function geminiAllowed(cwd) {
   if (!cwd) return false;
   const dir = path.resolve(cwd);
   const inside = (p, d) => !path.relative(d, p).startsWith("..") && !path.isAbsolute(path.relative(d, p));
   return dir.toLowerCase() !== path.resolve(HOME).toLowerCase() && !inside(OWN_FOLDER, dir) && !inside(dir, OWN_FOLDER);
 }
-let geminiModelCache = null;
+// From `agy models` ("gemini-4-argon-high   Gemini 4 Argon (High)"): the best Gemini model there. Newest version
+// first, then Carbon > Argon > Pro, then high effort. Never Flash, Lite, Nano, Gemma, or another company's model.
 export function bestGeminiModel(listing) {
-  const ids = [...String(listing || "").matchAll(/\(([a-z0-9.-]+)\)/gi)].map((m) => m[1]).filter((id) => /pro/i.test(id) && !/flash|lite|nano|gemma/i.test(id));
-  const version = (id) => (id.match(/(\d+(?:\.\d+)?)/) || [0, 0])[1] * 1;
-  return ids.sort((a, b) => version(b) - version(a) || (/preview|exp/i.test(a) ? 1 : 0) - (/preview|exp/i.test(b) ? 1 : 0))[0] || null;
+  const family = (id) => (/carbon/.test(id) ? 3 : /argon/.test(id) ? 2 : /pro/.test(id) ? 1 : 0);
+  const effort = (id) => (/-high$/.test(id) ? 2 : /-medium$/.test(id) ? 1 : 0);
+  const version = (id) => Number((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]);
+  const ids = String(listing || "")
+    .split(/\r?\n/)
+    .map((l) => (l.trim().match(/^(gemini-[a-z0-9.-]+)/i) || [])[1]?.toLowerCase())
+    .filter((id) => id && family(id) && !/flash|lite|nano|gemma|preview|exp/.test(id));
+  return ids.sort((a, b) => version(b) - version(a) || family(b) - family(a) || effort(b) - effort(a))[0] || null;
 }
-export function geminiModel() {
+let geminiModelCache = null;
+export async function geminiModel() {
   if (process.env.PIP_GEMINI_MODEL) return process.env.PIP_GEMINI_MODEL;
-  if (geminiModelCache && Date.now() - geminiModelCache.at < 6 * 3_600_000) return geminiModelCache.id;
-  let id = null;
-  try {
-    const entry = findGemini();
-    const r = entry && spawnSync(process.execPath, [entry, "--list-models"], { encoding: "utf8", timeout: 30_000, windowsHide: true, cwd: os.tmpdir() });
-    id = bestGeminiModel(r?.stdout);
-  } catch {}
-  geminiModelCache = { id: id || "gemini-2.5-pro", at: Date.now() };
+  if (geminiModelCache && Date.now() - geminiModelCache.at < (geminiModelCache.id ? 6 * 3_600_000 : 5 * 60_000)) return geminiModelCache.id;
+  const exe = findGemini();
+  const listing = await new Promise((resolve) => {
+    if (!exe) return resolve("");
+    execFile(exe, ["models"], { encoding: "utf8", timeout: 60_000, windowsHide: true, cwd: os.tmpdir() }, (e, out) => resolve(String(out || "")));
+  });
+  geminiModelCache = { id: bestGeminiModel(listing), at: Date.now() };
   return geminiModelCache.id;
 }
+const NOT_SIGNED_IN = /auth(?:entication|enticate)? required|not (?:signed|logged) in|sign ?in|log ?in|credential|unauthenticated/i;
 
-function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
-  const entry = findGemini();
-  if (!entry) throw new Error("Gemini CLI isn't installed");
+// The files under `dir` that git sees as changed (to catch a read-only run that edited something anyway).
+function gitChanges(dir) {
+  try {
+    const r = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: dir, encoding: "utf8", timeout: 20_000, windowsHide: true });
+    return r.status === 0 ? r.stdout : null;
+  } catch {
+    return null;
+  }
+}
+
+async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
+  const exe = findGemini();
+  if (!exe) throw Object.assign(new Error("the Antigravity CLI isn't installed"), { unavailable: true });
   if (!geminiAllowed(cwd)) throw new Error("Gemini only works inside a project's own folder");
-  const model = geminiModel();
-  const args = [entry, "-p", "Do what the instructions above say.", "-o", "json", "-m", model, "--approval-mode", readOnly ? "plan" : "auto_edit"];
+  const problem = agySettingsProblem(readAgySettings());
+  if (problem) throw Object.assign(new Error(`Pip won't use Gemini: ${problem}`), { unavailable: true });
+  const model = await geminiModel();
+  if (!model) throw Object.assign(new Error("Gemini's model list came back without a good model (is agy signed in? run agy once in a terminal)"), { unavailable: true });
+  const before = readOnly ? gitChanges(cwd) : null;
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--mode", readOnly ? "plan" : "accept-edits", "--disable-slash-commands", "--print-timeout", `${Math.max(1, Math.ceil(timeoutMs / 60_000))}m`];
   onEvent?.({ step: `Gemini (${model}) is working` });
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
-    let out = "";
+    let buf = "";
     let err = "";
+    let result = null;
     const timer = setTimeout(() => {
       spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
       reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
-    }, timeoutMs);
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
+    }, timeoutMs + 60_000);
+    const onLine = (line) => {
+      let ev;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (ev.event === "result") result = ev.result || {};
+      const s = ev.step_update;
+      if (s?.step_type === "tool" && s.state === "DONE" && s.tool_info) {
+        const p = s.tool_info.parameters || {};
+        const file = p.TargetFile || p.AbsolutePath || p.file_path || p.path;
+        if (/write|edit|replace|create/i.test(s.tool_name || "") && file) onEvent?.({ file: String(file), step: `writing ${path.basename(String(file))}` });
+        else if (s.tool_name) onEvent?.({ step: `Gemini: ${String(s.tool_name).replace(/_/g, " ")}` });
+      }
+    };
+    child.stdout.on("data", (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        onLine(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    });
+    child.stderr.on("data", (d) => (err = (err + d).slice(-8000)));
     child.on("error", (e) => {
       clearTimeout(timer);
       reject(e);
@@ -620,21 +692,24 @@ function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
     child.on("close", (code) => {
       clearTimeout(timer);
       job?.children.delete(child);
+      if (buf.trim()) onLine(buf);
       if (job?.cancelled) return reject(new Error("stopped by you"));
-      let res = null;
-      try {
-        res = JSON.parse(out.slice(out.indexOf("{")));
-      } catch {}
-      const tokens = Object.values(res?.stats?.models || {}).reduce((a, m) => a + (m?.tokens?.total || 0), 0);
-      record({ cost: 0, usage: { input_tokens: tokens }, kind: `gemini-${model}` });
-      const failure = res?.error ? String(res.error.message || res.error) : null;
-      if (!res?.response && (failure || code)) {
+      record({ cost: 0, usage: { input_tokens: result?.usage?.total_tokens || 0 }, kind: `gemini-${model}` });
+      const status = String(result?.status || "");
+      const failure = result?.error ? String(result.error) : status && !["SUCCESS", "WAITING"].includes(status) ? `status ${status}` : null;
+      if (!result?.response && (failure || code)) {
         const why = failure || err.trim().split("\n").filter(Boolean).pop() || `exit code ${code}`;
-        return reject(new Error(/auth|log ?in|sign ?in|credential/i.test(why) && !outOfUsage(why) ? "Gemini isn't signed in (run gemini once and sign in with Google)" : `Gemini stopped: ${why}`.slice(0, 300)));
+        if (NOT_SIGNED_IN.test(why) && !outOfUsage(why)) {
+          geminiSignInFailedAt = Date.now();
+          return reject(Object.assign(new Error("Gemini isn't signed in (open a terminal, run agy once and sign in with Google)"), { unavailable: true }));
+        }
+        return reject(new Error(`Gemini stopped: ${why}`.slice(0, 300)));
       }
-      resolve({ text: String(res?.response || "").trim(), cost: 0, denied: 0, error: failure });
+      // A read-only run must leave the folder as it found it.
+      const changed = readOnly && before !== null && gitChanges(cwd) !== before ? "Gemini changed files during a read-only run" : null;
+      resolve({ text: String(result?.response || "").trim(), cost: 0, denied: 0, error: changed || failure, changedFiles: Boolean(changed), session: result?.conversation_id || null });
     });
-    child.stdin.end(prompt);
+    child.stdin.end(`${JSON.stringify({ event: "user", message: { content: prompt } })}\n`);
   });
 }
 
@@ -1021,6 +1096,13 @@ async function reviewFix({ d, dir, builder, job, onEvent }) {
       { prompt: reviewPrompt({ request: d.request, dir, diff }), model: order[0] === "codex" ? "sol" : order[0] === "gemini" ? "gemini" : "sonnet", readOnly: true, job, onEvent, cwd: dir, timeoutMs: 10 * 60_000, budgetUsd: 1, settings: DEV_SETTINGS },
       { order, wait: false },
     );
+    // The fix is committed before the review, so a reviewer that edited anyway is undone (only in this copy) and
+    // its review isn't trusted.
+    if (r.changedFiles) {
+      await new Promise((res) => execFile("git", ["reset", "--hard", "-q"], { cwd: dir, windowsHide: true }, () => execFile("git", ["clean", "-fdq"], { cwd: dir, windowsHide: true }, res)));
+      console.log(`Self-fix #${d.id}: the reviewer (${r.engine}) changed files, so they were undone and its review ignored`);
+      return null;
+    }
     const v = parseReview(r.text);
     return v ? { ...v, engine: r.engine, cost: r.cost || 0 } : null;
   } catch (e) {

@@ -1186,9 +1186,10 @@ export function App() {
   const promptBox = confirm
     ? h(Box, { borderStyle: "round", borderColor: "#fbbf24", paddingX: 1 },
         confirm.draft.kind === "laptop"
-          ? h(Text, { wrap: "truncate" }, h(Text, { color: "#fbbf24", bold: true }, `🖥️ ${confirm.draft.title}? `), h(Text, { bold: true }, "[y/n]"))
-          : h(Text, { wrap: "truncate" }, h(Text, { color: "#fbbf24", bold: true }, `Send draft #${confirm.draft.id} to ${confirm.draft.toName}? `),
-            h(Text, {}, `“${confirm.draft.text}” `), h(Text, { bold: true }, "[y/n]")))
+          // [y/n] goes first: a long title is cut off at the right edge, and the key hint went with it (2026-11-12).
+          ? h(Text, { wrap: "truncate" }, h(Text, { bold: true }, "Press y or n · "), h(Text, { color: "#fbbf24", bold: true }, `🖥️ ${confirm.draft.title}?`))
+          : h(Text, { wrap: "truncate" }, h(Text, { bold: true }, "Press y or n · "), h(Text, { color: "#fbbf24", bold: true }, `Send draft #${confirm.draft.id} to ${confirm.draft.toName}? `),
+            h(Text, {}, `“${confirm.draft.text}”`)))
     : h(Box, { borderStyle: "round", borderColor: status.thinking ? "#f59e0b" : "#4b5563", paddingX: 1 },
         h(Text, { wrap: "truncate" }, h(Text, { color: haikuMode ? "#c4b5fd" : TEAL, bold: true }, haikuMode ? "✦ " : "› "),
           ...promptParts(edit, placeholder, Math.max(10, cols - 8))));

@@ -165,9 +165,42 @@ assert.ok(!laptop.geminiAllowed(path.join(os.homedir(), "Desktop")), "nor a fold
 assert.ok(!laptop.geminiAllowed(path.join(os.homedir(), "Desktop", "my personal", "src")));
 assert.ok(laptop.geminiAllowed(path.join(os.homedir(), ".pip-dev", "dev-4")));
 assert.ok(laptop.geminiAllowed(path.join(os.homedir(), "Projects", "game")));
-assert.equal(laptop.bestGeminiModel("auto (Auto)\ngemini-2.5-pro (gemini-2.5-pro)\ngemini-3.5-flash (gemini-3.5-flash)\ngemini-3.1-flash-lite (gemini-3.1-flash-lite)"), "gemini-2.5-pro");
-assert.equal(laptop.bestGeminiModel("gemini-2.5-pro (gemini-2.5-pro)\ngemini-3.1-pro (gemini-3.1-pro)\ngemini-3.1-pro-preview (gemini-3.1-pro-preview)"), "gemini-3.1-pro", "newest Pro, not the preview");
-assert.equal(laptop.bestGeminiModel("gemini-3.5-flash (gemini-3.5-flash)"), null, "never Flash");
+// `agy models` as Google's docs show it (Antigravity CLI, which replaced the Gemini CLI for AI Pro accounts).
+const agyModels = `gemini-4-argon-high       Gemini 4 Argon (High)
+gemini-4-argon-medium     Gemini 4 Argon (Medium)
+gemini-3.8-flash-high     Gemini 3.8 Flash (High)
+gemini-3.1-pro-high       Gemini 3.1 Pro (High)
+claude-opus-5-5-thinking  Claude Opus 5.5 (Thinking)`;
+assert.equal(laptop.bestGeminiModel(agyModels), "gemini-4-argon-high", "Pro plan: Argon, high effort");
+assert.equal(laptop.bestGeminiModel(`gemini-4-carbon-high  Gemini 4 Carbon (High)\n${agyModels}`), "gemini-4-carbon-high", "Ultra: Carbon");
+assert.equal(laptop.bestGeminiModel("gemini-3.8-flash-high  Gemini 3.8 Flash (High)\nclaude-opus-5-5-thinking  Claude Opus 5.5"), null, "never Flash, never another company's model");
+assert.equal(laptop.bestGeminiModel(""), null);
+// Settings Pip won't run agy with (the owner's own agy settings; Pip only reads them).
+assert.equal(laptop.agySettingsProblem(null), null);
+assert.equal(laptop.agySettingsProblem({ colorScheme: "dark", toolPermission: "request-review" }), null);
+assert.match(laptop.agySettingsProblem({ toolPermission: "always-proceed" }), /always-proceed/);
+assert.match(laptop.agySettingsProblem({ toolPermission: "proceed-in-sandbox" }), /proceed-in-sandbox/);
+assert.match(laptop.agySettingsProblem({ allowNonWorkspaceAccess: true }), /outside/);
+assert.match(laptop.agySettingsProblem({ permissions: { allow: ["command(git)"] } }), /allow rules/);
+assert.equal(laptop.agySettingsProblem({ permissions: { allow: [], deny: ["command(rm)"] } }), null, "deny rules only make it stricter");
+// An agent that turns out not to be set up (Gemini not signed in) is skipped, not fatal, and not retried forever.
+for (const e of ["claude", "codex", "gemini"]) laptop.__setLimited(e, 0);
+switches = [];
+let geminiTries = 0;
+r = await laptop.runAgents({ prompt: "p", model: "gemini", cwd: "C:\\x" }, {
+  order: ["gemini", "claude", "codex"],
+  runners: { gemini: async () => (geminiTries++, Promise.reject(Object.assign(new Error("Gemini isn't signed in"), { unavailable: true }))), claude: ok("claude") },
+  has: { gemini: () => true, claude: () => true, codex: () => true },
+  onSwitch: (f, t) => switches.push(`${f}>${t}`),
+});
+assert.equal(r.engine, "claude");
+assert.equal(geminiTries, 1);
+assert.deepEqual(switches, ["gemini>claude"]);
+await assert.rejects(
+  laptop.runAgents({ prompt: "p", cwd: "C:\\x" }, { order: ["gemini"], runners: { gemini: async () => Promise.reject(Object.assign(new Error("not signed in"), { unavailable: true })) }, has: { gemini: () => true } }),
+  /none of Gemini is set up/,
+  "only Gemini, and it isn't set up: a clear error, no endless loop",
+);
 for (const t of ["RESOURCE_EXHAUSTED: Quota exceeded", "429 Too Many Requests", "Codex stopped: You've hit your usage limit"]) assert.ok(laptop.outOfUsage(t), t);
 
 // 8. The self-fix loop: what failed goes back fenced; the review's verdict is read; the lessons are picked.

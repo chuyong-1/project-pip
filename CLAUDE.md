@@ -227,12 +227,24 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   minutes); the owner is told once per switch. When every agent is out, the job **waits** until one is back and
   carries on by itself (it re-checks every 15 s, at most 12 hours; `/stop N` still stops it). Only usage limits switch
   or wait: a time limit, the spending cap or a crash are reported as they are. Tested in `test/harness.test.js`.
-- **Gemini** (Google's Gemini CLI, signed in with the owner's own Google account: the owner signs in themselves; an
-  `GEMINI_API_KEY` in `.env` also works; `PIP_GEMINI=0` turns it off): read-only work in its `plan` mode, other work in
-  `auto_edit` (it edits files in its workspace but runs no commands; Pip runs the checks). Its file tools reach its whole
-  workspace, so it only runs inside a project's own folder or a self-fix copy, never from the home folder or any folder
-  that contains Pip's (`geminiAllowed`). Only its best Pro model (`PIP_GEMINI_MODEL`, else the newest "pro" it lists,
-  else gemini-2.5-pro; never Flash or Lite: `bestGeminiModel`).
+- **Gemini** runs through Google's **Antigravity CLI** (`agy`, in `%LOCALAPPDATA%\agy\bin`). Google switched the Gemini
+  CLI off for personal and AI Pro accounts in June 2026; owner's choice on 2026-11-12: "i guess we can try the
+  antigravity cli once". It is signed in with the owner's own Google account, and the owner signs in themselves. A
+  run that says it isn't signed in sets Gemini aside for 30 minutes, and the others carry on. `PIP_GEMINI=0` turns it off.
+  - **How it runs** (`geminiRun`): headless, with the prompt on stdin (stream-json). Read-only work uses `--mode plan`;
+    other work uses `--mode accept-edits`, which edits files in its workspace but runs no commands, opens no web pages
+    and calls no MCP tools, because headless runs can't get approval for those. Pip runs the checks.
+  - **Where it runs:** only inside a project's own folder or a self-fix copy, never from the home folder or any folder
+    that contains Pip's (`geminiAllowed`).
+  - **Read-only runs:** one that changes files anyway gets an error. For self-fix reviews, its edits are undone in the
+    copy and its review is ignored.
+  - **The owner's agy settings:** Pip never writes `~/.gemini/antigravity-cli/settings.json`; it only reads it. Pip
+    doesn't use agy at all when that file loosens it (`agySettingsProblem`: `toolPermission` other than
+    request-review/strict, `allowNonWorkspaceAccess`, any allow rules, hooks).
+  - **Never** `--dangerously-skip-permissions`.
+  - **Models:** only the best Gemini model `agy models` lists (`PIP_GEMINI_MODEL` overrides it). The order is newest
+    first, then Carbon > Argon > Pro, then high effort. Never Flash, Lite or another company's model (`bestGeminiModel`).
+    On the Pro plan that is Gemini 4 Argon.
 - Pip's own chat answers (Haiku, `src/claude-cli.js`) are not switched: that would send the owner's messages to
   OpenAI or Google, which the owner hasn't approved (rule 3).
 
