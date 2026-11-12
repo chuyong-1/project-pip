@@ -11,6 +11,7 @@ const store = await import("../src/store.js");
 const tp = await import("../src/topics.js");
 const { route, command, skipsQueue, isInstant } = await import("../src/commands.js");
 const { clearPlan } = await import("../src/clear.js");
+const { core } = await import("../src/ctx.js");
 const { lines: logLines } = await import("../src/console-capture.js");
 
 // 1. What counts as a topic tag ("#5 answer" is a job's question, not a topic).
@@ -142,7 +143,10 @@ assert.equal(store.getPending()?.prompt, "🤔 Which Sam?");
 // /clean: wipes the chat at once (no question), says so, saves it for /resume, and leaves tasks alone.
 store.addTasks([{ title: "stays" }]);
 const tasksBefore = store.loadTasks().tasks.length;
-assert.match(await command("/clean"), /already empty/);
+let cleared = 0;
+core.on("cleared", (keys) => keys.includes("chat") && cleared++);
+assert.match(await command("/clean"), /nothing saved/);
+assert.equal(cleared, 1, "the screen is cleared even when nothing is stored");
 store.rememberExchange("hello", "hi", "terminal", "pip", null, []);
 r = await command("/clean");
 assert.match(r, /Chat cleared: 1 message/);

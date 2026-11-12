@@ -126,7 +126,11 @@ export function doClear(keys) {
 export function cleanCommand(text) {
   if (!/^\/clean[\s.!]*$/i.test(text.trim())) return null;
   const n = clearPlan(["chat"])[0].count;
-  if (!n) return "🧹 The chat is already empty.";
+  // Nothing stored, but the screen may still show command replies (they aren't kept in the history): drop those too.
+  if (!n) {
+    core.emit("cleared", ["chat"]);
+    return "🧹 The chat is clear: there was nothing saved in my conversation memory.";
+  }
   doClear(["chat"]);
   return `🧹 Chat cleared: ${plural(n, "message")} wiped from my conversation memory and the chat. It's saved for */resume*; your tasks, drafts and memory are untouched.`;
 }
