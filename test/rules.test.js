@@ -119,16 +119,17 @@ console.log("All hard-rule tests passed.");
 // /clear whatsapp: Pip's own old texts in the self-chat, nothing else (owner's request, 2026-11-13).
 {
   const NOW = 1_000_000;
-  const mk = (over) => ({ id: { remote: "111@c.us" }, fromMe: true, type: "chat", hasMedia: false, body: "🤖 hi", timestamp: NOW - 200_000, ...over });
+  const mk = (over) => ({ id: { remote: "111@c.us", _serialized: "true_111@c.us_3EB0AAAA" }, fromMe: true, type: "chat", hasMedia: false, body: "🤖 hi", timestamp: NOW - 200_000, ...over });
   const msgs = {
     old: mk({}),                                        // Pip's old text → deleted
     new: mk({ timestamp: NOW - 100 }),                  // too recent → kept
-    mine: mk({ body: "remind me at 5" }),               // the owner's own typed text → kept
+    mine: mk({ body: "remind me at 5" }),
+    typed: mk({ body: "🤖 typed by me on my phone", id: { remote: "111@c.us", _serialized: "true_111@c.us_ABCDEF123" } }), // same mark, phone-made id → kept               // the owner's own typed text → kept
     photo: mk({ type: "image", hasMedia: true }),       // a photo → kept
     star: mk({ isStarred: true }),                      // starred → kept
     fwd: mk({ isForwarded: true }),                     // forwarded → kept
     theirs: mk({ fromMe: false }),                      // not from the owner's account → kept
-    other: mk({ id: { remote: "222@c.us" } }),          // another chat → kept
+    other: mk({ id: { remote: "222@c.us", _serialized: "true_222@c.us_3EB0BBBB" } }),          // another chat → kept
   };
   const gone = [];
   const client = { getChatById: async () => ({ fetchMessages: async () => Object.values(msgs) }) };
@@ -136,7 +137,7 @@ console.log("All hard-rule tests passed.");
   const run = (chatId = "111@c.us", opts = {}) => guard.deleteOldPipTexts(client, chatId, { mark: "🤖", nowSec: NOW, pauseMs: 0, deleteFn, ...opts });
   const r = await run();
   assert.deepEqual(gone, [["old", false]], "only Pip's old plain texts in the self-chat, 'delete for me'");
-  assert.deepEqual(r, { deleted: 1, skipped: 7 });
+  assert.deepEqual(r, { deleted: 1, skipped: 8 });
   await assert.rejects(run("222@c.us"), /only works in your own chat/);
   await assert.rejects(run("111@c.us", { mark: "" }), /needs Pip's mark/);
   // The command asks first, never deletes on its own, and isn't part of the plain /clear.

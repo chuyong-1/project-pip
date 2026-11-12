@@ -138,8 +138,8 @@ export async function deleteSessionTexts(client, ids, { pauseMs = 150, deleteFn 
 // own chat"; only after their yes on /clear whatsapp) ----
 // Pip's own texts in the owner's self-chat that are older than `olderThanSec` and start with Pip's mark, found by
 // reading the chat, so it also reaches texts the session list lost (a restart, more than 3000, an old session). Same
-// per-message check as above, plus "starts with Pip's mark": the owner's own typed messages are never touched.
-export async function deleteOldPipTexts(client, chatId, { mark, olderThanSec = 86400, limit = 1000, pauseMs = 150, nowSec = Date.now() / 1000, deleteFn = originalDelete } = {}) {
+// per-message check as above, plus "starts with Pip's mark and has a WhatsApp Web message id": the owner's own typed messages are never touched.
+export async function deleteOldPipTexts(client, chatId, { mark, olderThanSec = 86400, limit = 5000, pauseMs = 150, nowSec = Date.now() / 1000, deleteFn = originalDelete } = {}) {
   if (!mark) throw new Error("Blocked: deleteOldPipTexts needs Pip's mark");
   if (!isSelfChat(norm(chatId))) throw new Error("Blocked: deleteOldPipTexts only works in your own chat");
   const chat = await client.getChatById(chatId); // read-only
@@ -149,7 +149,9 @@ export async function deleteOldPipTexts(client, chatId, { mark, olderThanSec = 8
   for (const msg of msgs) {
     try {
       const old = Number(msg?.timestamp) > 0 && nowSec - Number(msg.timestamp) >= olderThanSec;
-      const pips = typeof msg?.body === "string" && msg.body.startsWith(mark);
+      // Pip's own sends: its mark AND an id made by WhatsApp Web ("3EB0…", which Pip's sends have). A text the owner typed on
+      // their phone, even one starting with the same mark, has another kind of id and is kept (fails safe: no match, no delete).
+      const pips = typeof msg?.body === "string" && msg.body.startsWith(mark) && /^[^_]*_[^_]*_3EB0/i.test(String(msg?.id?._serialized || ""));
       if (!old || !pips || !deletable(msg)) {
         skipped++;
         continue;
