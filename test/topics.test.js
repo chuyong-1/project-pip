@@ -139,4 +139,14 @@ r = await command("yes");
 assert.match(r, /Cleared: 💬 1 chat message[\s\S]*Which Sam/);
 assert.equal(store.getPending()?.prompt, "🤔 Which Sam?");
 
+// /clean: wipes the chat at once (no question), says so, saves it for /resume, and leaves tasks alone.
+store.addTasks([{ title: "stays" }]);
+const tasksBefore = store.loadTasks().tasks.length;
+assert.match(await command("/clean"), /already empty/);
+store.rememberExchange("hello", "hi", "terminal", "pip", null, []);
+r = await command("/clean");
+assert.match(r, /Chat cleared: 1 message/);
+assert.equal(store.recentHistory(10).length, 0);
+assert.equal(store.loadTasks().tasks.length, tasksBefore);
+
 console.log("topic and clear tests passed");

@@ -23,7 +23,7 @@ import { isStudyRequest } from "./study.js";
 import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
-import { clearCommand } from "./clear.js";
+import { clearCommand, cleanCommand } from "./clear.js";
 import { typoReply } from "./command-list.js";
 import { watchCommand } from "./watch.js";
 import { webCommand } from "./web.js";
@@ -308,7 +308,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  *what's on my screen?*  */daily 9:00 check whatsapp*  */smart auto off*  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  *what's on my screen?*  */daily 9:00 check whatsapp*  */smart auto off*  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clean* (wipe the chat now)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // ---- your own commands ----
 // These never go to the AI, so only you can approve a draft. Each handler looks at your message and returns a reply,
@@ -500,6 +500,7 @@ const HANDLERS = [
   studyCommand,
   (text) => quietCommand(text), // /quiet, /quiet off (src/followups.js)
   (text) => topicsCommand(text), // /topics, /topics drop name (src/topics.js)
+  (text) => cleanCommand(text), // /clean: wipes the chat now (src/clear.js)
   (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
   (text) => knowCommand(text), // /know, /know Ling, "what do you know about Ling?", /unlearn N (src/graph.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)

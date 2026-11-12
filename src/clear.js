@@ -121,6 +121,16 @@ export function doClear(keys) {
   return `🧹 Cleared: ${done.join(" · ")}.`;
 }
 
+// "/clean": wipes the chat (every topic) right away, no question, and says so. Only the chat: tasks, drafts, memory and
+// WhatsApp stay as they are, and the chat is saved for /resume first, so it's tidy, not lost (owner's request, 2026-11-12).
+export function cleanCommand(text) {
+  if (!/^\/clean[\s.!]*$/i.test(text.trim())) return null;
+  const n = clearPlan(["chat"])[0].count;
+  if (!n) return "🧹 The chat is already empty.";
+  doClear(["chat"]);
+  return `🧹 Chat cleared: ${plural(n, "message")} wiped from my conversation memory and the chat. It's saved for */resume*; your tasks, drafts and memory are untouched.`;
+}
+
 // "/clear", "/clear tasks drafts", "/clear all". Asks first (your yes is read in src/answers.js). Null for anything else.
 export function clearCommand(text) {
   // Said in words ("clear the tasks", "remove all my tasks", "delete all tasks"): the same question as /clear tasks,
