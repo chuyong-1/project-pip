@@ -646,8 +646,11 @@ async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
   const problem = agySettingsProblem(readAgySettings());
   if (problem) throw Object.assign(new Error(`Pip won't use Gemini: ${problem}`), { unavailable: true });
   const model = await geminiModel();
-  if (!model) throw Object.assign(new Error("Gemini's model list came back without a good model (is agy signed in? run agy once in a terminal)"), { unavailable: true });
+  if (!model) throw Object.assign(new Error("no good Gemini model on this account (only Flash), or agy isn't signed in"), { unavailable: true });
   const before = readOnly ? gitChanges(cwd) : null;
+  // A headless run ends at the first tool it isn't allowed (tested 2026-11-12: Flash tried a command first and the
+  // run stopped with no answer), so it's told up front what it has.
+  const rules = `How you work here: you can ${readOnly ? "read" : "read and edit"} files in this folder with your file tools. You cannot run commands or terminals, use the web or a browser, or call other tools: those are switched off and trying one ends your turn. Find files by reading folders, not with commands. ${readOnly ? "Don't change any file." : "Pip runs the tests itself after you finish."}\n\n`;
   const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--mode", readOnly ? "plan" : "accept-edits", "--disable-slash-commands", "--print-timeout", `${Math.max(1, Math.ceil(timeoutMs / 60_000))}m`];
   onEvent?.({ step: `Gemini (${model}) is working` });
   return new Promise((resolve, reject) => {
@@ -671,7 +674,7 @@ async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
       const s = ev.step_update;
       if (s?.step_type === "tool" && s.state === "DONE" && s.tool_info) {
         const p = s.tool_info.parameters || {};
-        const file = p.TargetFile || p.AbsolutePath || p.file_path || p.path;
+        const file = p.Path || p.TargetFile || p.AbsolutePath || p.file_path || p.path; // agy 1.5: "Path"
         if (/write|edit|replace|create/i.test(s.tool_name || "") && file) onEvent?.({ file: String(file), step: `writing ${path.basename(String(file))}` });
         else if (s.tool_name) onEvent?.({ step: `Gemini: ${String(s.tool_name).replace(/_/g, " ")}` });
       }
@@ -705,11 +708,16 @@ async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
         }
         return reject(new Error(`Gemini stopped: ${why}`.slice(0, 300)));
       }
+      // Cut short by a tool it isn't allowed, with nothing to show: the next agent does this step instead.
+      const denied = (result?.denied_actions || []).map((d) => d.action || d.display_name).filter(Boolean);
+      if (!String(result?.response || "").trim() && denied.length) {
+        return reject(Object.assign(new Error(`Gemini stopped: it needed ${[...new Set(denied)].join(", ")}, which Pip doesn't allow it`), { unavailable: true }));
+      }
       // A read-only run must leave the folder as it found it.
       const changed = readOnly && before !== null && gitChanges(cwd) !== before ? "Gemini changed files during a read-only run" : null;
       resolve({ text: String(result?.response || "").trim(), cost: 0, denied: 0, error: changed || failure, changedFiles: Boolean(changed), session: result?.conversation_id || null });
     });
-    child.stdin.end(`${JSON.stringify({ event: "user", message: { content: prompt } })}\n`);
+    child.stdin.end(`${JSON.stringify({ event: "user", message: { content: rules + prompt } })}\n`);
   });
 }
 

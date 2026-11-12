@@ -233,7 +233,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   run that says it isn't signed in sets Gemini aside for 30 minutes, and the others carry on. `PIP_GEMINI=0` turns it off.
   - **How it runs** (`geminiRun`): headless, with the prompt on stdin (stream-json). Read-only work uses `--mode plan`;
     other work uses `--mode accept-edits`, which edits files in its workspace but runs no commands, opens no web pages
-    and calls no MCP tools, because headless runs can't get approval for those. Pip runs the checks.
+    and calls no MCP tools, because headless runs can't get approval for those. Pip runs the checks. A headless run
+    ends at the first tool it isn't allowed, so every prompt starts by telling it it only has file tools. A run cut
+    short that way, with no answer, passes the step to the next agent (tested for real on 2026-11-12).
   - **Where it runs:** only inside a project's own folder or a self-fix copy, never from the home folder or any folder
     that contains Pip's (`geminiAllowed`).
   - **Read-only runs:** one that changes files anyway gets an error. For self-fix reviews, its edits are undone in the
@@ -244,7 +246,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   - **Never** `--dangerously-skip-permissions`.
   - **Models:** only the best Gemini model `agy models` lists (`PIP_GEMINI_MODEL` overrides it). The order is newest
     first, then Carbon > Argon > Pro, then high effort. Never Flash, Lite or another company's model (`bestGeminiModel`).
-    On the Pro plan that is Gemini 4 Argon.
+    On a paid Pro plan that is Gemini 4 Argon. On 2026-11-12 the owner's account listed only Flash (and other
+    companies' models), so Gemini sits out until a good model shows up in `agy models`; Claude and Codex cover.
 - Pip's own chat answers (Haiku, `src/claude-cli.js`) are not switched: that would send the owner's messages to
   OpenAI or Google, which the owner hasn't approved (rule 3).
 
