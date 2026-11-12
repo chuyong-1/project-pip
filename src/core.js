@@ -403,7 +403,7 @@ export function start() {
     const fresh = /new window/i.test(fs.readFileSync(flag, "utf8"));
     fs.rmSync(flag, { force: true });
     log(fresh ? "Restarting in a new window (Pip was idle)." : "Restarting to load an update (Pip was idle).");
-    status.exitCode = fresh ? 0 : 1;
+    status.exitCode = fresh ? 0 : 3; // 3: start.bat restarts it straight away, without "stopped unexpectedly"
     core.emit("fatal", fresh ? "Moving to a new window…" : "Restarting for an update…"); // start.bat (or the keep-alive) brings Pip back
   }, 2000);
 
