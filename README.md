@@ -272,8 +272,11 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
   their tests pass (3 rounds) and get reviewed by a second agent before they go live.
 - **Keep an eye on the laptop:** `/watch` sends a screenshot to your chat every 30 min for 4 hours (`/watch 10m for
   2h`, or "send me a screenshot every 20 minutes"; `/watch off`). It carries on after a restart.
-- **Ask how it's going:** "what's the status?", "is it done yet?" or `/jobs` shows the running jobs, the line, and any
-  job waiting for your answer, instantly.
+- **Ask how it's going:** "update?", "what's happening", "is the fix live?" or `/jobs` answers instantly from what
+  Pip is doing: jobs, self-fixes, `/watch`, drafts and questions waiting for you, and what finished lately. The same
+  list is kept in `data/activity.csv`, and Pip reads it so "it" and "the fix" mean what you mean.
+- **Tidy the Dev tab:** `/clear dev` (or `/clean` while on the Dev tab) hides finished self-fixes; `/dev all` shows
+  them again.
 - **Look things up:** `/web gate 2027 dates`, "google X and tell me", "look up X": a quick read-only web search with
   links, no yes needed. Doing something on a website is still a Chrome job that asks first.
 - **Typos are fine:** "take a screnshot", "battry" and "staus" still work instantly; a mistyped command ("/jbos") gets

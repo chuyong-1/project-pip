@@ -265,12 +265,16 @@ const STATE_ICON = { working: "🛠️", "waiting for your answer": "❓", "read
 export const stateIcon = (s) => STATE_ICON[s] || "•";
 
 // /dev with nothing after it: the self-fixes, newest first.
-export function describeDev(items = loadDev().items, n = 8) {
+// Hidden ones (/clear dev, src/clear.js) are left out unless all is true (/dev all).
+export function describeDev(items = loadDev().items, n = 8, { all = false } = {}) {
   const head = `🔧 *Pip's self-fixes* · ${lessonCount()} lesson${lessonCount() === 1 ? "" : "s"} learned so far`;
+  const hidden = all ? 0 : items.filter((d) => d.hidden).length;
+  if (!all) items = items.filter((d) => !d.hidden);
+  if (!items.length && hidden) return `${head}\nNothing open: ${hidden} finished one${hidden === 1 ? " is" : "s are"} hidden (*/dev all* shows them). Tell me what to fix or add: */dev …*`;
   if (!items.length) return `${head}\nNone yet. Tell me what to fix or add: */dev the /week list skips Sundays* (I ask for your yes first; once it's fixed and my checks pass, it goes live by itself).`;
   const rows = [...items].reverse().slice(0, n).map((d) => {
     const next = d.state === "ready to ship" ? ` · *ship ${d.id}* / *drop ${d.id}*` : d.state === "waiting for your answer" ? ` · reply */dev #${d.id} …*` : "";
     return `${stateIcon(d.state)} #${d.id} ${d.state}${next}\n   “${String(d.title || d.request).slice(0, 80)}”${d.files?.length ? ` · ${d.files.length} file${d.files.length === 1 ? "" : "s"}` : ""}`;
   });
-  return `${head}\n${rows.join("\n")}`;
+  return `${head}\n${rows.join("\n")}${hidden ? `\n_${hidden} finished one${hidden === 1 ? "" : "s"} hidden (*/dev all* shows them)._` : ""}`;
 }

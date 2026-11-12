@@ -455,7 +455,8 @@ export function devLines(data, width, jobs = []) {
     out.push(L(""), L(`🛠️ Self-fix #${j.dev} · job #${j.id} · working now`, { bold: true, color: TEAL }));
     out.push(...block(j.progress || j.state, width, { color: "#e5e7eb" }));
   }
-  const items = [...(d.items || [])].reverse().filter((x) => !(x.state === "working" && running.some((j) => j.dev === x.id)));
+  // Hidden by /clear dev (src/clear.js): finished fixes you tidied away (/dev all still lists them).
+  const items = [...(d.items || [])].reverse().filter((x) => !x.hidden && !(x.state === "working" && running.some((j) => j.dev === x.id)));
   if (!items.length && !running.length) return [...out, L(""), L("No self-fixes yet. Try: /dev the /week list skips Sundays", { dim: true })];
   for (const x of items.slice(0, 12)) {
     const color = DEV_COLOR[x.state];
@@ -752,7 +753,8 @@ export function App() {
   }
 
   async function submit(raw) {
-    const text = raw.trim();
+    // On the Dev tab, /clean or /clear means the Dev tab (owner's request, 2026-11-12), not the chat.
+    const text = view === "dev" && /^\/(?:clean|clear)$/i.test(raw.trim()) ? "/clear dev" : raw.trim();
     if (!text) return;
     setHistory((hs) => [...hs.slice(-50), text]);
     setHistPos(-1);

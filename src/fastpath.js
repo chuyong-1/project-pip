@@ -34,6 +34,10 @@ const STATUS = /^(?:how(?:'s| is)\s+my\s+(?:laptop|pc|battery|computer)|(?:lapto
 // "whats the status" / "is it done yet?" / "how's the job going": the jobs, when there are any (real use, 2026-11-10:
 // asked twice from WhatsApp while a job ran, and each time it went to the AI). Without jobs it goes to Claude.
 const JOB_STATUS = /^(?:(?:what'?s|whats|what is)\s+(?:the\s+)?(?:status|progress|update)(?:\s+(?:now|so far|of (?:the|my) jobs?))?|(?:is\s+it|are\s+they|is\s+the\s+job)\s+(?:done|finished|ready)(?:\s+yet)?|how'?s\s+(?:the|my)\s+jobs?\s+going|how\s+(?:is|are)\s+(?:the|my)\s+jobs?\s+going|any\s+(?:news|progress|update)|job\s+(?:status|update|progress)|status\s+(?:of\s+)?(?:the\s+)?jobs?)[\s?.!]*$/i;
+// "update?" / "any updates?" / "what's happening" / "what's going on" / "where are we" / "is it live?" (real miss,
+// 2026-11-12: "update?" four minutes after self-fix #2 went live became a project status check). Answered from what's
+// going on (src/activity.js); with nothing going on, Claude works out what was meant.
+const WHATS_GOING_ON = /^(?:(?:any\s+)?updates?|status\s+update|what'?s\s+(?:happening|going\s+on|new\s+with\s+(?:it|the\s+(?:job|fix)))|whats\s+(?:happening|going\s+on)|what\s+is\s+(?:happening|going\s+on)|where\s+are\s+we(?:\s+at)?|how\s+far\s+(?:along\s+)?is\s+it|is\s+(?:it|the\s+fix|the\s+job)\s+(?:live|working|running)(?:\s+yet)?|did\s+(?:it|the\s+fix|the\s+job)\s+(?:finish|go\s+live|ship))[\s?.!]*$/i;
 const LOCK = /^lock\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|screen)(?:\s+now)?[.!\s]*$/i;
 const MAIL = /^(?:any\s+|check\s+(?:my\s+)?)?(?:new\s+)?(?:e-?mails?|mails?|inbox)(?:\s+now)?\s*\??$/i;
 // Only thanks: "ok" / "👍" / "great" are often a yes to something Pip just asked, so those still go to Claude.
@@ -169,7 +173,7 @@ export function parseFast(text) {
   }
   if (WHATS_NEW.test(t)) return { kind: "whats_new" };
   if (CHECK_AGAIN.test(t)) return { kind: "read_chat", name: null, again: true };
-  if (JOB_STATUS.test(t)) return { kind: "jobs" };
+  if (JOB_STATUS.test(t) || WHATS_GOING_ON.test(t)) return { kind: "jobs" };
   if (SCREENSHOT.test(t)) return { kind: "laptop", action: "screenshot" };
   if (STATUS.test(t)) return { kind: "laptop", action: "status" };
   if (LOCK.test(t)) return { kind: "laptop", action: "lock" };

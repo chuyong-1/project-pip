@@ -7,6 +7,7 @@ import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
 import { updatesEvery } from "./job-progress.js";
 import { contextFor as graphContext, learn as learnLinks, KINDS } from "./graph.js";
+import { activityContext } from "./activity.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
 function projectNames() {
@@ -199,6 +200,16 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
     }
   }
   const notesChars = known ? Math.floor(SUMMARY_CHARS * 0.6) : SUMMARY_CHARS;
+  // What Pip is doing and did lately (src/activity.js): titles, states and times only, in every prompt, so "it", "that
+  // one", "the fix" and "update?" point at something real (owner's request, 2026-11-12).
+  let happening = "";
+  if (!forwarded) {
+    try {
+      happening = activityContext(undefined, { lanes });
+    } catch (e) {
+      console.log("Couldn't read what's going on:", e?.message || e);
+    }
+  }
   const jobs = want("laptop_jobs")
     ? store.recentJobs().slice(-6).map((j) => `#${j.id} [${j.state}, ${j.at}] task: ${clip(j.task, 200)}${j.result ? `\n   result: ${clip(j.result, 300)}` : ""}`)
     : [];
@@ -217,6 +228,8 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
     jobs.length ? data("laptop_jobs", jobs.join("\n")) : "",
     // Project names, apps and dates only (what a session says stays in that session).
     want("your_projects") ? data("your_projects", projectNames()) : "",
+    happening ? data("whats_happening", `newest first · time · kind #id · what · state · next
+${happening}`) : "",
     recent ? data("recent_conversation", recent) : "",
     // Shared only because the user asked to reply to this chat (owner's choice 2026-11-09, CLAUDE.md rule 3).
     replyTo && !forwarded && want("chat_to_reply_to")

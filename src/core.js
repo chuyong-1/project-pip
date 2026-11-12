@@ -31,6 +31,7 @@ import { warmUp } from "./brain.js";
 import { resumeWatch } from "./watch.js";
 import { nightlyReview, reviewText, dailyTips } from "./review.js";
 import { takeDueDaily } from "./daily.js";
+import { writeActivity } from "./activity.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay, fastPath } from "./commands.js";
 
 // The engine's public API (used by the terminal app and the tests).
@@ -187,6 +188,14 @@ async function tellDowntime(down, startedAt) {
 
 export function start() {
   const startedAt = Date.now();
+  // data/activity.csv: what's going on, rewritten (at most every 2 s) whenever something changes (src/activity.js).
+  let activityTimer = null;
+  core.on("update", () => {
+    activityTimer ??= setTimeout(() => {
+      activityTimer = null;
+      writeActivity();
+    }, 2000);
+  });
   const down = previousDowntime(startedAt);
   startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
   if (!useApi && !findClaude()) {

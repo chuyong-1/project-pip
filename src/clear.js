@@ -15,6 +15,7 @@ import { core, changed } from "./ctx.js";
 import { lines as logLines } from "./console-capture.js";
 import { startFreshChat } from "./brain.js";
 import { listLearned, clearLearned } from "./graph.js";
+import { loadDev, saveDevItem } from "./dev.js";
 
 const DEFAULT = ["chat", "tasks", "drafts", "jobs", "log"];
 const ALL = [...DEFAULT, "apps", "saved", "graph"];
@@ -121,6 +122,23 @@ export function doClear(keys) {
   return `🧹 Cleared: ${done.join(" · ")}.`;
 }
 
+// Cleaning the Dev tab (owner's request, 2026-11-12: "i asked it to be able to clean the dev tab… it cleans the chat
+// instead"; self-fix #2 had built a chat wipe from a summary that dropped "on dev"). /clear dev, /clean dev, "clean the
+// dev tab", or /clean while on the Dev tab: finished self-fixes (live, dropped, rolled back, no changes, failed) are
+// HIDDEN from the Dev tab and /dev, not deleted: /mistakes still knows which mistakes they fixed, and /dev all shows
+// everything. Fixes still working, waiting for you, ready to ship or with failed tests stay. No question: nothing is lost.
+const FINISHED_DEV = /^(?:live|dropped|rolled back|no changes|failed)$/;
+export const DEV_CLEAN = /^(?:\/)?(?:clear|clean|tidy)\s+(?:up\s+)?(?:the\s+|my\s+)?dev(?:\s+tab)?[\s.!]*$/i;
+export function clearDev() {
+  const done = loadDev().items.filter((x) => !x.hidden && FINISHED_DEV.test(x.state));
+  for (const x of done) saveDevItem({ id: x.id, hidden: true, updated: x.updated });
+  core.emit("cleared", ["dev"]);
+  changed();
+  const left = loadDev().items.filter((x) => !x.hidden).length;
+  if (!done.length) return `🧹 The Dev tab is already clean: nothing finished to hide${left ? ` (${left} still open)` : ""}.`;
+  return `🧹 Dev tab cleaned: ${plural(done.length, "finished self-fix", "finished self-fixes")} hidden (${done.map((x) => `#${x.id}`).join(", ")}).${left ? ` ${left} still open stay.` : ""} */dev all* shows everything.`;
+}
+
 // "/clean": wipes the chat (every topic) right away, no question, and says so. Only the chat: tasks, drafts, memory and
 // WhatsApp stay as they are, and the chat is saved for /resume first, so it's tidy, not lost (owner's request, 2026-11-12).
 export function cleanCommand(text) {
@@ -137,6 +155,7 @@ export function cleanCommand(text) {
 
 // "/clear", "/clear tasks drafts", "/clear all". Asks first (your yes is read in src/answers.js). Null for anything else.
 export function clearCommand(text) {
+  if (DEV_CLEAN.test(String(text || "").trim())) return clearDev();
   // Said in words ("clear the tasks", "remove all my tasks", "delete all tasks"): the same question as /clear tasks,
   // decided by code so the AI never wipes the list on its own.
   if (/^(?:please\s+)?(?:clear|remove|delete|wipe)\s+(?:all\s+(?:of\s+)?)?(?:the\s+|my\s+)?(?:existing\s+)?tasks?(?:\s+list)?(?:\s+please)?[\s.!]*$/i.test(text.trim()) && !/^(?:clear|remove|delete|wipe)\s+(?:the\s+|my\s+)?task[\s.!]*$/i.test(text.trim())) text = "/clear tasks";

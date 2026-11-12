@@ -80,6 +80,7 @@ export function jobsChanged() {
   status.jobs = [...jobs.values()].map((j) => ({ id: j.id, task: j.task, state: j.state, started: j.started, progress: j.progress?.line?.() || null, dev: j.dev?.id || null }));
   status.jobsRunning = jobs.size;
   status.jobsQueued = queue.length;
+  status.jobsQueue = queue.map((q) => ({ task: q.task })); // for what's going on (src/activity.js)
   keepAwake(jobs.size > 0); // the laptop doesn't sleep while jobs work (src/awake.js)
   changed();
 }
@@ -269,6 +270,15 @@ export function devModel(text) {
 }
 
 // title: the short name shown in lists (a fix for mistakes carries their notes as its request). mistakes: their ids.
+// A self-fix request made from your plain words: the summary, then your words as you typed them (they win).
+export function withWords(summary, said) {
+  const words = String(said || "").trim();
+  if (!words || words.toLowerCase().includes(String(summary).trim().toLowerCase())) return summary;
+  return `${summary}
+
+The owner's exact words (if the summary above differs from them, go by these): "${words.replace(/"/g, "'").slice(0, 1500)}"`;
+}
+
 export function devAction(request, { confirmSend, model = null, title = null, mistakes = null } = {}) {
   const text = String(request || "").trim();
   if (!text) return dev.describeDev();
@@ -312,7 +322,7 @@ export const dropDev = (id) => dev.drop(id);
 // ---- your coding projects, from WhatsApp (remote control for Claude Code and Codex) ----
 // status: read-only, runs straight away (it changes nothing; its answer goes to your chat, not into Pip's prompts).
 // continue / new: change files, so they wait for your yes like any job. Pip's own folder is never changed from here.
-export async function projectAction(p, { confirmSend } = {}) {
+export async function projectAction(p, { confirmSend, said = null } = {}) {
   const list = projects.listProjects();
   if (p.action === "list") return projects.describeProjects(list);
   if (p.action === "new") {
@@ -352,7 +362,9 @@ export async function projectAction(p, { confirmSend } = {}) {
   // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
   if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
   // My own code: a self-fix (in a separate copy, checked, and live by itself once the checks pass).
-  if (best.own) return project.instruction ? devAction(project.instruction, { confirmSend, model: p.model }) : `What should I fix or add in myself? For example: “/dev the /week list skips Sundays”.`;
+  // Your exact words go along with the AI's summary of them (2026-11-12: a summary dropped "on dev", and self-fix #2
+  // built a chat wipe instead of cleaning the Dev tab).
+  if (best.own) return project.instruction ? devAction(withWords(project.instruction, said), { confirmSend, model: p.model, title: project.instruction.slice(0, 120) }) : `What should I fix or add in myself? For example: “/dev the /week list skips Sundays”.`;
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
   return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });
 }

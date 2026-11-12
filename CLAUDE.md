@@ -227,6 +227,13 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   reviews the diff read-only (Gemini if Claude built it, else Claude or Codex; `reviewFix`, `PIP_DEV_REVIEW=0` turns it
   off) → a real problem it names gets one more round, checked again. A fix only goes live when the checks pass and the
   review passed or its problems were fixed; otherwise it waits ("ship N anyway" if the owner is sure).
+- **Your exact words go along (2026-11-12: self-fix #2 built a chat wipe from a summary that dropped "on dev"):** a
+  self-fix started from plain words gets the AI's summary plus the owner's words as typed, and goes by the words when
+  they differ (`withWords` in `src/laptop-control.js`).
+- **Cleaning the Dev tab:** `/clear dev`, `/clean dev`, "clean the dev tab", or `/clean` / `/clear` typed while on the
+  Dev tab hides finished self-fixes (live, dropped, rolled back, no changes, failed) from the tab and `/dev`; they're
+  not deleted (`/mistakes` still knows what they fixed), and `/dev all` shows everything (`clearDev` in
+  `src/clear.js`). Fixes still working, waiting, ready to ship or with failed tests stay.
 - Self-fixes never loosen the rules in this file unless the owner's own request asks for exactly that; when a fix
   seems to need it, the job stops and asks (`QUESTION:`).
 - Engine: Claude Code, Sonnet (or the model the owner names: "use opus"), $5 cap (`PIP_DEV_BUDGET_USD`), 40 minutes;
@@ -333,6 +340,15 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   recent conversation is the last 16 exchanges but only as many as fit in ~35% of the budget, newest first
   (`recentFor`); the learned notes are the ones sharing words with the message first, then the newest (`pickNotes`), not
   just the newest part of the file. Self-fix jobs get only the relevant lessons (2e).
+- **What's going on (owner's request on 2026-11-12: "i want it to be able to understand what i am referring to …
+  create a temp csv file that tells it whats being done so that it can refer to it whenever i ask questions about
+  status"):** `src/activity.js` builds, by code, the rows of what Pip is doing and did in the last 12 hours (running
+  and finished jobs, the line, self-fixes, `/watch`, `/daily`, unsent drafts, the question Pip waits on) from what Pip
+  already keeps, and writes them to `data/activity.csv` (rewritten on changes). "update?", "what's happening", "is
+  it done?" are answered from it by code (`activityReply`). Every prompt gets the newest rows as
+  `<data name="whats_happening">` so "it" / "the fix" / "the dev one" resolve; the lanes stay sealed: what a job or
+  self-fix is about shows only with the laptop/projects skills, a draft's name only with WhatsApp, elsewhere just
+  kind, number, state and time (`activityContext`). Never job results, drafts' text or anyone else's words.
 
 ## 4a. Learning from mistakes (owner's request, 2026-11-10: "keep improving further")
 

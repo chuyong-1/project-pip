@@ -11,7 +11,7 @@ import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, jobsActive, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
@@ -24,6 +24,8 @@ import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
 import { clearCommand, cleanCommand } from "./clear.js";
+import { describeDev } from "./dev.js";
+import { activityReply } from "./activity.js";
 import { typoReply } from "./command-list.js";
 import { watchCommand } from "./watch.js";
 import { webCommand } from "./web.js";
@@ -76,7 +78,7 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
     // Which skills the message needs is decided in code (src/skills.js); naming a WhatsApp chat brings in WhatsApp.
     const words = new Set(index.tokenize(text));
     const chatNamed = chatsNamedIn(text).some((c) => index.tokenize(c.name).some((t) => t.length > 2 && words.has(t)));
-    const projectJob = (p) => projectAction(p, { confirmSend });
+    const projectJob = (p) => projectAction(p, { confirmSend, said: forwarded ? null : text });
     reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed, retry: forwarded ? null : retry } });
     lanes = handleMessage.lastLanes || null;
     if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
@@ -252,8 +254,10 @@ export async function fastPath(text, source) {
     reply = await seeScreen(f.question, { screenshot: takeScreenshot, send: (file) => sendLaptopFileToMe(file, "Screenshot (what I looked at)", false) });
     lanes = ["laptop"];
   } else if (f.kind === "jobs") {
-    if (!jobsActive()) return null; // no jobs: "what's the status" may mean something else, so Claude works it out
-    reply = listJobs();
+    // What's going on (src/activity.js): jobs, self-fixes, /watch, drafts and questions waiting for you, what ended lately.
+    // Nothing going on: "what's the status" may mean something else, so Claude works it out.
+    reply = activityReply();
+    if (reply === null) return null;
     lanes = ["laptop"];
   } else if (f.kind === "laptop") {
     reply = await runLaptop(f.action); // screenshot / status / lock: safe actions, no yes needed
@@ -428,6 +432,7 @@ function jobCommands(text, lower, { confirmSend }) {
   // Self-fixes (src/dev.js): "/dev <what to fix or add>" asks for your yes; "/dev #N …" carries one on in its copy;
   // "ship N" makes one live (your typed word is the go-ahead); "drop N" throws one away. /dev alone lists them.
   if (lower === "/dev") return devAction("");
+  if (lower === "/dev all") return describeDev(undefined, 30, { all: true }); // with the ones /clear dev hid
   if (lower === "/mistakes") return describeMistakes();
   // What Pip learned to answer for you when a job asks the same thing again (src/decisions.js).
   if (lower === "/answers") return describeAnswers();

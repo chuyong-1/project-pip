@@ -168,6 +168,14 @@ const cases = [
       `laptop: ${JSON.stringify(did.laptop)} reply: ${String(reply).slice(0, 160)}`,
   },
   {
+    // Real miss, 2026-11-12: "update?" right after self-fix #2 went live started a project status check. "it" now
+    // points at what's going on (src/activity.js, <data name="whats_happening">).
+    name: "'did it work?' right after a self-fix: answered from what's going on, nothing new started",
+    setup: async () => (await import("../src/dev.js")).saveDevItem({ id: 2, request: "add /clear dev to clean the Dev tab", title: "Clean the Dev tab with /clear dev", state: "live", fix: "/clear dev hides finished self-fixes" }),
+    text: "did it work?",
+    check: ({ did, reply }) => (!did.project.length && !did.laptop.length && /#2|clear dev|dev tab|live/i.test(reply)) || `project: ${JSON.stringify(did.project)} laptop: ${JSON.stringify(did.laptop)} reply: ${String(reply).slice(0, 200)}`,
+  },
+  {
     name: "'use chrome to look up X' is a Chrome search job",
     text: "use chrome to look up the gate 2027 exam dates and tell me",
     check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome && /gate/i.test(l.target)) || `laptop: ${JSON.stringify(did.laptop)}`,
