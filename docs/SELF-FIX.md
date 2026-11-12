@@ -17,6 +17,10 @@ How a self-fix works, in short:
 Newest first. Each one: what went wrong, what fixed it, and what to do next time. Sharpen an old lesson rather than
 adding a near-copy.
 
+- **2026-11-13 · Several agents at the same time** — Cause: the self-fix review asked only one other agent, one step
+  after another. Fix: `reviewFix` now asks every agent except the builder at once (`Promise.all`), and `mergeReviews`
+  joins the answers (any problem counts, repeats said once). `PIP_DEV_PARALLEL=0` goes back to one reviewer. Next time:
+  agents that run together share the copy, so keep them read-only and undo + ignore all if any one edits.
 - **2026-11-12 · What the AI sends isn't always what the code expects** — Cause: dates came as "2026-11-20 15:00:00"
   or "…T15:00Z", which `parseLocal` couldn't read, so those reminders never fired, silently; a repeating reminder with no
   due date lost its time when finished; one that wasn't marked done fired once and never again. Fix: `parseLocal` /

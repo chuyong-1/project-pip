@@ -1095,29 +1095,65 @@ export function parseReview(text) {
   return { ok: !notes, notes };
 }
 
-// A different agent reads the change (read-only) and says whether it's right. null when none is available.
+// Several agents at the same time (owner's request, 2026-11-13: "running multiple agents at the same time during
+// fixing and coding errors"): every agent other than the builder reviews the change at once, not one after another.
+// One problem from any of them counts; it's "looks right" only when every review that came back says so.
+// reviews: [{ engine, ok, notes, cost }] (only the ones that gave a verdict). null when none did.
+export function mergeReviews(reviews) {
+  const got = (reviews || []).filter(Boolean);
+  if (!got.length) return null;
+  const seen = new Set();
+  const notes = got
+    .filter((r) => !r.ok)
+    .flatMap((r) => String(r.notes || "").split("\n").filter(Boolean).map((l) => (got.length > 1 ? `${l} (${ENGINE_LABEL[r.engine] || r.engine})` : l)))
+    .filter((l) => {
+      const k = l.toLowerCase().replace(/\s*\([a-z]+\)$/, "").replace(/\W+/g, " ");
+      return seen.has(k) ? false : (seen.add(k), true);
+    })
+    .slice(0, 8)
+    .join("\n");
+  const who = got.map((r) => ENGINE_LABEL[r.engine] || r.engine).join(" and ");
+  return { ok: !notes, notes, who, engines: got.map((r) => r.engine), cost: got.reduce((n, r) => n + (r.cost || 0), 0) };
+}
+
+// The other agents read the change (read-only), all at once, and say whether it's right. null when none is available.
 async function reviewFix({ d, dir, builder, job, onEvent }) {
-  const order = ["gemini", "claude", "codex"].filter((e) => e !== builder);
+  const others = ["gemini", "claude", "codex"].filter((e) => e !== builder);
+  const engines = process.env.PIP_DEV_PARALLEL === "0" ? others.slice(0, 1) : others;
   const diff = await dev.diffText(dir);
-  try {
-    const r = await runAgents(
-      { prompt: reviewPrompt({ request: d.request, dir, diff }), model: order[0] === "codex" ? "sol" : order[0] === "gemini" ? "gemini" : "sonnet", readOnly: true, job, onEvent, cwd: dir, timeoutMs: 10 * 60_000, budgetUsd: 1, settings: DEV_SETTINGS },
-      { order, wait: false },
-    );
-    // The fix is committed before the review, so a reviewer that edited anyway is undone (only in this copy) and
-    // its review isn't trusted.
-    if (r.changedFiles) {
-      await new Promise((res) => execFile("git", ["reset", "--hard", "-q"], { cwd: dir, windowsHide: true }, () => execFile("git", ["clean", "-fdq"], { cwd: dir, windowsHide: true }, res)));
-      console.log(`Self-fix #${d.id}: the reviewer (${r.engine}) changed files, so they were undone and its review ignored`);
-      return null;
+  const prompt = reviewPrompt({ request: d.request, dir, diff });
+  const one = async (first) => {
+    // At once, each agent only runs itself (one that's out of usage just sits this review out); with a single
+    // reviewer (PIP_DEV_PARALLEL=0) the others stand in for it, as before.
+    const order = engines.length === 1 ? others : [first];
+    try {
+      const r = await runAgents(
+        { prompt, model: first === "codex" ? "sol" : first === "gemini" ? "gemini" : "sonnet", readOnly: true, job, onEvent, cwd: dir, timeoutMs: 10 * 60_000, budgetUsd: 1, settings: DEV_SETTINGS },
+        { order, wait: false },
+      );
+      return { r };
+    } catch (e) {
+      if (job.cancelled) throw e;
+      console.log(`Self-fix #${d.id}: no review from ${ENGINE_LABEL[first]} (${String(e?.message || e).slice(0, 120)})`);
+      return { r: null };
     }
-    const v = parseReview(r.text);
-    return v ? { ...v, engine: r.engine, cost: r.cost || 0 } : null;
-  } catch (e) {
-    if (job.cancelled) throw e;
-    console.log(`Self-fix #${d.id}: no review (${String(e?.message || e).slice(0, 120)})`);
+  };
+  const results = (await Promise.all(engines.map(one))).map((x) => x.r).filter(Boolean);
+  // The fix is committed before the review, so a reviewer that edited anyway is undone (only in this copy) and
+  // its review isn't trusted. (All reviewers share the copy, so one that edited means none of them is trusted.)
+  if (results.some((r) => r.changedFiles)) {
+    await new Promise((res) => execFile("git", ["reset", "--hard", "-q"], { cwd: dir, windowsHide: true }, () => execFile("git", ["clean", "-fdq"], { cwd: dir, windowsHide: true }, res)));
+    console.log(`Self-fix #${d.id}: a reviewer (${results.filter((r) => r.changedFiles).map((r) => r.engine).join(", ")}) changed files, so they were undone and the reviews ignored`);
     return null;
   }
+  const seenEngines = new Set();
+  const reviews = results
+    .map((r) => ({ v: parseReview(r.text), r }))
+    .filter(({ v, r }) => v && !seenEngines.has(r.engine) && seenEngines.add(r.engine))
+    .map(({ v, r }) => ({ ...v, engine: r.engine, cost: r.cost || 0 }));
+  const cost = results.reduce((n, r) => n + (r.cost || 0), 0);
+  const merged = mergeReviews(reviews);
+  return merged ? { ...merged, cost } : null;
 }
 
 async function runDevJob(job, onUpdate) {
@@ -1202,12 +1238,12 @@ async function runDevJob(job, onUpdate) {
     review = await reviewFix({ d, dir, builder: engine, job, onEvent });
     cost += review?.cost || 0;
     if (review && !review.ok && !job.cancelled) {
-      const q = await again(reviewFixPrompt(review.notes), `🔎 Self-fix #${d.id}: ${ENGINE_LABEL[review.engine]} reviewed it and found ${review.notes.split("\n").length === 1 ? "a problem" : "problems"}, so I'm fixing ${review.notes.split("\n").length === 1 ? "it" : "them"} (one more round).`);
+      const q = await again(reviewFixPrompt(review.notes), `🔎 Self-fix #${d.id}: ${review.who} reviewed it and found ${review.notes.split("\n").length === 1 ? "a problem" : "problems"}, so I'm fixing ${review.notes.split("\n").length === 1 ? "it" : "them"} (one more round).`);
       if (q) return asked(q);
       review.fixedIn = checks.ok ? round : null;
     }
   }
-  const reviewed = !review ? "" : review.ok ? `\n*Reviewed by ${ENGINE_LABEL[review.engine]}:* looks right ✅` : `\n*Reviewed by ${ENGINE_LABEL[review.engine]}:* found\n${review.notes}\n${review.fixedIn ? "→ fixed in another round, and the checks pass again ✅" : "→ not fixed ⚠️"}`;
+  const reviewed = !review ? "" : review.ok ? `\n*Reviewed by ${review.who}:* looks right ✅` : `\n*Reviewed by ${review.who}:* found\n${review.notes}\n${review.fixedIn ? "→ fixed in another round, and the checks pass again ✅" : "→ not fixed ⚠️"}`;
   const reviewOk = !review || review.ok || Boolean(review.fixedIn);
   const state = checks.ok && reviewOk ? "ready to ship" : "tests failed";
   dev.saveDevItem({ ...base(), state, issue: report.issue, fix: report.fix, tests: `${checks.line}${round > 1 ? ` (${round} rounds)` : ""}${review ? ` · review ${reviewOk ? "✅" : "⚠️"}` : ""}`, files, stat });
