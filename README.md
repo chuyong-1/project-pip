@@ -262,13 +262,24 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
 
 - **Three agents stand in for each other:** a job's first choice is Claude, Codex or Gemini; if it's out of usage the
   next one carries on, and if all three are out the job **waits for the first to come back** and continues by itself.
-  Gemini (sign in once with `gemini`) only uses its Pro models and only works inside a project's own folder.
+  Gemini runs through Google's Antigravity CLI (sign in once with `agy`), only with its best Gemini model (never
+  Flash), and only inside a project's own folder.
 - **It learns your answers:** when a job asks something you've already answered for that project, it carries on with
   your answer and tells you (never for money, logins, sending or deleting). `/answers` · `/forget-answer N`.
 - **The laptop stays awake while jobs run**, and lets go when they're done (closing the lid still sleeps it).
 - **Jobs wait in line** when 3 are already working, and start by themselves. `/jobs` shows the line.
 - **Checked work:** a job that says it made a file that isn't there gets one more go first; self-fixes retry until
   their tests pass (3 rounds) and get reviewed by a second agent before they go live.
+- **Keep an eye on the laptop:** `/watch` sends a screenshot to your chat every 30 min for 4 hours (`/watch 10m for
+  2h`, or "send me a screenshot every 20 minutes"; `/watch off`). It carries on after a restart.
+- **Ask how it's going:** "what's the status?", "is it done yet?" or `/jobs` shows the running jobs, the line, and any
+  job waiting for your answer, instantly.
+- **Look things up:** `/web gate 2027 dates`, "google X and tell me", "look up X": a quick read-only web search with
+  links, no yes needed. Doing something on a website is still a Chrome job that asks first.
+- **Typos are fine:** "take a screnshot", "battry" and "staus" still work instantly; a mistyped command ("/jbos") gets
+  "did you mean /jobs?".
+- **Out of Claude usage?** Pip says when it's back and what still works meanwhile (screenshots, /watch, /jobs, chat
+  checks, reminders, tasks, laptop jobs on Codex), then messages you when it's back with what you asked.
 
 ## 🔧 Pip fixing itself
 

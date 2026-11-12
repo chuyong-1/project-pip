@@ -24,6 +24,8 @@ export const COMMANDS = [
   { cmd: "/rerun", desc: "run a job again: /rerun 5", arg: true },
   { cmd: "/run", desc: "do something on the laptop (asks first)", arg: true },
   { cmd: "/open", desc: "open an app or site (asks first)", arg: true },
+  { cmd: "/web", desc: "look something up online: /web gate 2027 dates", arg: true },
+  { cmd: "/watch", desc: "a screenshot every 30 min (/watch 10m for 2h · /watch off)", arg: true },
   { cmd: "/screenshot", desc: "screenshot to your chat" },
   { cmd: "/status", desc: "battery, memory, disk" },
   { cmd: "/lock", desc: "lock the laptop" },
@@ -95,4 +97,25 @@ export function suggestCommand(word) {
     if (d <= 2 && (!best || d < best.d)) best = { cmd: c.cmd, d };
   }
   return best && best.cmd !== w ? best.cmd : null;
+}
+
+// Real commands that aren't in the menu (short forms, the pet, power…): never "corrected" into something else.
+const UNLISTED = ["/battery", "/cancel", "/delete", "/rm", "/exit", "/job", "/files", "/log", "/graph", "/nap", "/dance", "/selftest", "/think", "/unlearn", "/unpick", "/unquiet", "/shutdown", "/restart", "/sleep", "/unwatch"];
+const KNOWN = new Set([...COMMANDS.map((c) => c.cmd), ...UNLISTED]);
+
+// A message whose first word is a mistyped command ("/jbos", "/tsks 3"): "did you mean …?", so it doesn't go to the
+// AI as a question (WhatsApp, 2026-11-12; the terminal shows the same hint as you type). Never runs the guess:
+// a wrong guess could be "/drop". null when the word is a real command or nothing is close.
+export function typoReply(text) {
+  const word = String(text || "").trim().split(/\s+/)[0].toLowerCase();
+  if (!/^\/[a-z][a-z-]{1,20}$/.test(word) || KNOWN.has(word)) return null;
+  let best = null;
+  for (const k of KNOWN) {
+    const d = distance(word, k);
+    if (d <= (k.length >= 5 ? 2 : 1) && (!best || d < best.d)) best = { k, d };
+  }
+  const s = best?.k;
+  if (!s) return null;
+  const desc = COMMANDS.find((c) => c.cmd === s)?.desc;
+  return `🤔 There's no *${word}*. Did you mean *${s}*${desc ? ` (${desc})` : ""}?`;
 }

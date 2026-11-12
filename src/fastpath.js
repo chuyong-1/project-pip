@@ -31,6 +31,9 @@ const CHECK_AGAIN = /^(?:check again|are you sure\??(?:\s+check again)?|re-?chec
 
 const SCREENSHOT = /^(?:(?:take|send|get)\s+(?:me\s+)?)?(?:a\s+)?(?:screenshot|screen ?shot|ss)(?:\s+(?:of\s+)?(?:my\s+)?(?:laptop|screen|pc|desktop))?(?:\s+(?:please|pls|now))?[.!\s]*$/i;
 const STATUS = /^(?:how(?:'s| is)\s+my\s+(?:laptop|pc|battery|computer)|(?:laptop\s+|pc\s+)?(?:battery|status)(?:\s+(?:level|status|left))?)\s*\??$/i;
+// "whats the status" / "is it done yet?" / "how's the job going": the jobs, when there are any (real use, 2026-11-10:
+// asked twice from WhatsApp while a job ran, and each time it went to the AI). Without jobs it goes to Claude.
+const JOB_STATUS = /^(?:(?:what'?s|whats|what is)\s+(?:the\s+)?(?:status|progress|update)(?:\s+(?:now|so far|of (?:the|my) jobs?))?|(?:is\s+it|are\s+they|is\s+the\s+job)\s+(?:done|finished|ready)(?:\s+yet)?|how'?s\s+(?:the|my)\s+jobs?\s+going|how\s+(?:is|are)\s+(?:the|my)\s+jobs?\s+going|any\s+(?:news|progress|update)|job\s+(?:status|update|progress)|status\s+(?:of\s+)?(?:the\s+)?jobs?)[\s?.!]*$/i;
 const LOCK = /^lock\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|screen)(?:\s+now)?[.!\s]*$/i;
 const MAIL = /^(?:any\s+|check\s+(?:my\s+)?)?(?:new\s+)?(?:e-?mails?|mails?|inbox)(?:\s+now)?\s*\??$/i;
 // Only thanks: "ok" / "👍" / "great" are often a yes to something Pip just asked, so those still go to Claude.
@@ -100,9 +103,47 @@ export function parseReminder(text, now = new Date()) {
   return { title: title[0].toUpperCase() + title.slice(1), at: when };
 }
 
+// Typos (real misses, 2026-11-11: "Take a screnshot", "acreenshot", "acrenshot" went to the AI and took 3–11 s
+// instead of 1 s): a word one or two letters off a key word counts as it, so the patterns above still apply.
+const KEY_WORDS = ["screenshot", "battery", "status"];
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const keep = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = keep;
+    }
+  }
+  return row[b.length];
+}
+export function fixTypos(text) {
+  return String(text || "").replace(/[a-z]{5,12}/gi, (w) => {
+    const low = w.toLowerCase();
+    for (const k of KEY_WORDS) {
+      if (low === k) return w;
+      const d = editDistance(low, k);
+      // Long words: up to two letters off. Short ones: one letter missing or extra ("staus"), never a different
+      // letter, so real words ("statue") stay what they are.
+      const ok = k.length >= 8 ? d <= 2 : d === 1 && low.length !== k.length;
+      if (ok && (low[0] === k[0] || low.slice(-2) === k.slice(-2))) return k;
+    }
+    return w;
+  });
+}
+
 // What kind of fast request is this? (No side effects.)
 export function parseFast(text) {
-  const t = String(text || "").trim();
+  const raw = String(text || "").trim();
+  const fixed = fixTypos(raw);
+  // Only the short laptop requests use the corrected words (a typo in a name must stay as typed).
+  if (fixed !== raw && !/[\n/]/.test(raw) && raw.length <= 60) {
+    if (SCREENSHOT.test(fixed)) return { kind: "laptop", action: "screenshot" };
+    if (STATUS.test(fixed)) return { kind: "laptop", action: "status" };
+  }
+  const t = raw;
   if (!t || t.startsWith("/") || t.includes("\n") || t.length > 120) return null;
   for (const re of READ_CHAT) {
     const m = t.match(re);
@@ -114,6 +155,7 @@ export function parseFast(text) {
   }
   if (WHATS_NEW.test(t)) return { kind: "whats_new" };
   if (CHECK_AGAIN.test(t)) return { kind: "read_chat", name: null, again: true };
+  if (JOB_STATUS.test(t)) return { kind: "jobs" };
   if (SCREENSHOT.test(t)) return { kind: "laptop", action: "screenshot" };
   if (STATUS.test(t)) return { kind: "laptop", action: "status" };
   if (LOCK.test(t)) return { kind: "laptop", action: "lock" };

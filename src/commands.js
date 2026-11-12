@@ -11,7 +11,7 @@ import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
+import { listJobs, jobsActive, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
@@ -24,6 +24,10 @@ import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
 import { clearCommand } from "./clear.js";
+import { typoReply } from "./command-list.js";
+import { watchCommand } from "./watch.js";
+import { webCommand } from "./web.js";
+import { limitReply, __setLimitDeps } from "./chat-limit.js";
 import { knowCommand } from "./graph.js";
 import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
@@ -77,7 +81,7 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
     else if (err instanceof Anthropic.RateLimitError) reply = "I'm being rate limited. Try again in a minute.";
     else if (err instanceof Anthropic.APIError) reply = `Claude had a problem (${err.status}). Try again shortly.`;
     else if (/not logged in|login|auth/i.test(String(err.message))) reply = "Claude Code isn't signed in. Run: claude auth login";
-    else if (/limit/i.test(String(err.message))) reply = "I've hit your Claude plan's usage limit. Try again later.";
+    else if (/limit/i.test(String(err.message))) reply = limitReply(err.message, forwarded ? null : text); // when it's back + what still works (src/chat-limit.js)
     else if (/didn't answer within/i.test(String(err.message))) reply = "Claude took too long to answer (I tried twice). Try again in a moment.";
     else reply = "Something went wrong on my side (I tried twice). Try again shortly — /doctor shows what's up.";
   } finally {
@@ -109,7 +113,7 @@ export async function haiku(text, source) {
     reply = await chatWithHaiku(text, { source });
   } catch (err) {
     log(err?.stack || err);
-    reply = /limit/i.test(String(err?.message)) ? "I've hit your Claude plan's usage limit. Try again later." : "Claude Haiku couldn't answer right now. Try again shortly.";
+    reply = /limit/i.test(String(err?.message)) ? limitReply(err.message, text) : "Claude Haiku couldn't answer right now. Try again shortly.";
   } finally {
     status.thinking = false;
     core.emit("thinking", false);
@@ -230,6 +234,10 @@ export async function fastPath(text, source) {
   } else if (f.kind === "whats_new") {
     reply = await actions.whatsNew();
     lanes = ["whatsapp"];
+  } else if (f.kind === "jobs") {
+    if (!jobsActive()) return null; // no jobs: "what's the status" may mean something else, so Claude works it out
+    reply = listJobs();
+    lanes = ["laptop"];
   } else if (f.kind === "laptop") {
     reply = await runLaptop(f.action); // screenshot / status / lock: safe actions, no yes needed
     lanes = ["laptop"];
@@ -256,6 +264,8 @@ export async function fastPath(text, source) {
   return forDisplay(reply);
 }
 
+__setLimitDeps({ tell: (t) => tellMe(t) }); // "Claude's usage is back" goes to your self-chat
+
 export const HELP = `*Your assistant*
 Text me anything to do and I'll make tasks. Also:
 • "tell Sam I'm running late" → I draft it, you approve
@@ -275,7 +285,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // ---- your own commands ----
 // These never go to the AI, so only you can approve a draft. Each handler looks at your message and returns a reply,
@@ -455,6 +465,7 @@ const withChange = (fn) => async (...args) => {
 const HANDLERS = [
   basicCommands,
   laptopCommands,
+  (text) => watchCommand(text), // /watch: a screenshot every N minutes (src/watch.js)
   feedbackCommands,
   jobCommands,
   withChange((text) => answerReminder(text)), // "10m", "1h", "tmrw", "done" within an hour of a reminder (src/reminders.js)
@@ -471,6 +482,8 @@ const HANDLERS = [
   (text, lower, opts) => answerWaiting(text, opts), // yes/no to the question Pip is waiting on (src/answers.js)
   (text, lower, opts) => draftCommand(text, opts), // "send it", "send #N", "discard #N"
   taskShortcuts,
+  (text) => webCommand(text), // "google X", "look up X", /web X: a sealed read-only lookup (src/web.js)
+  (text) => typoReply(text), // "/jbos" → "did you mean /jobs?" (never runs the guess; src/command-list.js)
 ];
 
 export async function command(text, { confirmSend } = {}) {
@@ -484,7 +497,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|remove|rm|discard|stop|resume)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why|watch|unwatch)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|remove|rm|discard|stop|resume|watch)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

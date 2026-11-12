@@ -16,11 +16,24 @@ import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./
 import * as dev from "./dev.js";
 import { rememberAnswer, recallAnswer } from "./decisions.js";
 import { keepAwake } from "./awake.js";
+import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
 // y/n in the terminal, or "yes" typed by you in your self-chat. Forwarded messages never reach here.
+
+// /watch (src/watch.js): its screenshots are the same safe screenshot as above, sent only to your self-chat.
+__setWatchDeps({
+  shoot: (caption) => runLaptop("screenshot", caption),
+  tell: (text) => tellMe(text),
+  ready: () => status.whatsapp === "ready",
+  save: (w) => {
+    const st = store.loadState();
+    st.watch = w;
+    store.saveState(st);
+  },
+});
 
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
@@ -344,10 +357,15 @@ export async function projectAction(p, { confirmSend } = {}) {
   return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });
 }
 
+// Anything going on with jobs right now: running, in line, or waiting for your answer.
+export const jobsActive = () => jobs.size > 0 || queue.length > 0 || store.recentJobs().some((j) => j.state === "waiting for your answer");
+
 export function listJobs() {
   const line = queue.length ? `\n⏳ *Waiting in line* (they start by themselves)\n${queue.map((q, i) => `${i + 1}) ${String(q.task).slice(0, 100)}`).join("\n")}` : "";
-  if (!jobs.size) return queue.length ? line.trim() : "No jobs running.";
-  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}${line}`;
+  const asking = store.recentJobs().filter((j) => j.state === "waiting for your answer");
+  const ask = asking.length ? `\n❓ *Waiting for your answer*\n${asking.map((j) => `#${j.id} · ${String(j.task || "").slice(0, 90)}\n   Reply *#${j.id} your answer*, or */stop ${j.id}*`).join("\n")}` : "";
+  if (!jobs.size) return queue.length || ask ? `${line}${ask}`.trim() : "No jobs running.";
+  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}${line}${ask}`;
 }
 
 export function stopJob(id) {

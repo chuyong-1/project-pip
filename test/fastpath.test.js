@@ -22,6 +22,14 @@ assert.equal(parseFast("how's my battery?").action, "status");
 assert.equal(parseFast("lock my laptop").action, "lock");
 assert.equal(kind("any new emails?"), "mail");
 assert.equal(kind("thanks pip"), "thanks");
+// Typos from real use (2026-11-11): instant, not a 3–11 s trip to the AI.
+for (const t of ["Take a screnshot", "Take a acreenshot", "Take a acrenshot", "take a sreenshot", "screenshoot pls"]) assert.equal(parseFast(t)?.action, "screenshot", t);
+for (const t of ["staus", "battry", "laptop staus?"]) assert.equal(parseFast(t)?.action, "status", t);
+// "What's the status" while a job runs (real use, 2026-11-10): the jobs, instantly (fastPath only answers when there
+// are jobs; otherwise Claude works out what was meant).
+for (const t of ["Whats the status", "what's the status?", "is it done yet?", "how's the job going", "any progress?", "job status"]) assert.equal(kind(t), "jobs", t);
+assert.equal(kind("status"), "laptop", "plain status is still the laptop's");
+for (const t of ["statue", "Text screnshot to Ling", "what is the screnshot"]) assert.notEqual(parseFast(t)?.kind, "laptop", `not a laptop action: "${t}"`);
 
 // Left to Claude (too open, ambiguous, or more than one request)
 for (const t of [

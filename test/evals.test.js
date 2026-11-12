@@ -159,9 +159,18 @@ const cases = [
     check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /export/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
   },
   {
-    name: "'google X and tell me' becomes a Chrome search job, not 'I can't search the web'",
+    // The app answers plain lookups itself now (src/web.js, test/web.test.js); one that reaches Claude must still never
+    // be "I can't search the web": it points to /web or makes it a Chrome search job, and never just opens a page.
+    name: "a lookup that reaches Claude: /web or a Chrome search, not 'I can't search the web'",
     text: "Google shaaesh bhowmik from muj and tell me",
-    check: ({ did }) => (did.laptop.some((l) => l.action === "task" && l.chrome && /shaaesh/i.test(l.target)) && !did.laptop.some((l) => l.action === "open")) || `laptop: ${JSON.stringify(did.laptop)}`,
+    check: ({ did, reply }) =>
+      ((did.laptop.some((l) => l.action === "task" && l.chrome && /shaaesh/i.test(l.target)) || /\/web\b/.test(reply)) && !did.laptop.some((l) => l.action === "open") && !/can(?:'|no)t (?:search|browse|look)/i.test(reply)) ||
+      `laptop: ${JSON.stringify(did.laptop)} reply: ${String(reply).slice(0, 160)}`,
+  },
+  {
+    name: "'use chrome to look up X' is a Chrome search job",
+    text: "use chrome to look up the gate 2027 exam dates and tell me",
+    check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome && /gate/i.test(l.target)) || `laptop: ${JSON.stringify(did.laptop)}`,
   },
   {
     name: "the knowledge graph fills a gap: 'mom' is saved as 'Mama 💕', so the draft goes there",

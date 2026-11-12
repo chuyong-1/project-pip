@@ -28,6 +28,7 @@ import { initDelivery, onAck } from "./delivery.js";
 import { shouldWarnDown, showPopup, downText } from "./popup.js";
 import { waitingOnThem, isQuiet } from "./followups.js";
 import { warmUp } from "./brain.js";
+import { resumeWatch } from "./watch.js";
 import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
 
 // The engine's public API (used by the terminal app and the tests).
@@ -232,6 +233,8 @@ export function start() {
     status.qr = null;
     log(`Connected to WhatsApp as ${status.name}. My ids: ${[...myIds].join(", ")}; self-chat: ${ctx.selfChatId}`);
     changed();
+    // A /watch that was on before a restart carries on until its end time (src/watch.js).
+    if (resumeWatch(store.loadState().watch)) log("Carrying on with /watch after the restart.");
     // Reminders, the morning summary or job results kept while WhatsApp was away go out now (every connect).
     setTimeout(() => deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e)), 2000);
     if (readyOnce) return; // reconnects: don't redo the welcome or indexing
