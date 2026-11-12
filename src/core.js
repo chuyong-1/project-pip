@@ -29,7 +29,9 @@ import { shouldWarnDown, showPopup, downText } from "./popup.js";
 import { waitingOnThem, isQuiet } from "./followups.js";
 import { warmUp } from "./brain.js";
 import { resumeWatch } from "./watch.js";
-import { think, route, HELP, skipsQueue, actions, forDisplay } from "./commands.js";
+import { nightlyReview, reviewText, dailyTips } from "./review.js";
+import { takeDueDaily } from "./daily.js";
+import { think, route, HELP, skipsQueue, actions, forDisplay, fastPath } from "./commands.js";
 
 // The engine's public API (used by the terminal app and the tests).
 export { core, status, FILES_DIR, FRESH_CHAT } from "./ctx.js";
@@ -119,8 +121,26 @@ async function tick() {
   if (late !== null && late >= 0 && (ready || late >= 30) && claimToday("lastDigest", now)) {
     // "No reply yet" lines: who hasn't answered a message you sent (src/followups.js), unless you said /quiet.
     const waitingOn = isQuiet() ? [] : waitingOnThem(now.getTime());
-    const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn });
+    // Pip's self-review of its answers since yesterday, and habit tips (src/review.js): by code, no AI.
+    let review = null;
+    let tips = [];
+    try {
+      review = reviewText(nightlyReview(now.getTime()));
+      tips = dailyTips(now.getTime());
+    } catch (e) {
+      log("Self-review failed:", e?.message || e);
+    }
+    const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn, review, tips });
     await notify("digest", text, { keep: "digest" });
+  }
+  // /daily: read-only questions you asked Pip to answer every day at a set time (src/daily.js).
+  if (ready) {
+    for (const d of takeDueDaily(now)) {
+      const reply = await fastPath(d.text, "daily").catch(() => null);
+      await notify("daily", reply ? `🗓️ *Daily ${d.at}* · ${d.text}
+${reply}` : `🗓️ *Daily ${d.at}* · ${d.text}
+I couldn't answer that by myself today. */daily* lists your daily ones.`);
+    }
   }
   // 9 pm: what's on tomorrow (only if something is), unless you said /quiet. Sent while WhatsApp is connected that
   // evening, not kept for later: by the next morning the morning message covers it.

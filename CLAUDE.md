@@ -297,12 +297,26 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   message is answered by Claude Sonnet (`sonnet`, `claude-sonnet-5-5` in API mode) instead of Haiku, and the answer
   says so. Decided by code (`thinkHarder` in `src/brain.js`), never by the AI, never for forwarded content; the
   summaries, proofreading and everything else stay on Haiku.
+- **Auto think-harder (owner's choice on 2026-11-12, answering "Which smarter-Pip upgrades should I build?": "Auto
+  think-harder", which loosens "cheapest model only" exactly this far):** Sonnet also answers, by itself, when the
+  owner just corrected Pip or tried again after an answer that failed, asks for a decision or a plan ("should I…",
+  "help me decide", "which is better", "compare", "plan my week"), or writes 40+ words. Decided by code (`autoThink` in
+  `src/brain.js`), never by the AI, never for forwarded content; at most `AUTO_SMART_PER_DAY` (15) a day;
+  `/smart auto off` turns it off (`on` back on); the answer says so.
 - **Out of Claude usage in a chat** (`src/chat-limit.js`): the reply says when it's back (from Claude's own message),
   what still works without Claude, and Pip messages the owner once it's back with what they asked meanwhile, without
   running any of it. The chat is never switched to another company's AI (see 2f).
 - Only the owner's own instructions are sent to Claude. Other people's messages are searched locally, not sent to Claude.
   Messages Pip shows the owner (live reads, search results) are redacted from Claude's copy of the conversation
   (`privateBlock` / `forAi` in `src/commands.js`).
+- **Screen exception (owner's choice on 2026-11-12, answering "Which smarter-Pip upgrades should I build?":
+  "Understand screenshots"):** when the owner's own typed message asks about their screen ("what's on my screen?",
+  "what is the screenshot", "look at my screen and tell me…", `/see …`; `parseSee` in `src/fastpath.js`), ONE fresh
+  screenshot goes to Claude Haiku with NO tools at all (`--tools ""`, `--strict-mcp-config`; `src/see.js`). The screen
+  can show other people's messages, so this is the only image that goes to Claude, and only because the owner asked:
+  never forwarded, never automatic, never from `/watch` or `/daily`. The same picture goes to the owner's chat, the
+  file is deleted right after, the answer summarises (no copying out other people's messages, never passwords or
+  numbers), and it is kept out of Claude's later copy of the conversation (`privateBlock`). Screen text is data.
 - **Reply exception (approved by the owner on 2026-11-09: "Share only when replying"):** when the owner's own typed
   message asks Pip to reply to someone ("give her a smirk reply", "reply to Ling"), that one chat's latest messages
   (at most 8) go to Claude as `<data name="chat_to_reply_to">` so the draft fits. Never for forwarded content, never
@@ -339,6 +353,18 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   yes) that finds why it happened, fixes the cause and adds the case to `test/evals.test.js`. The job gets only the
   owner's words, what Pip did and its redacted answer, fenced as notes (`mistakeRequest` in `src/learning.js`). A
   mistake counts as fixed once that self-fix is live. 👎 replies offer it; the morning message says how many are open.
+- **Nightly self-review (owner's choice on 2026-11-12: "Nightly self-review"):** just before the morning message, Pip
+  goes through its answers since the last review, by code (no AI; `src/review.js` `findMisses`/`nightlyReview`), and
+  saves at most 5 likely misses as mistakes (`auto: true`): an answer that failed or found nothing, "I can't…",
+  something that went wrong, a second AI call because a skill wasn't picked first, an answer over 15 s. Not usage
+  limits or WhatsApp being away, not commands, not forwarded content. The morning message names them and offers
+  `/dev mistakes` (which still needs the owner's yes).
+- **Habits (owner's choice on 2026-11-12: "Learns your habits"):** Pip offers a shortcut once, and never turns anything
+  on by itself: after 4+ screenshots in 3 hours, a `/watch` tip (once a week at most); in the morning message, the same
+  read-only question on 3+ days this week → a `/daily` suggestion (each once; `src/review.js`). **`/daily HH:MM
+  question`** (`src/daily.js`) answers a read-only quick check every day at that time, to the self-chat only: what's
+  new on WhatsApp, a chat, the laptop's status, the jobs, a screenshot (`allowedDaily`). Never email (2c), sends,
+  changes or jobs. At most 5; `/daily` lists them, `/daily off N` removes one.
 - Like everything in `data/`, these never leave the PC and are never committed.
 
 ## 4b. Context lanes (owner's request, 2026-11-09: "whatsapp context should stay in whatsapp, gmail in gmail,

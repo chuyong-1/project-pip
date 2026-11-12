@@ -524,12 +524,51 @@ export function thinkHarder(text) {
 }
 export const SMART_MODEL = "sonnet";
 
+// Auto think-harder (owner's choice on 2026-11-12, answering "Which smarter-Pip upgrades should I build?": "Auto
+// think-harder"). Also decided by code, never by the AI, never for forwarded content: Sonnet answers when
+//  - you just corrected Pip or tried again after an answer that failed (retry: from likelyMistake in src/learning.js),
+//  - you ask for a decision or a plan ("should I…", "help me decide", "which is better", "compare", "plan my week"),
+//  - the message is long (40+ words).
+// At most AUTO_SMART_PER_DAY a day (Sonnet uses more of your plan); "/smart auto off" turns it off, "on" back on.
+export const AUTO_SMART_PER_DAY = 15;
+const DECIDE = /\b(?:should i|shall i|help me (?:decide|choose|pick|plan|figure out)|which (?:one )?(?:is|would be|will be) better|which (?:one )?should i|pros and cons|compare|plan (?:my|out|a|the)\b|make (?:me )?a plan|strategy for|step[- ]by[- ]step|explain (?:why|how)|how should i|what would you do)\b/i;
+export function autoThink(text, { retry = null } = {}) {
+  const t = String(text || "").trim();
+  if (!t || t.startsWith("/")) return null;
+  if (retry) return retry === "you corrected it" ? "you corrected me" : "my last answer didn't work";
+  if (DECIDE.test(t)) return "it's a decision or a plan";
+  if (t.split(/\s+/).length >= 40) return "it's a long one";
+  return null;
+}
+// Counts today's automatic Sonnet answers; false when it's off or today's are used up. now: for tests.
+export function autoSmartAllowed(now = new Date()) {
+  const st = store.loadState();
+  if (st.autoSmartOff) return false;
+  const day = store.formatLocal(now, false);
+  return !(st.autoSmart?.day === day && st.autoSmart.n >= AUTO_SMART_PER_DAY);
+}
+function countAutoSmart(now = new Date()) {
+  const st = store.loadState();
+  const day = store.formatLocal(now, false);
+  st.autoSmart = { day, n: (st.autoSmart?.day === day ? st.autoSmart.n : 0) + 1 };
+  store.saveState(st);
+  return st.autoSmart.n;
+}
+
 // hints: { chatNamed, replyTo } from the app (see pickLanes in src/skills.js)
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = askForTests || (process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli);
   const smart = forwarded ? { on: false, text: userText } : thinkHarder(userText);
   // "/smart" with nothing after it: ask, instead of sending an empty question to Sonnet.
   if (smart.on && !smart.text) return "🧠 What should I think harder about? For example: */smart should I take the Zomato offer or wait for Swiggy?*";
+  if (!smart.on && !forwarded) {
+    const why = autoThink(userText, { retry: hints.retry });
+    if (why && autoSmartAllowed()) {
+      smart.on = true;
+      smart.auto = why;
+      smart.first = countAutoSmart() === 1; // the "how to turn it off" hint only on the first one each day
+    }
+  }
   userText = smart.text || userText;
   const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
   takeCalls(); // start this message's record of Claude calls (for /why)
@@ -590,10 +629,12 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     warmUp();
   }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
-  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL } : {}) };
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
   const reply = await applyPlan(plan, actions, userText);
-  return smart.on ? `🧠 _Thought it through with Claude Sonnet._
-${reply}` : reply;
+  if (!smart.on) return reply;
+  return smart.auto ? `🧠 _Thought harder with Claude Sonnet (${smart.auto}).${smart.first ? " */smart auto off* stops this." : ""}_
+${reply}` : `🧠 _Thought it through with Claude Sonnet._
+${reply}`;
 }
 
 // What a plan did, in a few words per action (for /why). Names and counts, never message text.

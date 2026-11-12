@@ -88,6 +88,7 @@ export function addFeedback(trace, note = "", { auto = false } = {}) {
 }
 
 export const listFeedback = () => readLines(FEEDBACK);
+export const listTraces = () => readLines(TRACES); // the last answers' notes, oldest first
 
 // ---- noticing mistakes without a 👎 ----
 // You've corrected Pip in words far more often than with 👎 ("it should be a pdf", "no I meant Ling", "use chrome"

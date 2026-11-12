@@ -134,9 +134,23 @@ export function fixTypos(text) {
   });
 }
 
+// "What's on my screen?" (src/see.js): one screenshot that Claude looks at, only when you ask. → the question or "".
+const SEE = /^(?:what(?:'s|s| is)\s+(?:on\s+)?(?:my\s+|the\s+)?(?:laptop\s+)?(?:screen|screenshot)(?:\s+(?:showing|show|say))?|what\s+(?:is|does)\s+(?:the|that|this)\s+screenshot(?:\s+(?:show|say))?|describe\s+(?:my\s+|the\s+)?(?:screen|screenshot)|read\s+(?:my\s+|the\s+)?screen|what\s+am\s+i\s+looking\s+at|what(?:'s| is)\s+open\s+on\s+(?:my\s+)?(?:laptop|screen|pc))[\s?.!]*$/i;
+const SEE_ASK = /^(?:\/see|look\s+at\s+(?:my\s+|the\s+)?screen(?:\s+and)?|check\s+(?:my\s+|the\s+)?screen(?:\s+and)?)(?:\s+(.+))?$/i;
+export function parseSee(text) {
+  const t = fixTypos(String(text || "").trim());
+  if (!t || t.includes("\n") || t.length > 200) return null;
+  if (SEE.test(t)) return "";
+  const m = t.match(SEE_ASK);
+  if (!m) return null;
+  return String(m[1] || "").replace(/^(?:tell\s+me|let\s+me\s+know)\s+/i, "").replace(/[\s.!]+$/, "").trim();
+}
+
 // What kind of fast request is this? (No side effects.)
 export function parseFast(text) {
   const raw = String(text || "").trim();
+  const see = parseSee(raw);
+  if (see !== null) return { kind: "see_screen", question: see };
   const fixed = fixTypos(raw);
   // Only the short laptop requests use the corrected words (a typo in a name must stay as typed).
   if (fixed !== raw && !/[\n/]/.test(raw) && raw.length <= 60) {

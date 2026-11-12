@@ -6,12 +6,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import * as store from "./store.js";
 import * as index from "./messages.js";
 import * as usage from "./usage.js";
-import { handleMessage, startFreshChat, chatWithHaiku } from "./brain.js";
+import { handleMessage, startFreshChat, chatWithHaiku, AUTO_SMART_PER_DAY } from "./brain.js";
 import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, jobsActive, stopJob, runLaptop, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
+import { listJobs, jobsActive, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
@@ -28,6 +28,11 @@ import { typoReply } from "./command-list.js";
 import { watchCommand } from "./watch.js";
 import { webCommand } from "./web.js";
 import { limitReply, __setLimitDeps } from "./chat-limit.js";
+import { seeScreen } from "./see.js";
+import { dailyCommand } from "./daily.js";
+import { screenshotTip } from "./review.js";
+import { isWatching } from "./watch.js";
+import { screenshot as takeScreenshot } from "./laptop.js";
 import { knowCommand } from "./graph.js";
 import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
@@ -40,7 +45,7 @@ export { actions, sendDraftNow, replyContext, wantsReply, EVERYONE } from "./act
 
 // ---- the brain ----
 
-export async function think(text, source, { forwarded = false, confirmSend } = {}) {
+export async function think(text, source, { forwarded = false, confirmSend, retry = null } = {}) {
   log(`> [${source}${forwarded ? ", forwarded" : ""}] ${text}`);
   const topic = currentTopic(); // the answer goes into this topic's conversation, even if you switch meanwhile
   status.thinking = true;
@@ -72,7 +77,7 @@ export async function think(text, source, { forwarded = false, confirmSend } = {
     const words = new Set(index.tokenize(text));
     const chatNamed = chatsNamedIn(text).some((c) => index.tokenize(c.name).some((t) => t.length > 2 && words.has(t)));
     const projectJob = (p) => projectAction(p, { confirmSend });
-    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed } });
+    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed, retry: forwarded ? null : retry } });
     lanes = handleMessage.lastLanes || null;
     if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
   } catch (err) {
@@ -166,14 +171,22 @@ export async function route(text, source, opts = {}) {
 // so two Claude answers never run at once.
 async function routeMessage(text, source, { confirmSend, item, quick = false } = {}) {
   const lower = text.trim().toLowerCase();
+  let retryWhy = null;
   try {
     const prev = lastTrace();
     const why = likelyMistake(text, prev, { pending: store.getPending() });
+    retryWhy = why; // a correction or a retry after a failed answer: this one gets Sonnet (auto think-harder, src/brain.js)
     if (why && addFeedback(prev, `(noticed: ${why}) you then said: “${text.trim().slice(0, 200)}”`, { auto: true })) log(`Noted a likely mistake: "${prev.you}" (${why}).`);
   } catch (e) {
     log("Couldn't note a likely mistake:", e?.message || e);
   }
   let m;
+  if ((m = lower.match(/^\/(?:smart|think)\s+auto\s+(on|off)[\s.!]*$/))) {
+    const st = store.loadState();
+    st.autoSmartOff = m[1] === "off";
+    store.saveState(st);
+    return commandReply(text, m[1] === "off" ? "🧠 Okay: Sonnet only when you ask (*/smart …* or \"think harder\")." : `🧠 Back on: Sonnet answers by itself when you correct me, for decisions and plans, and for long messages (at most ${AUTO_SMART_PER_DAY} a day).`, source);
+  }
   if ((m = text.trim().match(/^\/(?:ask|haiku)\s+([\s\S]+)/i))) {
     working(item);
     return haiku(m[1], source);
@@ -202,7 +215,7 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
     }
   }
   const slow = async () => {
-    const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend });
+    const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend, retry: retryWhy });
     await usageCheck();
     return reply;
   };
@@ -234,12 +247,22 @@ export async function fastPath(text, source) {
   } else if (f.kind === "whats_new") {
     reply = await actions.whatsNew();
     lanes = ["whatsapp"];
+  } else if (f.kind === "see_screen") {
+    // One screenshot Claude looks at (no tools), only because you asked; it goes to your chat too (src/see.js).
+    reply = await seeScreen(f.question, { screenshot: takeScreenshot, send: (file) => sendLaptopFileToMe(file, "Screenshot (what I looked at)", false) });
+    lanes = ["laptop"];
   } else if (f.kind === "jobs") {
     if (!jobsActive()) return null; // no jobs: "what's the status" may mean something else, so Claude works it out
     reply = listJobs();
     lanes = ["laptop"];
   } else if (f.kind === "laptop") {
     reply = await runLaptop(f.action); // screenshot / status / lock: safe actions, no yes needed
+    // Lots of screenshots by hand: a one-time tip about /watch (src/review.js). Not for /daily's own runs.
+    if (f.action === "screenshot" && source !== "daily") {
+      const tip = screenshotTip(Date.now(), { watching: isWatching() });
+      if (tip) reply += `
+${tip}`;
+    }
     lanes = ["laptop"];
   } else if (f.kind === "mail") {
     reply = await mailCheck();
@@ -285,7 +308,7 @@ Text me anything to do and I'll make tasks. Also:
 Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
-Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
+Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  *what's on my screen?*  */daily 9:00 check whatsapp*  */smart auto off*  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
 
 // ---- your own commands ----
 // These never go to the AI, so only you can approve a draft. Each handler looks at your message and returns a reply,
@@ -466,6 +489,7 @@ const HANDLERS = [
   basicCommands,
   laptopCommands,
   (text) => watchCommand(text), // /watch: a screenshot every N minutes (src/watch.js)
+  (text) => dailyCommand(text), // /daily 9:00 check whatsapp (read-only, src/daily.js)
   feedbackCommands,
   jobCommands,
   withChange((text) => answerReminder(text)), // "10m", "1h", "tmrw", "done" within an hour of a reminder (src/reminders.js)
@@ -497,7 +521,7 @@ export async function command(text, { confirmSend } = {}) {
 
 // Instant commands: local, quick, no AI. They skip the queue so they never wait behind a Claude request.
 // (Sends, yes/no answers, laptop actions that need a yes, /ask and /run stay in the queue to keep order safe.)
-export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why|watch|unwatch)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|remove|rm|discard|stop|resume|watch)\s|\?)/;
+export const INSTANT = /^(?:\/(?:help|usage|doctor|tasks|week|apps|topics|know|quiet|quiet on|quiet off|unquiet|drafts|memory|picks|status|battery|haiku|pip|cancel|jobs?|dev|mistakes|answers|resume|why|watch|unwatch|daily)$|\/(?:search|chat|pc|doc|forget|unpick|unlearn|know|done|del|delete|remove|rm|discard|stop|resume|watch|daily)\s|\?)/;
 export function isInstant(text) {
   const lower = String(text).trim().toLowerCase();
   return INSTANT.test(lower) || FRESH_CHAT.test(lower);

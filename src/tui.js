@@ -851,7 +851,7 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|know|unlearn|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip|smart|think)\b/i.test(text); // plain Haiku chat, switching modes, thinking harder
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.

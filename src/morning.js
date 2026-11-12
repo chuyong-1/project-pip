@@ -23,7 +23,8 @@ function lastBackupDay() {
 // Pure: everything it needs is passed in (tested in test/morning.test.js).
 // waitingOn: messages you sent that have no reply yet, [{ id, name, at }] (src/followups.js; names only).
 // mistakes: how many of Pip's saved mistakes aren't fixed yet (src/learning.js openMistakes).
-export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null, waitingOn = [], mistakes = 0 } = {}) {
+// review: the self-review line (src/review.js reviewText); tips: habit suggestions (src/review.js dailyTips).
+export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null, waitingOn = [], mistakes = 0, review = null, tips = [] } = {}) {
   const today = store.formatLocal(now, false);
   const yesterday = store.formatLocal(new Date(now.getTime() - DAY), false);
   const open = tasks.filter((t) => !t.done);
@@ -66,6 +67,9 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
   ];
   if (jobLines.length) parts.push(`🖥️ *Laptop jobs since yesterday*\n${jobLines.slice(0, 6).join("\n")}${jobLines.length > 6 ? "\n…see */jobs*" : ""}`);
 
+  if (review) parts.push(review);
+  if (tips.length) parts.push(tips.join("\n"));
+  // The self-review already names its new ones; this line counts every open one.
   if (mistakes) parts.push(`🧠 *${mistakes === 1 ? "1 mistake" : `${mistakes} mistakes`} of mine not fixed yet.* */mistakes* shows ${mistakes === 1 ? "it" : "them"}, */dev mistakes* fixes ${mistakes === 1 ? "it" : "them"} (I ask first).`);
 
   const ok = [];
@@ -82,7 +86,7 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
 }
 
 // Gathers today's numbers from Pip's own files.
-export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "", waitingOn = [] } = {}) {
+export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "", waitingOn = [], review = null, tips = [] } = {}) {
   let weekPct = null;
   try {
     weekPct = usage.summary(now.getTime()).week.pct;
@@ -91,5 +95,5 @@ export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "
   try {
     mistakes = openMistakes().length;
   } catch {}
-  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct, waitingOn, mistakes });
+  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct, waitingOn, mistakes, review, tips });
 }

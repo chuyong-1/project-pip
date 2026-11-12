@@ -90,7 +90,7 @@ function runSealed(prompt, { timeoutMs = 3 * 60_000 } = {}) {
 export async function webLookup(query, { run = runSealed } = {}) {
   try {
     const { text } = await run(webPrompt(query));
-    return privateBlock(`a web lookup about "${String(query).slice(0, 80)}"`, `🌐 ${text}`);
+    return privateBlock(`a web lookup about "${escape(String(query).slice(0, 80))}"`, `🌐 ${text}`);
   } catch (e) {
     const why = String(e?.message || e);
     if (/limit/i.test(why)) return "🌐 I've hit your Claude plan's usage limit, so I can't look that up right now.";

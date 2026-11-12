@@ -359,7 +359,16 @@ It can't send, draft, forward, label or delete, and email content is treated as 
   and add each to its evals, after your yes; it goes live by itself once its checks pass (see *Pip fixing itself*). The morning message
   says how many are still open.
 - **Think harder:** start with `/smart` (or say "think carefully…") and that one message is answered by Claude Sonnet
-  instead of Haiku. Everything else stays on Haiku.
+  instead of Haiku. Sonnet also steps in by itself when you've just corrected Pip, for decisions and plans ("should
+  I…", "help me decide", "plan my week") and for long messages: at most 15 a day, `/smart auto off` turns it off.
+- **Reviews itself every night:** before the morning message Pip checks its own answers since yesterday (failures,
+  "I can't", slow or double AI calls) and tells you what it found; `/dev mistakes` fixes them after your yes.
+- **Learns your habits:** lots of screenshots → it suggests `/watch`; the same question on several days ("check
+  whatsapp" each morning) → it suggests `/daily 09:00 check whatsapp`, which then arrives every day by itself
+  (read-only checks only; `/daily` lists them, `/daily off N` removes one). It only suggests; it never turns things on.
+- **Understands your screen:** "what's on my screen?", "what is the screenshot", "look at my screen and tell me if the
+  build passed" (or `/see …`). One screenshot goes to Claude with no tools, the same picture comes to your chat, and
+  it's deleted right after. Only when you ask.
 - **Remembers more:** each message carries your last 16 exchanges and up to 12,000 tokens of context (was 10 and 6,000).
 - `/why` shows how the last answer was made: which areas, how many Claude calls, how long, and what Pip did.
 - `npm run feedback` replays every kept mistake against today's Pip; real ones become permanent evals.

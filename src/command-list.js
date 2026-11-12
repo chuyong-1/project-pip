@@ -24,6 +24,7 @@ export const COMMANDS = [
   { cmd: "/rerun", desc: "run a job again: /rerun 5", arg: true },
   { cmd: "/run", desc: "do something on the laptop (asks first)", arg: true },
   { cmd: "/open", desc: "open an app or site (asks first)", arg: true },
+  { cmd: "/daily", desc: "a read-only check every day: /daily 9:00 check whatsapp", arg: true },
   { cmd: "/web", desc: "look something up online: /web gate 2027 dates", arg: true },
   { cmd: "/watch", desc: "a screenshot every 30 min (/watch 10m for 2h · /watch off)", arg: true },
   { cmd: "/screenshot", desc: "screenshot to your chat" },
