@@ -86,4 +86,61 @@ assert.equal(withWords("Add /clear dev", "/dev add /clear dev"), "Add /clear dev
 assert.match(withWords("Add a way to clean the chat", "hey i want to add a feature where i can clean the chat on dev also"), /^Add a way to clean the chat\n\nThe owner's exact words \(if the summary above differs from them, go by these\): "hey i want to add a feature where i can clean the chat on dev also"$/);
 assert.equal(withWords("x", null), "x");
 
+// 7. "update?" → "update on which one?" (owner's request, 2026-11-13), then the details of the one you pick.
+// (Real use on 2026-11-13: self-fix #3 showed twice, as the fix and as its job #11.)
+store.addTasks([{ title: "Study HPC", due: "2026-11-12 01:00" }, { title: "Study ML" }]);
+const src2 = {
+  now,
+  running: [],
+  queued: [],
+  finished: [
+    { id: 11, task: "Self-fix #3: run several agents at once", state: "done", at: at(30) },
+    { id: 10, task: "Check where the project my personal stands", state: "done", result: "Pip is your assistant; next: the Dev tab.", at: at(20) },
+  ],
+  dev: [{ id: 3, request: "run several agents at once while fixing", state: "live", issue: "Fixes ran one at a time.", fix: "Up to 3 run together.", tests: "lint ✅ · tests ✅", files: ["src/laptop.js"], updated: now - 25 * 60_000 }],
+  watch: null,
+  daily: [],
+  drafts: [],
+  pending: null,
+};
+const { askWhichUpdate, answerUpdatePick, parseUpdateOn, updateOn, detailFor } = activity;
+let ask = askWhichUpdate(src2);
+assert.match(ask, /^📋 \*Update on which one\?\*\n1\) 🛠️ Job #10 · Check where the project my personal stands · done\n2\) 🔧 Self-fix #3 · run several agents at once while fixing · live\n3\) ✅ Your tasks · 2 open, 1 overdue\nReply with the number, or \*all\*\.$/);
+assert.doesNotMatch(ask, /Job #11/, "a self-fix's own job isn't listed twice");
+let d = answerUpdatePick("2", src2);
+assert.match(d, /^🔧 \*Self-fix #3\* · live \(\d\d:\d\d\)\n“run several agents at once while fixing”\n\*What was wrong:\* Fixes ran one at a time\.\n\*How it was fixed:\* Up to 3 run together\.\n\*Checks:\* lint ✅ · tests ✅\n\*Files:\* src\/laptop\.js$/);
+assert.equal(answerUpdatePick("2", src2), null, "answered once");
+askWhichUpdate(src2);
+assert.match(answerUpdatePick("the job", src2), /^🛠️ \*Job #10\* · done.*\n“Check where.*”\n.*Result:\* Pip is your assistant/s);
+askWhichUpdate(src2);
+assert.equal((answerUpdatePick("all", src2).match(/^(?:🛠️|🔧|✅) \*/gm) || []).length, 3);
+askWhichUpdate(src2);
+assert.equal(answerUpdatePick("9", src2), null, "no such number: not taken as an answer");
+assert.equal(answerUpdatePick("tell sam i'm late", src2), null, "an ordinary message isn't an answer");
+assert.equal(answerUpdatePick("1", { ...src2, now: now + 11 * 60_000 }), null, "after 10 minutes the list is gone");
+// A job result is shown to you, but not kept in Claude's copy.
+const { forAi } = await import("../src/private.js");
+assert.match(forAi(detailFor({ kind: "job", id: 10 }, src2)), /\[the result of job #10 — shown to the user, not included here\]/);
+// Only one thing going on: straight to it.
+store.saveState({ ...store.loadState(), updatePick: null });
+const one = { ...src2, finished: [], dev: [src2.dev[0]] };
+fs.writeFileSync(path.join(process.env.ASSISTANT_DATA_DIR, "tasks.json"), JSON.stringify({ tasks: [], nextId: 1 }));
+assert.match(askWhichUpdate(one), /^🔧 \*Self-fix #3\* · live/);
+assert.equal(askWhichUpdate({ ...one, dev: [] }), null, "nothing at all: Claude works out what was meant");
+// "update on the job / the fix / my tasks / #3" skip the question (the real "update for task" too).
+assert.deepEqual(parseUpdateOn("update on the job"), { kind: "job", id: "" });
+assert.deepEqual(parseUpdateOn("update for task"), { kind: "tasks", id: "" });
+assert.deepEqual(parseUpdateOn("any update on the fix?"), { kind: "self-fix", id: "" });
+assert.deepEqual(parseUpdateOn("update on #3"), { kind: null, id: 3 });
+assert.deepEqual(parseUpdateOn("how's job 11 going"), { kind: "job", id: 11 });
+assert.equal(parseUpdateOn("update on"), null);
+assert.equal(parseUpdateOn("update my resume"), null);
+assert.equal(parseFast("update on the job").kind, "update_on");
+assert.equal(parseFast("update?").kind, "jobs");
+assert.match(updateOn({ kind: "self-fix", id: "" }, src2), /^🔧 \*Self-fix #3\*/);
+assert.match(updateOn({ kind: null, id: 3 }, src2), /^🔧 \*Self-fix #3\*/);
+assert.match(updateOn({ kind: "job", id: "" }, src2), /^🛠️ \*Job #10\*/);
+assert.match(updateOn({ kind: "tasks", id: "" }, src2), /^✅ No open tasks\.|^✅ \*Your tasks\*/);
+assert.equal(updateOn({ kind: "draft", id: "" }, src2), null);
+
 console.log("All activity tests passed.");

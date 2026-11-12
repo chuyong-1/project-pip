@@ -16,6 +16,7 @@ import path from "path";
 import * as store from "./store.js";
 import { status } from "./ctx.js";
 import { loadDev } from "./dev.js";
+import { privateBlock } from "./private.js";
 
 export const CSV_FILE = path.join(store.DATA_DIR, "activity.csv");
 const RECENT_MS = 12 * 3_600_000;
@@ -58,7 +59,7 @@ export function activityRows(src = defaultSources()) {
   for (const d of src.dev) {
     if (/waiting/i.test(d.state)) rows.push({ when: d.updated || d.at || now, kind: "self-fix", id: d.id, what: clip(d.title || d.request, 100), state: "asked you something", next: `/dev #${d.id} your answer · drop ${d.id}`, active: 2 });
   }
-  for (const j of src.running) rows.push({ when: j.started || now, kind: j.dev ? "self-fix" : "job", id: j.dev || j.id, what: clip(j.task, 100), state: clip(j.progress || j.state || "running", 80), next: `/stop ${j.id}`, active: 1 });
+  for (const j of src.running) rows.push({ when: j.started || now, kind: j.dev ? "self-fix" : "job", id: j.dev || j.id, job: j.id, what: clip(String(j.task || "").replace(/^Self-fix #\d+:\s*/, ""), 100), state: clip(j.progress || j.state || "running", 80), next: `/stop ${j.id}`, active: 1 });
   src.queued.forEach((q, i) => rows.push({ when: 0, kind: "job", id: "", what: clip(q.task, 100), state: `waiting in line (#${i + 1})`, next: "starts by itself", active: 1 }));
   if (src.watch?.endsAt > now) rows.push({ when: 0, kind: "watch", id: "", what: `a screenshot every ${src.watch.every} min`, state: `until ${hhmm(src.watch.endsAt)}`, next: "/watch off", active: 1 });
   for (const d of src.dev) {
@@ -72,6 +73,7 @@ export function activityRows(src = defaultSources()) {
   for (const j of src.finished) {
     const when = localMs(j.at);
     if (running.has(Number(j.id)) || j.state === "waiting for your answer" || j.state === "continued" || now - when > RECENT_MS) continue;
+    if (/^Self-fix #\d+/.test(String(j.task || ""))) continue; // the self-fix's own row says it (it was listed twice)
     rows.push({ when, kind: "job", id: j.id, what: clip(j.task, 100), state: j.state, next: /interrupted|failed|stopped/i.test(j.state) ? `/rerun ${j.id}` : "", active: 0 });
   }
   for (const d of src.daily) rows.push({ when: 0, kind: "daily", id: "", what: clip(d.text, 60), state: `every day at ${d.at}`, next: "/daily", active: 0 });
@@ -128,4 +130,131 @@ export function activityReply(rows = activityRows(), now = Date.now()) {
   if (ended.length) parts.push(`*Finished lately*\n${ended.slice(0, 5).map(line).join("\n")}`);
   if (daily.length) parts.push(daily.map(line).join("\n"));
   return parts.join("\n\n");
+}
+
+// ---- "update?" → "update on which one?" (owner's request, 2026-11-13: "when i ask for updates it should be able to
+// ask for which update, job or anything, and then tell me") ----
+// One thing going on: its details straight away. Several: a numbered list (your tasks too) and you pick one with its
+// number, "all", or a word ("the job", "fix", "tasks"); the pick is remembered for 10 minutes. "update on the job",
+// "update on the fix", "update on my tasks", "update on #3" skip the question. Your own things only, by code.
+const PICK_MS = 10 * 60_000;
+const ICON = { "self-fix": "🔧", job: "🛠️", draft: "📝", question: "❓", watch: "👀", tasks: "✅" };
+const NAME = (o) => ({ "self-fix": `Self-fix #${o.id}`, job: o.id !== "" ? `Job #${o.id}` : "Job in line", draft: `Draft #${o.id}`, question: "My question to you", watch: "Watching the laptop", tasks: "Your tasks" })[o.kind] || o.kind;
+
+function tasksOption(now) {
+  const open = store.loadTasks().tasks.filter((t) => !t.done);
+  if (!open.length) return null;
+  // Overdue: its due time has passed (a date alone counts at the end of that day).
+  const dueAt = (t) => {
+    const d = store.parseLocal(t.due);
+    return d ? d.getTime() + (String(t.due).includes(":") ? 0 : 24 * 3_600_000 - 1) : Infinity;
+  };
+  const overdue = open.filter((t) => t.due && dueAt(t) < now).length;
+  return { kind: "tasks", id: "", what: "", state: `${open.length} open${overdue ? `, ${overdue} overdue` : ""}`, when: 0 };
+}
+
+export function updateOptions(src = defaultSources()) {
+  const rows = activityRows(src).filter((r) => r.kind !== "daily");
+  const t = tasksOption(src.now);
+  return (t ? [...rows, t] : rows).slice(0, 8);
+}
+const optionLine = (o) => `${ICON[o.kind] || "•"} ${NAME(o)}${o.what && !["draft", "question"].includes(o.kind) ? ` · ${clip(o.what, 60)}` : o.kind === "draft" ? ` · ${o.what}` : ""} · ${o.state}`;
+
+// The full story of one thing.
+export function detailFor(o, src = defaultSources()) {
+  if (o.kind === "self-fix") {
+    const d = src.dev.find((x) => Number(x.id) === Number(o.id)) || {};
+    const run = src.running.find((j) => Number(j.dev) === Number(o.id));
+    const lines = [`🔧 *Self-fix #${o.id}* · ${run ? clip(run.progress || run.state, 100) : d.state || o.state}${d.updated && !run ? ` (${hhmm(d.updated)})` : ""}`, `“${clip(d.request || o.what, 300)}”`];
+    if (d.question && /waiting/i.test(d.state || "")) lines.push(`❓ ${clip(d.question, 300)}\nReply */dev #${o.id} your answer*`);
+    if (d.issue) lines.push(`*What was wrong:* ${clip(d.issue, 400)}`);
+    if (d.fix) lines.push(`*How it was fixed:* ${clip(d.fix, 400)}`);
+    if (d.tests) lines.push(`*Checks:* ${d.tests}`);
+    if (d.files?.length) lines.push(`*Files:* ${d.files.slice(0, 6).join(", ")}${d.files.length > 6 ? "…" : ""}`);
+    if (run) lines.push(`*/stop ${run.id}* cancels it.`);
+    else if (/ready/i.test(d.state || "")) lines.push(`*ship ${o.id}* makes it live · *drop ${o.id}* throws it away`);
+    return lines.join("\n");
+  }
+  if (o.kind === "job") {
+    if (o.id === "") return `🛠️ *A job waiting in line:* ${o.what}\nIt starts by itself when one of the running jobs finishes.`;
+    const run = src.running.find((j) => Number(j.id) === Number(o.id));
+    if (run) return `🛠️ *Job #${o.id}* · working now\n“${clip(run.task, 300)}”\n${clip(run.progress || run.state, 200)}\n*/stop ${o.id}* cancels it.`;
+    const j = src.finished.find((x) => Number(x.id) === Number(o.id)) || {};
+    const head = `🛠️ *Job #${o.id}* · ${j.state || o.state}${j.at ? ` (${j.at.slice(11)})` : ""}\n“${clip(j.task || o.what, 300)}”`;
+    const next = j.state === "waiting for your answer" ? `\nReply *#${o.id} your answer*, or */stop ${o.id}*.` : /interrupted|failed|stopped/i.test(j.state || "") ? `\n*/rerun ${o.id}* tries it again.` : "";
+    // A job's result can quote files or pages: shown to you, kept out of Claude's later copy.
+    return j.result ? `${head}\n${privateBlock(`the result of job #${o.id}`, `*Result:* ${clip(j.result, 700)}`)}${next}` : `${head}${next}`;
+  }
+  if (o.kind === "tasks") {
+    const open = store.loadTasks().tasks.filter((t) => !t.done);
+    return open.length ? `✅ *Your tasks* (${open.length} open)\n${store.taskListText(open)}\n*/done N* · */remove task N* · or tell me what to change` : "✅ No open tasks.";
+  }
+  if (o.kind === "draft") return `📝 *Draft #${o.id}* · ${o.what}, not sent yet.\n*send #${o.id}* · *discard #${o.id}* · */drafts* shows the text`;
+  if (o.kind === "question") return `❓ I'm waiting for your answer: ${src.pending?.prompt || o.what}`;
+  if (o.kind === "watch") return `👀 Watching the laptop: ${o.what}, ${o.state}. */watch off* stops it.`;
+  return optionLine(o);
+}
+
+// "update?": the details when there's one thing, else "which one?" (remembered for your answer). null: nothing at all.
+export function askWhichUpdate(src = defaultSources()) {
+  const opts = updateOptions(src);
+  if (!opts.length) return null;
+  if (opts.length === 1) return detailFor(opts[0], src);
+  const st = store.loadState();
+  st.updatePick = { at: src.now, options: opts.map(({ kind, id, what, state }) => ({ kind, id, what, state })) };
+  store.saveState(st);
+  return `📋 *Update on which one?*\n${opts.map((o, i) => `${i + 1}) ${optionLine(o)}`).join("\n")}\nReply with the number, or *all*.`;
+}
+
+const WORDS = [
+  [/\b(?:self[- ]?fix|fix|dev)\b/, "self-fix"],
+  [/\bjobs?\b/, "job"],
+  [/\btasks?\b|\bto-?dos?\b/, "tasks"],
+  [/\bdrafts?\b/, "draft"],
+  [/\bwatch|screenshots?\b/, "watch"],
+  [/\bquestion\b/, "question"],
+];
+const kindIn = (t) => WORDS.find(([re]) => re.test(t))?.[1] || null;
+
+// Your answer to "update on which one?": a number, "all", or a short word. null when it isn't one (or it's too late).
+export function answerUpdatePick(text, src = defaultSources()) {
+  const st = store.loadState();
+  const p = st.updatePick;
+  if (!p || src.now - p.at > PICK_MS || src.pending) return null;
+  const t = String(text || "").trim().toLowerCase().replace(/[.!?]+$/, "").replace(/^(?:on the|on|the|my)\s+/, "");
+  let picked = null;
+  if (/^(?:all|everything|all of them|both)$/.test(t)) picked = p.options;
+  else if (/^#?\d{1,2}$/.test(t)) {
+    const o = p.options[Number(t.replace("#", "")) - 1];
+    if (o) picked = [o];
+  } else if (t.split(/\s+/).length <= 3 && kindIn(t)) picked = p.options.filter((o) => o.kind === kindIn(t)).slice(0, 1);
+  if (!picked?.length) return null;
+  st.updatePick = null;
+  store.saveState(st);
+  return picked.map((o) => detailFor(o, src)).join("\n\n");
+}
+
+// "update on the job" / "update on the fix" / "status of my tasks" / "update on #3" / "how's job 11 going". → { kind, id }
+const UPDATE_ON = /^(?:(?:any|an|the)\s+)?(?:updates?|status|progress|news)\s+(?:on|for|about|of)\s+(?:the\s+|my\s+)?(?:(self[- ]?fix|fix|dev|jobs?|tasks?|to-?dos?|drafts?|watch|question)\s*)?(?:#\s*|no\.?\s*)?(\d{1,4})?[\s?.!]*$|^how(?:'s|\s+is)\s+(?:the\s+|my\s+)?(self[- ]?fix|fix|job|task)\s*(?:#\s*)?(\d{1,4})?\s+(?:going|doing|coming along)[\s?.!]*$/i;
+export function parseUpdateOn(text) {
+  const m = String(text || "").trim().match(UPDATE_ON);
+  if (!m) return null;
+  const word = (m[1] || m[3] || "").toLowerCase();
+  const id = m[2] || m[4] || "";
+  if (!word && !id) return null;
+  return { kind: word ? kindIn(word) : null, id: id ? Number(id) : "" };
+}
+
+// The details for "update on …": the newest of that kind (or that number). null: nothing like it.
+export function updateOn(want, src = defaultSources()) {
+  const opts = updateOptions(src);
+  let o = opts.find((x) => (!want.kind || x.kind === want.kind) && (want.id === "" || Number(x.id) === want.id));
+  if (!o && want.id !== "") {
+    // Older than what's on the list: look it up directly.
+    if (want.kind !== "job" && src.dev.some((d) => Number(d.id) === want.id)) o = { kind: "self-fix", id: want.id, what: "", state: "" };
+    else if (want.kind !== "self-fix" && src.finished.some((j) => Number(j.id) === want.id)) o = { kind: "job", id: want.id, what: "", state: "" };
+  }
+  if (!o && want.kind === "tasks") o = { kind: "tasks", id: "" };
+  if (!o) return null;
+  return detailFor(o, src);
 }

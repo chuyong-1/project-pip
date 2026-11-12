@@ -6,6 +6,8 @@
 //   "thanks" → a quick 😊
 // Anything it isn't sure about returns null and goes to Claude as usual, so a miss only costs the normal path.
 
+import { parseUpdateOn } from "./activity.js";
+
 const PRONOUN = /^(?:her|him|them|she|he|they)$/i;
 const clean = (name) => String(name || "").replace(/^(?:my|the)\s+/i, "").replace(/[\s?.!]+$/, "").trim();
 
@@ -173,6 +175,8 @@ export function parseFast(text) {
   }
   if (WHATS_NEW.test(t)) return { kind: "whats_new" };
   if (CHECK_AGAIN.test(t)) return { kind: "read_chat", name: null, again: true };
+  const on = parseUpdateOn(t); // "update on the job" / "update for task" / "update on #3" (src/activity.js)
+  if (on) return { kind: "update_on", want: on };
   if (JOB_STATUS.test(t) || WHATS_GOING_ON.test(t)) return { kind: "jobs" };
   if (SCREENSHOT.test(t)) return { kind: "laptop", action: "screenshot" };
   if (STATUS.test(t)) return { kind: "laptop", action: "status" };

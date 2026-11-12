@@ -905,6 +905,20 @@ export function App() {
   }
 
   useInput((ch, key) => {
+    // The mouse (owner, 2026-11-13: "when i scroll wheel up i cant scroll up to the chat instead it just picks the last
+    // thing i typed"): on the full screen, Windows Terminal turned the wheel into ↑/↓, which is the history of what you
+    // typed. Pip now asks for real mouse events (runTui): the wheel scrolls, clicks are ignored. Shift+drag still selects.
+    const mouse = /^\[<(\d+);\d+;\d+[Mm]$/.exec(ch || "");
+    if (mouse) {
+      const btn = Number(mouse[1]);
+      if (btn === 64 || btn === 65) {
+        const from = followRef.current ? shownScrollRef.current : Math.min(scroll, maxScrollRef.current);
+        followRef.current = false;
+        const dir = (btn === 64 ? 1 : -1) * (view === "chat" || view === "log" ? 1 : -1);
+        setScroll(Math.max(0, Math.min(maxScrollRef.current, from + dir * 3)));
+      }
+      return;
+    }
     pip.poke(P);
     // Ctrl+C twice to quit: once is easy to press by accident (e.g. copying text), and Pip should stay on.
     if (key.ctrl && ch === "c") {
@@ -1213,7 +1227,7 @@ export function App() {
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
     flash ? ` ${flash}`
       : PICKABLE.has(view) ? ` ↑↓ pick · ↵ ${{ inbox: "open the chat", tasks: "mark done", drafts: "send (asks y/n)" }[view]} · ⇥ next tab · Esc chat · type / for commands`
-      : " ↵ send · ⇥ tabs · /inbox /apps /know /log for more · type / for commands · ↑↓ history · PgUp/PgDn · /quit");
+      : " ↵ send · ⇥ tabs · /inbox /apps /know /log for more · type / for commands · ↑↓ history · wheel or PgUp/PgDn scrolls · /quit");
 
   return h(Box, { flexDirection: "column", width: cols },
     ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), ...menuRows, promptBox, footer);
@@ -1224,10 +1238,12 @@ export function runTui() {
   // no longer pile up above it (owner, 2026-11-10: "why can i scroll infinitely"). The normal screen comes back when
   // Pip closes. PgUp/PgDn scroll the chat inside Pip. PIP_ALT_SCREEN=0 turns this off.
   if (process.stdout.isTTY && process.env.PIP_ALT_SCREEN !== "0") {
-    process.stdout.write("\x1b[?1049h\x1b[2J\x1b[H");
+    // Mouse wheel events (SGR mode) instead of ↑/↓ keys, so the wheel scrolls the chat. PIP_MOUSE=0 turns this off.
+    const mouse = process.env.PIP_MOUSE !== "0";
+    process.stdout.write(`\x1b[?1049h\x1b[2J\x1b[H${mouse ? "\x1b[?1000h\x1b[?1006h" : ""}`);
     process.on("exit", () => {
       try {
-        process.stdout.write("\x1b[?1049l");
+        process.stdout.write(`${mouse ? "\x1b[?1000l\x1b[?1006l" : ""}\x1b[?1049l`);
       } catch {}
     });
   }

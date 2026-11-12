@@ -25,7 +25,7 @@ import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
 import { clearCommand, cleanCommand } from "./clear.js";
 import { describeDev } from "./dev.js";
-import { activityReply } from "./activity.js";
+import { askWhichUpdate, updateOn, answerUpdatePick } from "./activity.js";
 import { typoReply } from "./command-list.js";
 import { watchCommand } from "./watch.js";
 import { webCommand } from "./web.js";
@@ -256,7 +256,12 @@ export async function fastPath(text, source) {
   } else if (f.kind === "jobs") {
     // What's going on (src/activity.js): jobs, self-fixes, /watch, drafts and questions waiting for you, what ended lately.
     // Nothing going on: "what's the status" may mean something else, so Claude works it out.
-    reply = activityReply();
+    // "update?": the details when one thing is going on, else "update on which one?" (src/activity.js).
+    reply = askWhichUpdate();
+    if (reply === null) return null;
+    lanes = ["laptop"];
+  } else if (f.kind === "update_on") {
+    reply = updateOn(f.want);
     if (reply === null) return null;
     lanes = ["laptop"];
   } else if (f.kind === "laptop") {
@@ -509,6 +514,7 @@ const HANDLERS = [
   (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
   (text) => knowCommand(text), // /know, /know Ling, "what do you know about Ling?", /unlearn N (src/graph.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)
+  (text) => answerUpdatePick(text), // "2" / "all" / "the job" to "update on which one?" (src/activity.js)
   (text, lower, opts) => answerWaiting(text, opts), // yes/no to the question Pip is waiting on (src/answers.js)
   (text, lower, opts) => draftCommand(text, opts), // "send it", "send #N", "discard #N"
   taskShortcuts,

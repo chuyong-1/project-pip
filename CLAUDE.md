@@ -349,6 +349,12 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   `<data name="whats_happening">` so "it" / "the fix" / "the dev one" resolve; the lanes stay sealed: what a job or
   self-fix is about shows only with the laptop/projects skills, a draft's name only with WhatsApp, elsewhere just
   kind, number, state and time (`activityContext`). Never job results, drafts' text or anyone else's words.
+- **"Update on which one?" (owner's request on 2026-11-13: "when i ask for updates it should be able to ask for which
+  update, job or anything, and then tell me"):** "update?" with one thing going on gives its details; with several, a
+  numbered list (open tasks included) and the owner answers with a number, `all` or a word ("the job"), remembered
+  10 minutes (`askWhichUpdate` / `answerUpdatePick`). "update on the job / the fix / my tasks / #3" goes straight to it
+  (`parseUpdateOn` / `updateOn`). A self-fix's own job isn't listed twice. A job's result is shown but kept out of
+  Claude's copy (`privateBlock`).
 
 ## 4a. Learning from mistakes (owner's request, 2026-11-10: "keep improving further")
 
@@ -407,4 +413,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - Its Tab row has only Today, Chat, Tasks, Drafts and Dev (owner's choice on 2026-11-12: "there are way too many tabs…
   keep only those important"). Inbox, Apps, Graph, Search, Files and Log open by command (`/inbox`, `/apps`, `/know`,
   `? words`, `/file`, `/log`) and Esc goes back. Don't add tabs to the row unless the owner asks.
+- **The mouse wheel scrolls (owner, 2026-11-13: "when i scroll wheel up … it just picks the last thing i typed"):** on
+  the full screen Windows Terminal turned the wheel into ↑/↓ (the typed history), so Pip asks the terminal for mouse
+  events (SGR mode, `runTui` in `src/tui.js`): the wheel scrolls 3 lines, clicks are ignored, Shift+drag still selects
+  text. `PIP_MOUSE=0` turns it off.
 - Tasks, drafts, the message index and saved files stay in `data/`.

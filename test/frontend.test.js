@@ -118,6 +118,16 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
   assert.match(frame(), /› \/jobs/, "the fixed command is in the box");
   await type("\x15");
 
+  // The mouse wheel scrolls; it never brings back what you typed (owner, 2026-11-13: "when i scroll wheel up i cant
+  // scroll up to the chat instead it just picks the last thing i typed"). Clicks are ignored, nothing is typed.
+  await type("\x1b"); // Esc → Chat, empty box
+  await type("\x1b[<64;10;5M\x1b[<64;10;5M"); // wheel up ×2
+  assert.doesNotMatch(frame(), /› \/jbos|› \/jobs|› \/sen/, "the box stays empty: the wheel isn't ↑ history");
+  await type("\x1b[<0;3;4M\x1b[<0;3;4m"); // a click
+  assert.doesNotMatch(frame(), /\[<0;3;4/, "a click types nothing");
+  await type("\x1b[<65;10;5M"); // wheel down
+  assert.doesNotMatch(frame(), /\[<6[45];/);
+
   await type("/tasks");
   await type("\r", 200);
   const first = taskOrder(store.loadTasks().tasks)[0];
