@@ -6,7 +6,7 @@ import { askViaApi, askPlainViaApi } from "./claude-api.js";
 import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
 import { updatesEvery } from "./job-progress.js";
-import { contextFor as graphContext, learn as learnLinks, KINDS } from "./graph.js";
+import { contextFor as graphContext, learn as learnLinks, learnLinks as learnFacts, groundFacts, KINDS } from "./graph.js";
 import { activityContext } from "./activity.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
@@ -46,6 +46,20 @@ const taskObject = (extra = {}) => ({
 const ids = { type: "array", items: { type: "integer" } };
 const obj = (properties) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 
+// A knowledge-graph link (src/graph.js): from the summariser, and from each answer's "facts".
+const LINK_ITEM = {
+  type: "object",
+  properties: {
+    from: { type: "string" },
+    from_kind: { type: "string", enum: KINDS },
+    relation: { type: "string" },
+    to: { type: "string" },
+    to_kind: { type: "string", enum: KINDS },
+  },
+  required: ["from", "from_kind", "relation", "to", "to_kind"],
+  additionalProperties: false,
+};
+
 export const SCHEMA = {
   type: "object",
   properties: {
@@ -71,6 +85,7 @@ export const SCHEMA = {
       }),
     },
     remember: { type: "array", items: { type: "string" } },
+    facts: { type: "array", items: LINK_ITEM },
     forget: ids,
     need_skills: { type: "array", items: { type: "string", enum: LANES } },
     search: nullableString,
@@ -97,7 +112,7 @@ export const SCHEMA = {
       ],
     },
   },
-  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "save_file", "project"],
+  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "facts", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "save_file", "project"],
   additionalProperties: false,
 };
 
@@ -270,18 +285,6 @@ USER talks about connect, taken ONLY from the user's own lines (never from Pip's
 {from, from_kind, relation, to, to_kind}: from and to are short names ("Ling", "OS", "Zomato", "Jaipur"), relation is
 a few plain words ("classmate in", "lives in", "interview with", "teaches", "sister of"); use "You" for the user.
 Only lasting facts; none for one-off tasks. Empty list if nothing new.`;
-const LINK_ITEM = {
-  type: "object",
-  properties: {
-    from: { type: "string" },
-    from_kind: { type: "string", enum: KINDS },
-    relation: { type: "string" },
-    to: { type: "string" },
-    to_kind: { type: "string", enum: KINDS },
-  },
-  required: ["from", "from_kind", "relation", "to", "to_kind"],
-  additionalProperties: false,
-};
 const SUMMARY_SCHEMA = { type: "object", properties: { notes: { type: "array", items: { type: "string" } }, links: { type: "array", items: LINK_ITEM } }, required: ["notes", "links"], additionalProperties: false };
 
 // New links for the knowledge graph (src/graph.js), from the summariser's answer.
@@ -335,7 +338,7 @@ function summariseInBackground(history) {
 
 // Forwarded content may only produce tasks and a reply (see SECURITY in the prompt). Enforced here too.
 export function limitForwarded(plan) {
-  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
+  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
 }
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
@@ -386,6 +389,13 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     if (f) lines.push(`🧠 Remembered: ${f.text}`);
   }
   for (const f of store.forget(plan.forget || [])) lines.push(`🧠 Forgot: ${f.text}`);
+  // Facts for the knowledge graph (2026-11-14): kept only when every name in them is in what you typed in this message
+  // (groundFacts, by code), so nothing comes from chats, emails or the rest of the prompt. Forwarded: none (limitForwarded).
+  try {
+    for (const l of learnFacts(groundFacts(plan.facts, lastUserText))) lines.push(`🧠 Noted: ${l.from} — ${l.relation} → ${l.to} _(/unlearn ${l.id})_`);
+  } catch (e) {
+    console.log("Couldn't save what I learned:", e?.message || e);
+  }
 
   const extras = [];
   store.setPending(null); // answered (or moved on); actions below may ask a new question
@@ -451,7 +461,7 @@ export async function applyPlan(plan, actions, lastUserText = "") {
 }
 
 // The plan fields every answer has; fields of skills that weren't loaded stay empty.
-const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
+const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
 
 // JSON schema with only the fields these skills may produce (smaller prompt, and nothing else can come back).
 export function schemaFor(lanes) {
@@ -693,6 +703,7 @@ export function describePlan(plan) {
   if (plan.mail_question) did.push("asked your Gmail");
   if (n(plan.remember)) did.push(`remembered ${n(plan.remember)} thing${s(n(plan.remember))}`);
   if (n(plan.forget)) did.push(`forgot ${n(plan.forget)} thing${s(n(plan.forget))}`);
+  if (n(plan.facts)) did.push(`noted ${n(plan.facts)} fact${s(n(plan.facts))} for the knowledge graph`);
   return did.length ? did : ["just replied"];
 }
 

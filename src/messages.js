@@ -238,6 +238,28 @@ export function findFiles(name, limit = 10) {
 
 // "What's new on WhatsApp?": chats with messages from other people since `sinceSec` (unix seconds), newest first.
 // Read from the local index only (nothing is marked as read). → [{ chat, count, last }]
+// Who you talk to (src/graph.js): per chat, how many messages you and they wrote since sinceSec, the last one, and in
+// groups who else writes (their display names and counts). Counts and names only, never message text. Cached until the
+// index grows.
+let statsCache = { n: -1, since: 0, out: [] };
+export function peopleStats(sinceSec = Math.floor(Date.now() / 1000) - 90 * 86_400) {
+  if (statsCache.n === docs.length && Math.abs(statsCache.since - sinceSec) < 3600) return statsCache.out;
+  const per = new Map();
+  for (const d of docs) {
+    if (hidden.has(d.chatId) || !(d.ts >= sinceSec)) continue;
+    let e = per.get(d.chatId);
+    if (!e) per.set(d.chatId, (e = { chat: chatInfo(d.chatId), mine: 0, theirs: 0, last: 0, authors: new Map() }));
+    if (d.fromMe) e.mine++;
+    else {
+      e.theirs++;
+      if (d.isGroup && d.from) e.authors.set(d.from, (e.authors.get(d.from) || 0) + 1);
+    }
+    if (d.ts > e.last) e.last = d.ts;
+  }
+  statsCache = { n: docs.length, since: sinceSec, out: [...per.values()] };
+  return statsCache.out;
+}
+
 export function recentActivity(sinceSec, limit = 8) {
   const per = new Map();
   for (let i = docs.length - 1; i >= 0; i--) {

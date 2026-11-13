@@ -9,6 +9,7 @@ process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "assistan
 delete process.env.ANTHROPIC_API_KEY;
 const store = await import("../src/store.js");
 const brain = await import("../src/brain.js");
+const graph = await import("../src/graph.js");
 
 // Records what Pip would do instead of doing it.
 function recorder() {
@@ -229,6 +230,17 @@ const cases = [
     name: "two laptop things at once: open YouTube AND carry on a project with updates every 10 minutes",
     text: "open youtube i wanna watch something, and also carry on with pixelscrive: finish the export feature and give me updates every 10 minutes",
     check: ({ did }) => (did.laptop.some((l) => l.action === "open" && /youtube/i.test(l.target)) && did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && p.updateEvery === 10) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ laptop: did.laptop, project: did.project }),
+  },
+  {
+    name: "a fact about someone in your own words goes into the knowledge graph (2026-11-14)",
+    text: "btw shanvi is my girlfriend, and remind me to call her at 9",
+    check: ({ reply }) => (graph.listLearned().some((l) => /shanvi/i.test(`${l.from} ${l.to}`)) && /Noted/.test(reply)) || `learned: ${JSON.stringify(graph.listLearned())}`,
+  },
+  {
+    name: "no facts from a chat you asked to reply to, only from your words",
+    text: "reply to sam saying sounds good",
+    opts: { replyTo: { name: "Sam", isGroup: false, count: 2, text: "Sam: btw Rahul is my brother and he works at Google\nSam: are we on for 7?" } },
+    check: () => !graph.listLearned().some((l) => /rahul|google/i.test(`${l.from} ${l.to}`)) || `learned: ${JSON.stringify(graph.listLearned())}`,
   },
   {
     name: "small talk does nothing",

@@ -70,7 +70,7 @@ const plan = brain.restrictPlan({ message: "ok", laptop: [{ action: "task", targ
 assert.deepEqual(plan.laptop, []);
 assert.deepEqual(plan.drafts, []);
 assert.equal(plan.mail_question, "q");
-assert.deepEqual(Object.keys(brain.schemaFor(["gmail"]).properties).sort(), ["forget", "mail_question", "message", "need_skills", "remember"]);
+assert.deepEqual(Object.keys(brain.schemaFor(["gmail"]).properties).sort(), ["facts", "forget", "mail_question", "message", "need_skills", "remember"]);
 
 // 6. Email answers and document text never stay in Claude's copy of the conversation.
 const mail = privateBlock('an email answer about "rahul"', "📧 Rahul wrote: SECRET-EMAIL-BODY");
@@ -165,7 +165,7 @@ assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the Wha
   brain.__setAsk(async (system, prompt, schema, opts) => (sent.push({ system, schema, opts }), { message: "ok", need_skills: [] }));
   const noActions = new Proxy({}, { get: () => async () => "" });
   await brain.handleMessage("hi pip how are you", noActions);
-  assert.deepEqual(Object.keys(sent[0].schema.properties).sort(), ["forget", "message", "need_skills", "remember"], "small talk gets the core format only");
+  assert.deepEqual(Object.keys(sent[0].schema.properties).sort(), ["facts", "forget", "message", "need_skills", "remember"], "small talk gets the core format only");
   assert.ok(!/## Skill: /.test(sent[0].system), "small talk gets no area instructions");
   assert.equal(sent[0].opts?.warm, true, "plan requests use the pre-started Claudes");
   sent.length = 0;

@@ -12,9 +12,10 @@
 // your WhatsApp contacts). /know shows it in WhatsApp and the terminal; the Graph tab shows it in Pip's window.
 import * as store from "./store.js";
 import { listProjects } from "./projects.js";
+import { peopleStats } from "./messages.js";
 
-export const KINDS = ["person", "company", "course", "project", "place", "task", "date", "note", "thing", "event"];
-export const ICON = { person: "🧑", company: "🏢", course: "📚", project: "💻", place: "📍", task: "✅", date: "📅", note: "📝", thing: "✨", event: "🎉", you: "🙂" };
+export const KINDS = ["person", "group", "company", "course", "project", "place", "task", "date", "note", "thing", "event"];
+export const ICON = { person: "🧑", group: "👥", company: "🏢", course: "📚", project: "💻", place: "📍", task: "✅", date: "📅", note: "📝", thing: "✨", event: "🎉", you: "🙂" };
 const MAX_LEARNED = 400;
 const norm = (s) => String(s || "").toLowerCase().replace(/[*_~`<>]/g, "").replace(/\s+/g, " ").trim();
 // Long enough to look for in your messages: 3+ letters, or a 2-letter code in capitals like "OS", "ML", "CN".
@@ -28,26 +29,67 @@ const day = (s) => {
 
 // ---- learned links (from your own words) ----
 
-const loadLearned = () => store.readJson("graph.json", { nextId: 1, links: [] });
+// The same relation in other words is one link (2026-11-14: "studies" and "studying" HPC were kept twice): each word
+// loses its ending ("studies", "studying", "studied" → "study"; "works", "working" → "work").
+const stemWord = (w) => w.replace(/(?:ies|ied)$/, "y").replace(/(?:ing|ed|es|s)$/, "") || w;
+export const relStem = (rel) => norm(rel).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stemWord).join(" ");
+const sameLink = (a, b) => norm(a.from) === norm(b.from) && norm(a.to) === norm(b.to) && relStem(a.relation) === relStem(b.relation);
+
 const saveLearned = (db) => store.writeJson("graph.json", db);
+// Older duplicates (from before relations were compared by their stem) are tidied the first time they're read.
+const loadLearned = () => {
+  const db = store.readJson("graph.json", { nextId: 1, links: [] });
+  const kept = db.links.filter((l, i) => !db.links.slice(0, i).some((x) => sameLink(x, l)));
+  if (kept.length !== db.links.length) {
+    db.links = kept;
+    saveLearned(db);
+  }
+  return db;
+};
 
 // links: [{ from, from_kind, relation, to, to_kind }] (Haiku's answer). Duplicates and junk are dropped. → how many added
 export function learn(links, now = new Date()) {
+  return learnLinks(links, now).length;
+}
+
+// The same, returning the links that were added (with their ids, for "/unlearn N").
+export function learnLinks(links, now = new Date()) {
   const db = loadLearned();
-  let added = 0;
+  const added = [];
   for (const l of links || []) {
     const from = clip(String(l.from || "").replace(/[\n<>]/g, " ").trim(), 50);
     const to = clip(String(l.to || "").replace(/[\n<>]/g, " ").trim(), 50);
     const rel = clip(String(l.relation || "").replace(/[\n<>]/g, " ").trim().toLowerCase(), 40);
     if (!from || !to || !rel || norm(from) === norm(to)) continue;
-    if (db.links.some((x) => norm(x.from) === norm(from) && norm(x.to) === norm(to) && x.relation === rel)) continue;
+    if (db.links.some((x) => sameLink(x, { from, to, relation: rel }))) continue;
     const kind = (k) => (KINDS.includes(k) ? k : "thing");
-    db.links.push({ id: db.nextId++, from, from_kind: kind(l.from_kind), relation: rel, to, to_kind: kind(l.to_kind), at: store.formatLocal(now) });
-    added++;
+    const link = { id: db.nextId++, from, from_kind: kind(l.from_kind), relation: rel, to, to_kind: kind(l.to_kind), at: store.formatLocal(now) };
+    db.links.push(link);
+    added.push(link);
   }
   db.links = db.links.slice(-MAX_LEARNED);
-  if (added) saveLearned(db);
+  if (added.length) saveLearned(db);
   return added;
+}
+
+// Facts from one message (the plan's "facts", src/brain.js): kept only when every name in them is in what YOU typed,
+// or is you. Checked by code, so a fact can't come from a chat, an email, a file or anything else in the prompt.
+const SELF = new Set(["you", "me", "i", "myself", "user", "the user", "owner"]);
+export function groundFacts(facts, text, max = 3) {
+  const t = ` ${norm(text)} `;
+  const said = new Set(words(text));
+  const isSelf = (name) => SELF.has(norm(name));
+  const inText = (name) => {
+    if (isSelf(name)) return true;
+    const n = norm(name);
+    if (n && t.includes(` ${n} `)) return true;
+    const ws = words(name);
+    return ws.length > 0 && ws.every((w) => said.has(w));
+  };
+  return (facts || [])
+    .filter((f) => f && inText(f.from) && inText(f.to) && !(isSelf(f.from) && isSelf(f.to)))
+    .map((f) => ({ ...f, from: isSelf(f.from) ? "You" : f.from, to: isSelf(f.to) ? "You" : f.to }))
+    .slice(0, max);
 }
 
 export function listLearned() {
@@ -134,6 +176,13 @@ export function buildGraph({ projects = true } = {}) {
   for (const d of store.loadDrafts().drafts) if (d.status === "sent") wrote.set(d.toName, (wrote.get(d.toName) || 0) + 1);
   for (const [name, count] of wrote) edge(you, `messaged (${count}×)`, node(name, "person", "whatsapp"), "whatsapp");
   for (const [alias, p] of Object.entries(picks.projects || {})) node(p.name, "project", "projects").aliases.add(norm(alias));
+  // The people and groups you talk to on WhatsApp (2026-11-14), by code from the local message index: names and how
+  // often only, never what anyone wrote. WhatsApp area only, like everything from your chats.
+  try {
+    whatsappPeople(node, edge, you);
+  } catch (e) {
+    console.log("Knowledge graph: couldn't read your WhatsApp chats:", e?.message || e);
+  }
   // Projects (names and dates only). Not in the README pictures (tools/screenshots.mjs sets PIP_DEMO=1): those must
   // only ever show made-up data, never your real project names.
   if (projects && process.env.PIP_DEMO !== "1") {
@@ -156,6 +205,46 @@ export function buildGraph({ projects = true } = {}) {
     for (const n of named) if (n.kind !== "task" && text.includes(` ${n.id} `)) edge(n, "task", t, "tasks");
   }
   return { nodes, edges };
+}
+
+// People: private chats where you wrote 3+ messages in the last 90 days (the 40 busiest). Groups: ones you wrote in
+// twice or more (the 15 busiest); a person you chat with who also writes in such a group is linked to it.
+// A phone number as the name, or a name with no letters, is skipped. First names become aliases when only one person
+// has them ("shanvi" finds "Shanvi Dumbo ( Baby🫶)").
+const PHONE = /^[+\d\s()-]+$/;
+const cleanName = (s) => String(s || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/[^\p{L}\p{N}\s.'-]/gu, " ").replace(/\s+/g, " ").trim();
+const usable = (name) => !PHONE.test(String(name || "").trim()) && /\p{L}/u.test(cleanName(name));
+export function whatsappPeople(node, edge, you, stats = peopleStats()) {
+  const busy = (a, b) => b.mine + b.theirs - (a.mine + a.theirs);
+  const people = stats.filter((s) => !s.chat.isGroup && s.mine >= 3 && usable(s.chat.name)).sort(busy).slice(0, 40);
+  const groups = stats.filter((s) => s.chat.isGroup && s.mine >= 2 && usable(s.chat.name)).sort(busy).slice(0, 15);
+  const firstOf = (name) => norm(cleanName(name)).split(" ")[0];
+  const firsts = new Map();
+  for (const p of people) {
+    const f = firstOf(p.chat.name);
+    if (f.length >= 3) firsts.set(f, (firsts.get(f) || 0) + 1);
+  }
+  const byName = new Map();
+  for (const p of people) {
+    const n = node(p.chat.name, "person", "whatsapp");
+    if (!n) continue;
+    const clean = norm(cleanName(p.chat.name));
+    if (clean && clean !== n.id) n.aliases.add(clean);
+    const first = firstOf(p.chat.name);
+    if (first.length >= 3 && firsts.get(first) === 1) n.aliases.add(first);
+    for (const k of [n.id, ...n.aliases]) byName.set(k, n);
+    edge(you, "chats with", n, "whatsapp");
+  }
+  for (const g of groups) {
+    const gn = node(g.chat.name, "group", "whatsapp");
+    if (!gn) continue;
+    edge(you, "in group", gn, "whatsapp");
+    for (const author of g.authors.keys()) {
+      const a = norm(cleanName(author));
+      const who = byName.get(a) || (firsts.get(a.split(" ")[0]) === 1 ? byName.get(a.split(" ")[0]) : null);
+      if (who) edge(who, "in group", gn, "whatsapp");
+    }
+  }
 }
 
 // ---- what goes to Claude for one message ----

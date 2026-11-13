@@ -406,6 +406,14 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   recent conversation is the last 16 exchanges but only as many as fit in ~35% of the budget, newest first
   (`recentFor`); the learned notes are the ones sharing words with the message first, then the newest (`pickNotes`), not
   just the newest part of the file. Self-fix jobs get only the relevant lessons (2e).
+- **The knowledge graph learns as you talk (owner's request on 2026-11-14: "how could i use it to make my pip smarter?",
+  then "Yes, build both"):** every answer's plan has `facts` (graph links, core skill), but code keeps one only when every
+  name in it is in what the owner typed in that message, or is the owner (`groundFacts` in `src/graph.js`): never from
+  chats, emails, files or forwarded content (`limitForwarded` drops them), at most 3, and the reply says
+  "🧠 Noted: … (/unlearn N)". The same relation in other words is one link (`relStem`). The people and groups the owner
+  talks to on WhatsApp are added by code from the local index, names and counts only (`whatsappPeople` /
+  `peopleStats` in `src/messages.js`: private chats with 3+ of the owner's messages in 90 days, top 40; groups they
+  write in, top 15), WhatsApp area only, like every other graph line.
 - **What's going on (owner's request on 2026-11-12: "i want it to be able to understand what i am referring to …
   create a temp csv file that tells it whats being done so that it can refer to it whenever i ask questions about
   status"):** `src/activity.js` builds, by code, the rows of what Pip is doing and did in the last 12 hours (running

@@ -39,4 +39,4 @@ export async function askPlainViaApi(system, prompt) {
   return response.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
 }
 
-const empty = () => ({ message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null });
+const empty = () => ({ message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null });
