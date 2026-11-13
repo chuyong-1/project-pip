@@ -202,5 +202,49 @@ assert.deepEqual(seen.slice(0, 3), [["Claude", true], ["Microsoft Teams", false]
 const lsrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
 assert.match(lsrc, /if \(job\?\.screen && !resume\) return codexAppRun/, "screen jobs go through the app-server");
 assert.match(lsrc, /mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false/);
+assert.match(fs.readFileSync(new URL("../src/answers.js", import.meta.url), "utf8"), /chrome: i\.chrome, screen: i\.screen/, "a WhatsApp yes keeps screen control");
+
+// 11. Real misses from 2026-11-13 evening: "Yea" wasn't a yes (so VS Code never opened os), "Job update?" listed
+// stopped jobs next to the one working, and job #17's run.bat was silently never run.
+const { YES, NO, YES_SEND } = await import("../src/answers.js");
+for (const t of ["yea", "yeah", "yes!", "yess", "ya", "ok", "okk", "k", "sure", "yeah sure", "ok go ahead", "haan", "haan kar do", "👍", "yes please"]) assert.ok(YES.test(t), `yes: ${t}`);
+for (const t of ["yes but change it", "maybe", "ha", "haha", "no", "yeah no", "why", "yes open whatsapp and send"]) assert.ok(!YES.test(t), `not a yes: ${t}`);
+assert.ok(YES_SEND.test("yeah send it") && YES_SEND.test("send") && !YES_SEND.test("send it to sam instead"));
+assert.ok(NO.test("nahi") && NO.test("nooo") && !NO.test("no wait, open it"));
+
+const tmp = fs.mkdtempSync(path.join(os.homedir(), "pip-runtest-"));
+try {
+  const oldBat = path.join(tmp, "run.bat");
+  fs.writeFileSync(oldBat, "@echo off\r\n");
+  const past = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(oldBat, past, past);
+  const since = Date.now() - 60_000;
+  // birthtime can't be set back: a file made in this test counts as "made during the job" unless since is later.
+  const later = Date.now() + 1000;
+  const newBat = path.join(tmp, "fix.bat");
+  fs.writeFileSync(newBat, "@echo off\r\n");
+  const say = `Done.\nOPEN: ${oldBat}\nOPEN: ${newBat}\nOPEN: ${path.join(tmp, "setup.exe")}\nOPEN: C:\\Windows\\System32\\cmd.exe`;
+  assert.deepEqual(lp.runRequested("build it", say, since), { run: [], ask: [] }, "nothing runs unless your task asked");
+  const r1 = lp.runRequested("run the os file and test it", say, since);
+  assert.deepEqual(r1.run, [], "both files were made after the job started: neither runs by itself");
+  assert.deepEqual(r1.ask.sort(), [newBat, oldBat].sort(), "they're asked about instead");
+  const r2 = lp.runRequested("open it", say, later);
+  assert.deepEqual(r2.run.sort(), [newBat, oldBat].sort(), "files from before the job run in their own window");
+  assert.ok(!r2.run.concat(r2.ask).some((p) => /setup\.exe|System32/i.test(p)), "never installers or files outside your home folder");
+  assert.deepEqual(lp.runRequested("run it", `OPEN: ${path.join(process.cwd(), "start.bat")}`, later), { run: [], ask: [] }, "never Pip's own folder");
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+assert.deepEqual(lp.runArgs("C:\\a b\\run.bat"), ["/c", "start", "", "cmd", "/k", "C:\\a b\\run.bat"], "a window that stays open");
+assert.deepEqual(lp.runArgs("C:\\a\\x.ps1"), ["/c", "start", "", "powershell", "-NoExit", "-File", "C:\\a\\x.ps1"]);
+assert.ok(!lp.runArgs("C:/a/x.ps1").includes("Bypass"), "your scripts keep PowerShell's own script policy");
+assert.match(fs.readFileSync(new URL("../src/laptop-control.js", import.meta.url), "utf8"), /job\.askToRun/, "a script the job changed is asked about, not run");
+
+const { askWhichUpdate: whichUpdate } = await import("../src/activity.js");
+const usrc = { now: Date.now(), running: [{ id: 16, task: "Look inside the os folder", state: "working", started: Date.now() - 60_000, progress: "found app.py" }],
+  queued: [], finished: [{ id: 15, task: "Run tic tac toe", state: "stopped", at: store.formatLocal(new Date()) }, { id: 14, task: "Open the Claude app", state: "done", at: store.formatLocal(new Date()) }],
+  dev: [], watch: null, daily: [], drafts: [], pending: null, tasks: [] };
+assert.match(whichUpdate(usrc, { kind: "job" }), /Job #16\* · working now/, "'job update?' goes to the job that's working");
+assert.match(whichUpdate(usrc), /Update on which one\?/, "plain 'update?' still asks which");
 
 console.log("All activity tests passed.");

@@ -231,6 +231,12 @@ export async function open(target) {
     if (r && r.ok === false) throw new Error(`VS Code didn't open ${path.basename(top)} (${r.why})`);
     return `🚀 Opened the whole ${path.basename(top)} folder in VS Code${file ? `, at ${path.basename(file)}` : ""}.`;
   }
+  // A script or program (after your yes): in its own window that stays open, so you can see what it prints.
+  const file = path.resolve(t.replace(/^"|"$/g, ""));
+  if (RUN_TYPES.test(file) && path.isAbsolute(t.replace(/^"|"$/g, "")) && fs.existsSync(file)) {
+    runForOwner(file);
+    return `🚀 Started ${path.basename(file)} in its own window (it stays open, so you can see what it prints).`;
+  }
   await ps(`Start-Process -FilePath '${t.replace(/'/g, "''")}'`);
   return `🚀 Opened ${t}.`;
 }
@@ -1005,6 +1011,34 @@ export function openRequested(task, text) {
 }
 const openForOwner = (p) => spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 
+// Running programs and scripts for you (owner's request on 2026-11-13: "i should be able to open files and then debug
+// or work on them and also open and test from my whatsapp, make sure it can do that"; real miss: job #17 found
+// run.bat and Pip silently didn't run it). A .bat/.cmd/.ps1/.exe a Codex job names on an OPEN: line runs in its own
+// window on your screen, with your rights, when: your task asked to open/run/test it, it's inside your home folder
+// (never Pip's folder, AppData, Startup or hidden folders), it isn't an installer, and it existed BEFORE the job and
+// the job didn't change it. One the job wrote or changed is never run by itself: Pip asks you first, naming the file,
+// so a job can't hand Pip a script to run outside its sandbox.
+const RUN_TYPES = /\.(?:bat|cmd|ps1|exe)$/i;
+const WANTS_RUN = /\b(?:open|run|launch|play|start|show|test|try|kholo|chalao|dikhao)\b/i;
+export function runRequested(task, text, since) {
+  if (!WANTS_RUN.test(task)) return { run: [], ask: [] };
+  const inside = (p, dir) => !path.relative(dir, p).startsWith("..") && !path.isAbsolute(path.relative(dir, p));
+  const appData = path.join(HOME, "AppData");
+  const paths = [...new Set([...String(text).matchAll(/^\s*OPEN:\s*"?(.+?)"?\s*$/gim)].map((m) => path.resolve(m[1].trim())))];
+  const ok = paths.filter((p) => RUN_TYPES.test(p) && inside(p, HOME) && !inside(p, OWN_FOLDER) && !inside(p, appData)
+    && !path.relative(HOME, p).split(/[\\/]/).some((seg) => seg.startsWith(".")) && !/setup|install|uninst|updater/i.test(path.basename(p))
+    && fs.existsSync(p) && fs.statSync(p).isFile()).slice(0, 2);
+  const untouched = (p) => Number.isFinite(since) && fs.statSync(p).mtimeMs < since && fs.statSync(p).birthtimeMs < since;
+  return { run: ok.filter(untouched), ask: ok.filter((p) => !untouched(p)) };
+}
+// In a window that stays open, so you can see what it printed or why it failed.
+export function runArgs(p) {
+  if (/\.ps1$/i.test(p)) return ["/c", "start", "", "powershell", "-NoExit", "-File", p];
+  if (/\.(?:bat|cmd)$/i.test(p)) return ["/c", "start", "", "cmd", "/k", p];
+  return ["/c", "start", "", p];
+}
+export const runForOwner = (p) => spawn("cmd", runArgs(p), { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+
 const money = (n) => `$${n.toFixed(2)}`;
 const clipText = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
 
@@ -1446,7 +1480,10 @@ export async function runJob(job, onUpdate = () => {}) {
     ? `- You can't open windows on the owner's screen yourself, and this job has no internet: use what's installed.
   If the task says to run, open or launch the result, end your answer with one line per thing to open, exactly like
   OPEN: C:\\full\\path\\to\\file-or-folder
-  (an .html file opens in the browser, a .py file runs with Python, a folder opens in Explorer). The app opens it.
+  (an .html file opens in the browser, a .py file runs with Python, a folder opens in Explorer, a .bat/.cmd/.ps1/.exe
+  runs in its own window that stays open). The app opens it. Name the launcher the project already has (run.bat,
+  start.cmd…) rather than writing a new one: a script you wrote or changed only runs after the owner says yes.
+  To debug or test, run things yourself first inside your sandbox and fix what fails, then name what to open.
 ${pythonNote()}`
     : `- If the task says to run, open or launch the result, do that at the end (e.g. open an HTML file in the default
   browser with: start "" "<path to file>").`;
@@ -1561,8 +1598,13 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   if (b.engine === "codex") {
     const toOpen = openRequested(job.task, summary);
     for (const p of toOpen) openForOwner(p);
+    // Programs and scripts (runRequested): run now if the job didn't touch them, else you're asked (laptop-control).
+    const scripts = runRequested(job.task, summary, job.started);
+    for (const p of scripts.run) runForOwner(p);
+    job.askToRun = scripts.ask;
     summary = summary.replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
-    if (toOpen.length) opened = `\n📂 Opened on your laptop: ${toOpen.map((p) => path.basename(p)).join(", ")}`;
+    const ran = [...toOpen, ...scripts.run];
+    if (ran.length) opened = `\n📂 Opened on your laptop: ${ran.map((p) => path.basename(p)).join(", ")}${scripts.run.length ? " (in a window that stays open, so you can see what it prints)" : ""}`;
   }
   // A question for the owner: sent to their phone; "#<job> answer" continues the job (laptop-control continueJob).
   const q = summary.match(/^\s*QUESTION:\s*(.+)$/im);

@@ -265,7 +265,7 @@ export async function fastPath(text, source) {
     // What's going on (src/activity.js): jobs, self-fixes, /watch, drafts and questions waiting for you, what ended lately.
     // Nothing going on: "what's the status" may mean something else, so Claude works it out.
     // "update?": the details when one thing is going on, else "update on which one?" (src/activity.js).
-    reply = askWhichUpdate();
+    reply = askWhichUpdate(undefined, { kind: /\bjobs?\b/i.test(text) ? "job" : null });
     if (reply === null) return null;
     lanes = ["laptop"];
   } else if (f.kind === "update_on") {

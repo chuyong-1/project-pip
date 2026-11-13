@@ -52,7 +52,7 @@ export function describeLaptop(action, target, { planner, builder, chrome, scree
     shutdown: "Shut down the laptop (in 60 s)",
     restart: "Restart the laptop (in 60 s)",
     sleep: "Put the laptop to sleep",
-    open: /^(?:vs ?code|code)\s/i.test(String(target)) ? `Open ${String(target).replace(/^\S+\s+/, "").split(/[\\/]/).pop()} in VS Code` : `Open ${target} on the laptop`,
+    open: /^(?:vs ?code|code)\s/i.test(String(target)) ? `Open ${String(target).replace(/^\S+\s+/, "").split(/[\\/]/).pop()} in VS Code` : /\.(?:bat|cmd|ps1|exe)"?$/i.test(String(target)) ? `Run ${String(target).split(/[\\/]/).pop()} on the laptop, in its own window (${target})` : `Open ${target} on the laptop`,
     task: `Run a job on the laptop${models.replace(/\)$/, updates + ")")}: “${target}”`,
   }[action] || `${action} ${target || ""}`;
 }
@@ -181,6 +181,11 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: job.check && !job.check.ok ? "done, but files it mentions are missing" : job.problem ? "finished, but it reported a problem" : "done", result: kept });
       }
       announce(result, `job #${job.id}`);
+      // A script the job wrote or changed and named to run: never run by itself, your yes first (runRequested).
+      for (const p of job.question ? [] : job.askToRun || []) {
+        announce(`▶️ Job #${job.id} wants to run *${path.basename(p)}* (${p}), which it wrote or changed itself, so I'm asking first.`, `job #${job.id}`);
+        announce(await laptopAction("open", p), `job #${job.id}`);
+      }
       // Asked something you've answered before (same place)? Carry on with that answer instead of waiting for you.
       const known = job.question ? recallAnswer(job.question, where, { chain: job.chain || 0 }) : null;
       if (known) {

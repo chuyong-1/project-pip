@@ -78,8 +78,15 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     laptop jobs"). Runs `codex exec` with the `pipjob` permission profile (`codexSealArgs` in `src/laptop.js`): Windows
     denies Codex's sandbox account any reading of `data/`, `.wwebjs_auth`, `.env`, `~/.ssh` and `~/.claude`; Pip's own
     folder is read-only; no internet, no connectors, no approvals. Codex can't open windows, so it names results on
-    `OPEN:` lines and Pip opens them only if the task asked, only inside the home folder (never Pip's folder), and
-    never programs or scripts (.exe, .bat, .ps1…) (`openRequested`). Codex's own extras are switched off for every
+    `OPEN:` lines and Pip opens them only if the task asked, only inside the home folder (never Pip's folder)
+    (`openRequested`). **Programs and scripts (owner's request on 2026-11-13: "i should be able to open files and
+    then debug or work on them and also open and test from my whatsapp, make sure it can do that"; job #17's run.bat
+    was never run):** a .bat/.cmd/.ps1/.exe named on an `OPEN:` line runs in its own window that stays open
+    (`runRequested` / `runForOwner`), only when the owner's task asked to open/run/test it, inside the home folder,
+    never Pip's folder, AppData, Startup, hidden folders or installers (setup/install/updater), and only if it existed
+    before the job and the job didn't change it. One the job wrote or changed is never run by itself: Pip asks the
+    owner first, naming the file (`job.askToRun` → the `open` action's yes). PowerShell's own script policy is left
+    as it is (no `-ExecutionPolicy Bypass` for the owner's scripts). Codex's own extras are switched off for every
     job (`pluginArgs`/`codexSealArgs`): all Codex app plugins, ChatGPT apps, computer use and screen control
     (`cua_repl`), the in-app browser, web search and image generation (tested: a plain job has no tools beyond its
     sandboxed shell). Keep the `mcp_servers.*` switches after `mcp_servers={}`, or they are undone.

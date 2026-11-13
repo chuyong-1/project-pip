@@ -196,8 +196,16 @@ export function detailFor(o, src = defaultSources()) {
 }
 
 // "update?": the details when there's one thing, else "which one?" (remembered for your answer). null: nothing at all.
-export function askWhichUpdate(src = defaultSources()) {
-  const opts = updateOptions(src);
+// kind: what your words named ("job update?" → "job"). Real miss, 2026-11-13: "Job update?" with one job working
+// listed it among stopped and finished ones; a job that's working now is the one you mean.
+export function askWhichUpdate(src = defaultSources(), { kind = null } = {}) {
+  let opts = updateOptions(src);
+  if (kind) {
+    const same = opts.filter((o) => o.kind === kind);
+    const working = kind === "job" ? same.filter((o) => src.running.some((j) => Number(j.id) === Number(o.id))) : [];
+    if (working.length === 1) return detailFor(working[0], src);
+    if (same.length) opts = working.length ? working : same;
+  }
   if (!opts.length) return null;
   if (opts.length === 1) return detailFor(opts[0], src);
   const st = store.loadState();

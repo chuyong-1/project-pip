@@ -14,10 +14,13 @@ import { parseDeadlinesAnswer, addDeadlines } from "./deadlines.js";
 import { applyUpdate } from "./apps.js";
 import { doClear } from "./clear.js";
 
-export const YES = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|yes please|confirm)[\s.!]*$/;
-export const YES_SEND = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|do it|go|go ahead|send|send it|yes send it|yes please)[\s.!]*$/;
-export const NO = /^(?:n|no|nope|nah|cancel|stop|don'?t|no thanks)[\s.!]*$/;
-export const NO_SEND = /^(?:n|no|nope|nah|cancel|stop|don'?t|dont send|no thanks)[\s.!]*$/;
+// Plain yes words, alone or up to three together ("yeah sure", "ok go ahead", "haan kar do"). Real miss, 2026-11-13:
+// "Yea" to "Open os in VS Code?" wasn't a yes, so the folder never opened and the next "run the file" guessed wrong.
+const YES_WORD = "(?:y|yes+|yea+h*|ya+|yah|yep|yup|ok+|okay|k|sure|alright|confirm|go|go ahead|do it|please|pls|haa+n?|han|ji|kar do|chalo|theek hai|thik hai|👍|✅)";
+export const YES = new RegExp(`^(?:${YES_WORD}[\\s,.!]*){1,3}$`, "u");
+export const YES_SEND = new RegExp(`^(?:(?:${YES_WORD}|send|send it|yes send it)[\\s,.!]*){1,3}$`, "u");
+export const NO = /^(?:n|no+|nope|nah|nahi|nahin|cancel|stop|don'?t|no thanks|mat karo)[\s.!]*$/;
+export const NO_SEND = /^(?:n|no+|nope|nah|nahi|nahin|cancel|stop|don'?t|dont send|no thanks|mat bhejo)[\s.!]*$/;
 // "send it", "yes send", "ok send the message"…
 const SEND_IT = /^(?:(?:ok(?:ay)?|yes|yeah|yep|sure|go ahead|alright)[\s,.!]*)*(?:(?:pls|please)\s+)?(?:send|sent)(?:\s+(?:it|this|that|now|the\s+(?:draft|message|msg|text)))*(?:\s+(?:pls|please|now))*[\s.!]*$/;
 
@@ -56,7 +59,7 @@ export async function answerWaiting(text, { confirmSend } = {}) {
       const promoted = store.nextPending(); // before running, so a question a job asks waits behind it
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, project: i.project, screenshot: i.screenshot, study: i.study, updateEvery: i.updateEvery, dev: i.dev }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, screen: i.screen, project: i.project, screenshot: i.screenshot, study: i.study, updateEvery: i.updateEvery, dev: i.dev }));
       return withPromoted(results.join("\n\n"), promoted);
     }
     if (NO.test(lower)) return thenNext("Okay, I didn't do that.");
