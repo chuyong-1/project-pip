@@ -350,6 +350,17 @@ export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on
 export const WANTS_SCREEN = /\b(?:(?:claude|chatgpt|codex|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|settings|calculator|notepad|paint|photos)\s+(?:desktop\s+)?app|desktop\s+(?:claude|app|version)|claude\s+desktop|the\s+app\s+on\s+my\s+(?:laptop|pc|computer)|(?:on|from)\s+my\s+screen|use\s+(?:my\s+)?(?:mouse|screen|keyboard)|screen\s+control|control\s+(?:my\s+)?(?:screen|laptop|pc))\b/i;
 const SCREEN_NEVER = /\b(?:whats\s?app|wa\s+web|bank(?:ing)?|upi|paytm|phonepe|gpay|google\s+pay|card\s+details|payment|pay\s+(?:for|the|my)|checkout|password\s+manager|bitwarden|1password)\b/i;
 export const wantsScreen = (text) => WANTS_SCREEN.test(String(text || "")) && !SCREEN_NEVER.test(String(text || ""));
+// Which apps YOUR words named ("the claude desktop app", "desktop claude", "spotify app"): Pip lets computer use into
+// only these (screenAppDecision in src/laptop.js). Empty = you asked for the screen without naming an app.
+const APP_WORDS = "claude|chatgpt|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|calculator|notepad|paint|photos";
+export function screenApps(text) {
+  const t = String(text || "").toLowerCase();
+  const found = [
+    ...[...t.matchAll(new RegExp(`\\b(${APP_WORDS})\\s+(?:desktop\\s+)?app\\b`, "g"))].map((m) => m[1]),
+    ...[...t.matchAll(new RegExp(`\\bdesktop\\s+(${APP_WORDS})\\b|\\b(${APP_WORDS})\\s+desktop\\b`, "g"))].map((m) => m[1] || m[2]),
+  ];
+  return [...new Set(found.map((a) => (a === "file explorer" ? "explorer" : a)))];
+}
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
@@ -409,7 +420,8 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
     // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
     const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
-    const screen = job.action === "task" && wantsScreen(lastUserText); // mouse and keyboard: your words only
+    // Mouse and keyboard: your words only, and only in the apps your words named.
+    const screen = job.action === "task" && wantsScreen(lastUserText) ? screenApps(lastUserText) : false;
     const screenshot = shotAfter && job.action === "task";
     extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screen ? { screen } : {}), ...(screenshot ? { screenshot } : {}), ...(updateEvery && job.action === "task" ? { updateEvery } : {}) }));
     if (screenshot) extras.push("📸 I'll send you a screenshot when it's done.");

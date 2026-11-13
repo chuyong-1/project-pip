@@ -781,6 +781,8 @@ export const codexSealArgs = (readOnly, { chrome = false, screen = false } = {})
 // cwd / resume / persist: as for claudeRun ("codex exec fork": continues from a copy of that Codex session). The
 // folder it may change is cwd (its workspace); the seal stays the same.
 function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false }) {
+  // A screen job goes through the app-server, so Pip can answer computer use's "Allow Codex to use <app>?".
+  if (job?.screen && !resume) return codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd });
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
   // "fork" has no folder option of its own: the folder (-C) goes before it, on "exec".
@@ -843,6 +845,147 @@ function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME
       resolve({ text: text.trim(), cost: 0, denied: 0, error: failure });
     });
     child.stdin.end(prompt);
+  });
+}
+
+// ---- Screen jobs: Codex's app-server, with Pip answering "Allow Codex to use <app>?" ----
+// Computer use asks before it touches each app. `codex exec` can't ask anyone, so it always counted as "no" (job #14,
+// 2026-11-13: "Computer Use was not approved to use Claude"). A screen job therefore runs through `codex app-server`,
+// which hands that question to Pip, and Pip answers it by code: yes only for an app YOUR message named (job.screen, the
+// app words from your own words, see screenApps in src/brain.js; an empty list = "use my mouse" with no app named, so
+// any app but the never-list), never for the never-list, never "always" (each job asks again). Every other approval
+// (commands, files, network, permissions) stays refused, as with `approval_policy="never"`.
+const NEVER_APPS = /whats\s?app|bank|\bupi\b|paytm|phonepe|g\s?pay|wallet|pay(?:ment|pal)|password|bitwarden|1password|keepass|lastpass|dashlane|credential|authenticator|systemsettings|ms-settings|^settings$|windows\s*security|securityhealth|control\s*panel|regedit|registry|task\s*manager|taskmgr|terminal|powershell|\bcmd\b|command\s*prompt|wt\.exe|windowsterminal|codex|computer-audio|uac|consent/i;
+export function screenAppDecision(displayName, appId, allowed) {
+  const name = `${displayName || ""} ${appId || ""}`.toLowerCase();
+  if (!name.trim()) return { ok: false, why: "no app name" };
+  if (NEVER_APPS.test(String(displayName || "")) || NEVER_APPS.test(String(appId || ""))) return { ok: false, why: "never allowed" };
+  if (!Array.isArray(allowed) || !allowed.length) return { ok: true, why: "you asked for screen control" };
+  const hit = allowed.find((w) => w && name.includes(String(w).toLowerCase()));
+  return hit ? { ok: true, why: `you named ${hit}` } : { ok: false, why: `you only named ${allowed.join(", ")}` };
+}
+
+// The answer to one request the app-server sends Pip (pure, tested in test/screen.test.js).
+export function answerServerRequest(msg, allowed, note = () => {}) {
+  if (msg.method === "mcpServer/elicitation/request") {
+    const meta = msg.params?._meta || {};
+    const isAppAsk = meta.connector_id === "computer-use" && meta.tool_params?.app;
+    if (!isAppAsk) return { result: { action: "decline", content: null } };
+    const display = (meta.tool_params_display || []).find((p) => p.name === "app")?.value || meta.tool_params.app;
+    const d = screenAppDecision(display, meta.tool_params.app, allowed);
+    note(display, d);
+    // Accepted for this job only: no "persist", so nothing is remembered for later jobs or the Codex app.
+    return { result: d.ok ? { action: "accept", content: {} } : { action: "decline", content: null } };
+  }
+  if (/requestApproval$|ApprovalParams$|^applyPatchApproval$|^execCommandApproval$/.test(msg.method)) return { result: { decision: "decline" } };
+  return { error: { code: -32601, message: "Pip doesn't allow this" } };
+}
+
+function codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME }) {
+  const exe = findCodex();
+  if (!exe) throw new Error("Codex isn't installed");
+  const allowed = Array.isArray(job?.screen) ? job.screen : [];
+  const args = ["app-server", ...codexSealArgs(readOnly, { chrome: job?.chrome, screen: true })];
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    if (job) job.children.add(child);
+    let buf = "";
+    let err = "";
+    let text = "";
+    let failure = null;
+    let tokens = 0;
+    let seq = 0;
+    let settled = false;
+    const waiting = new Map();
+    const send = (o) => {
+      try {
+        child.stdin.write(`${JSON.stringify(o)}\n`);
+      } catch {}
+    };
+    const call = (method, params) => new Promise((ok, bad) => {
+      const id = ++seq;
+      waiting.set(id, { ok, bad });
+      send({ id, method, params });
+    });
+    const kill = () => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      job?.children.delete(child);
+      record({ cost: 0, usage: { input_tokens: tokens }, kind: `codex-${model}` });
+      kill();
+      fn();
+    };
+    const timer = setTimeout(() => finish(() => reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`))), timeoutMs);
+    const apps = (job && (job.screenApps ||= [])) || [];
+    const note = (display, d) => {
+      apps.push({ app: display, ok: d.ok });
+      console.log(`Job #${job?.id ?? "?"}: Codex asked to use ${display}: ${d.ok ? "allowed" : "refused"} (${d.why}).`);
+      onEvent?.({ step: d.ok ? `using ${display}` : `not allowed to use ${display}` });
+    };
+    child.stdout.on("data", (d) => {
+      buf += d;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (m.id != null && !m.method) {
+          const w = waiting.get(m.id);
+          waiting.delete(m.id);
+          if (w) m.error ? w.bad(new Error(String(m.error.message || "app-server error"))) : w.ok(m.result);
+          continue;
+        }
+        if (m.method && m.id != null) {
+          send({ id: m.id, ...answerServerRequest(m, allowed, note) });
+          continue;
+        }
+        const p = m.params || {};
+        const it = p.item || {};
+        if (m.method === "item/completed" && it.type === "agentMessage") {
+          text = String(it.text || "");
+          onEvent?.({ step: firstSentence(text) });
+        }
+        if (m.method === "item/started" && it.type === "commandExecution") onEvent?.({ step: describeCommand(it.command) });
+        if (m.method === "item/completed" && it.type === "fileChange") for (const ch of it.changes || []) onEvent?.({ file: ch.path, step: `writing ${path.basename(String(ch.path || ""))}` });
+        if (m.method === "thread/tokenUsage/updated") tokens = p.tokenUsage?.total?.totalTokens || tokens;
+        if (m.method === "error" && !p.willRetry) failure = String(p.error?.message || p.message || "error").slice(0, 200);
+        if (m.method === "turn/completed") {
+          const t = p.turn || {};
+          if (t.status === "failed") failure = String(t.error?.message || failure || "the turn failed").slice(0, 200);
+          const final = (t.items || []).filter((i) => i.type === "agentMessage").map((i) => i.text).filter(Boolean).pop();
+          if (final) text = String(final);
+          finish(() => {
+            if (job?.cancelled) return reject(new Error("stopped by you"));
+            if (!text && failure) return reject(new Error(/log ?in|auth|unauthori[sz]ed/i.test(failure) ? "Codex isn't signed in (open the Codex app and sign in)" : `Codex stopped: ${failure}`.slice(0, 300)));
+            resolve({ text: text.trim(), cost: 0, denied: 0, error: failure });
+          });
+        }
+      }
+    });
+    child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
+    child.on("error", (e) => finish(() => reject(e)));
+    child.on("close", (code) => finish(() => {
+      if (job?.cancelled) return reject(new Error("stopped by you"));
+      reject(new Error(`Codex stopped: ${err.trim().split("\n").filter(Boolean).pop() || `exit code ${code}`}`.slice(0, 300)));
+    }));
+    (async () => {
+      await call("initialize", { clientInfo: { name: "pip", version: "1" }, capabilities: { experimentalApi: true } });
+      send({ method: "initialized" });
+      const t = await call("thread/start", {
+        cwd, model: CODEX_MODELS[model], ephemeral: true,
+        // Only MCP questions (the app question) reach Pip; everything else is refused as with "never".
+        approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false } },
+      });
+      const threadId = t?.thread?.id;
+      if (!threadId) throw new Error("app-server gave no thread");
+      await call("turn/start", { threadId, input: [{ type: "text", text: prompt }] });
+    })().catch((e) => finish(() => reject(new Error(`Codex stopped: ${e.message}`.slice(0, 300)))));
   });
 }
 
@@ -1328,7 +1471,11 @@ connected). The owner is signed in to their sites there.
   // owner asked, in the app they named. The limits are instructions, not a lock: computer use reaches the whole screen.
   const SCREEN_RULES = job.screen
     ? `
-SCREEN: you may use the owner's mouse and keyboard (computer use) for this task only.
+SCREEN: you may use the owner's mouse and keyboard (computer use) for this task only. Use computer use through the
+node_repl js tool: const { sky } = await import("@oai/sky"); then sky.list_windows() / sky.list_apps(),
+sky.launch_app(...), sky.get_window_state({ window }), sky.click(...), sky.type_text(...) and so on.
+- Computer use asks before each app; Pip answers it${Array.isArray(job.screen) && job.screen.length ? `, and allows only ${job.screen.join(", ")}` : ""}. If an app is refused,
+  don't try another way into it: say which app was refused and stop.
 - Work only in the app the owner named. Don't touch, read out or switch to any other window unless the task needs it,
   and never these: WhatsApp (desktop or web: Pip handles WhatsApp), banking, payment, UPI, wallet or card screens,
   password managers, Windows Settings or security, or anything that installs or uninstalls software.

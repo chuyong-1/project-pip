@@ -175,4 +175,32 @@ assert.match(screenArgs, /permissions\.pipjob\.filesystem=/, "the file seal stay
 assert.match(screenArgs, /web_search="disabled"/, "still no web search");
 assert.doesNotMatch(screenArgs, /danger-full-access|dangerously/);
 
+// 10. Job #14 (2026-11-13): computer use asks "Allow Codex to use Claude?" before each app, and `codex exec` can't
+// answer, so it always counted as no. Screen jobs run through the app-server and Pip answers by code: yes only for the
+// app your words named, never the never-list, never "always"; every other approval stays refused.
+const { screenApps } = await import("../src/brain.js");
+assert.deepEqual(screenApps("open the claude desktop app and check the scheduled tab"), ["claude"]);
+assert.deepEqual(screenApps("go to the desktop claude and make a scheduled task"), ["claude"]);
+assert.deepEqual(screenApps("open spotify app and play my liked songs"), ["spotify"]);
+assert.deepEqual(screenApps("use my mouse to close the popup"), []);
+const appAsk = (display, app) => ({ id: 7, method: "mcpServer/elicitation/request", params: { serverName: "node_repl", mode: "form", message: `Allow Codex to use ${display}?`,
+  _meta: { connector_id: "computer-use", persist: ["session", "always"], tool_params: { app }, tool_params_display: [{ name: "app", display_name: "App", value: display }] } } });
+const seen = [];
+const note = (app, d) => seen.push([app, d.ok]);
+assert.deepEqual(lp.answerServerRequest(appAsk("Claude", "Claude_pzs8sxrjxfjjc!Claude"), ["claude"], note), { result: { action: "accept", content: {} } }, "the app you named");
+assert.equal(lp.answerServerRequest(appAsk("Microsoft Teams", "MSTeams_8wekyb3d8bbwe!MSTeams"), ["claude"], note).result.action, "decline", "an app you didn't name");
+assert.equal(lp.answerServerRequest(appAsk("WhatsApp", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"), ["whatsapp"], note).result.action, "decline", "WhatsApp never");
+for (const [d, a] of [["Windows Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"], ["Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"], ["Codex", "OpenAI.Codex!App"], ["Bitwarden", "bitwarden"], ["computer-audio", "computer-audio"]]) {
+  assert.equal(lp.answerServerRequest(appAsk(d, a), [], note).result.action, "decline", `never: ${d}`);
+}
+assert.equal(lp.answerServerRequest(appAsk("Notepad", "notepad"), [], note).result.action, "accept", "no app named: any app but the never-list");
+assert.ok(!JSON.stringify(lp.answerServerRequest(appAsk("Claude", "Claude"), ["claude"])).includes("always"), "never remembered for later");
+assert.equal(lp.answerServerRequest({ id: 8, method: "mcpServer/elicitation/request", params: { _meta: { connector_id: "gmail" } } }, ["claude"]).result.action, "decline", "other MCP questions: no");
+assert.deepEqual(lp.answerServerRequest({ id: 9, method: "item/commandExecution/requestApproval", params: {} }, ["claude"]), { result: { decision: "decline" } }, "commands: no");
+assert.ok(lp.answerServerRequest({ id: 10, method: "item/tool/call", params: {} }, ["claude"]).error, "anything else: refused");
+assert.deepEqual(seen.slice(0, 3), [["Claude", true], ["Microsoft Teams", false], ["WhatsApp", false]]);
+const lsrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
+assert.match(lsrc, /if \(job\?\.screen && !resume\) return codexAppRun/, "screen jobs go through the app-server");
+assert.match(lsrc, /mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false/);
+
 console.log("All activity tests passed.");
