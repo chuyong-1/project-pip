@@ -195,11 +195,35 @@ assert.ok(!dev.autoShipOn());
 delete process.env.PIP_DEV_AUTOSHIP;
 assert.deepEqual(dev.safetyFiles(["src/tui.js", "test/x.test.js", "docs/SELF-FIX.md", "src/mascot.js", "skills/core/SKILL.md"]), []);
 // The files that seal jobs and self-fixes, the yes-gates and the dependencies wait for "ship N" too (review 2026-11-13).
-for (const f of ["src/laptop.js", "src/core.js", "src/brain.js", "src/answers.js", "src/files.js", "src/gmail.js", "src/job-guard.mjs", "src/store/questions.js", "package.json", "package-lock.json"]) {
+for (const f of ["src/seals.js", "tools/run-tests.mjs", "src/kill.js", "src/core.js", "src/brain.js", "src/answers.js", "src/files.js", "src/gmail.js", "src/job-guard.mjs", "src/store/questions.js", "package.json", "package-lock.json"]) {
   assert.deepEqual(dev.safetyFiles([f]), [f], `${f} waits for ship N`);
 }
 assert.deepEqual(dev.safetyFiles(["src/tui.js", "CLAUDE.md", "src\\whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]),
   ["CLAUDE.md", "src/whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]);
+// src/laptop.js on its own isn't a safety file any more (the seals moved to src/seals.js): it waits for "ship N" only
+// when its diff touches a line that starts an engine or applies a seal (review 2026-11-13).
+assert.deepEqual(dev.safetyFiles(["src/laptop.js"]), []);
+assert.equal(dev.riskyLines("+  const args = claudeArgs({ model, readOnly: false });\n-  onUpdate(`done`);\n").length, 1);
+assert.equal(dev.riskyLines("--- a/src/laptop.js\n+++ b/src/laptop.js\n+  onUpdate(`Job #${job.id} is done`);").length, 0, "file headers and plain message changes don't count");
+assert.equal(dev.riskyLines("+  const held = [];").length, 0);
+assert.equal(dev.riskyLines("-  const held = good && dev.autoShipOn() ? await dev.heldFiles(dir, files) : [];").length, 1, "the decision to ship is held");
+{
+  fs.mkdirSync(path.join(own, "src"), { recursive: true });
+  fs.writeFileSync(path.join(own, "src", "laptop.js"), 'export const hello = "Job is done";\nexport const run = (cwd) => spawn("codex", [], { cwd });\n');
+  git("add", "-A");
+  git("commit", "-q", "-m", "a laptop.js to change");
+  const plainDir = await dev.prepareWorktree(11);
+  fs.writeFileSync(path.join(plainDir, "src", "laptop.js"), 'export const hello = "Job #1 is done ✅";\nexport const run = (cwd) => spawn("codex", [], { cwd });\n');
+  const plain = await dev.commitWork(plainDir, 11, "nicer message");
+  assert.deepEqual(await dev.heldFiles(plainDir, plain.files), [], "a message change in laptop.js goes live by itself");
+  const sealDir = await dev.prepareWorktree(12);
+  fs.writeFileSync(path.join(sealDir, "src", "laptop.js"), 'export const hello = "Job is done";\nexport const run = (cwd) => spawn("codex", ["--dangerously-bypass-approvals-and-sandbox"], { cwd });\n');
+  const seal = await dev.commitWork(sealDir, 12, "faster codex");
+  assert.deepEqual(await dev.heldFiles(sealDir, seal.files), ["src/laptop.js"], "a change to how an engine starts waits for ship N");
+  assert.deepEqual(await dev.heldFiles(sealDir, [...seal.files, "src/seals.js"]), ["src/seals.js", "src/laptop.js"]);
+  await dev.drop(11);
+  await dev.drop(12);
+}
 assert.match(laptop.devPrompt({ request: "x", dir: "d", branch: "b", notes: "n", log: "" }), /Don't commit, push or restart/, "the job itself still never ships");
 
 // 7h. Two fixes that go live before Pip restarts: one restart, one undo for both (from before the first).

@@ -201,7 +201,11 @@ assert.ok(lp.answerServerRequest({ id: 10, method: "item/tool/call", params: {} 
 assert.deepEqual(seen.slice(0, 3), [["Claude", true], ["Microsoft Teams", false], ["WhatsApp", false]]);
 const lsrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
 assert.match(lsrc, /if \(job\?\.screen && !resume\) return codexAppRun/, "screen jobs go through the app-server");
-assert.match(lsrc, /mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false/);
+// The approval policy lives in src/seals.js now (review 2026-11-13); the app-server run uses it.
+assert.deepEqual(lp.CODEX_APP_APPROVAL, { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false } });
+assert.match(lsrc, /approvalPolicy: CODEX_APP_APPROVAL/);
+assert.match(lsrc, /const args = codexAppArgs\(readOnly, \{ chrome: job\?\.chrome, cwd \}\)/);
+assert.deepEqual(lp.codexAppArgs(false, { cwd: "C:/x" }), ["app-server", ...lp.codexSealArgs(false, { screen: true, cwd: "C:/x" })]);
 assert.match(fs.readFileSync(new URL("../src/answers.js", import.meta.url), "utf8"), /chrome: i\.chrome, screen: i\.screen/, "a WhatsApp yes keeps screen control");
 
 // 11. Real misses from 2026-11-13 evening: "Yea" wasn't a yes (so VS Code never opened os), "Job update?" listed

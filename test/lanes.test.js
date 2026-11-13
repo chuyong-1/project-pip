@@ -79,7 +79,23 @@ assert.ok(!forAi(mail).includes("SECRET-EMAIL-BODY"));
 // 7. Laptop jobs: no connectors (Gmail) and no access to Pip's data or WhatsApp login.
 // (Every Claude job gets JOB_SETTINGS unless it passes stricter ones: self-fixes add to it, see test/dev.test.js.)
 const laptopSrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
-assert.match(laptopSrc, /"--strict-mcp-config", "--settings", settings\]/);
+// The flags live in src/seals.js (claudeArgs, review 2026-11-13); claudeRun uses them.
+assert.match(laptopSrc, /const args = claudeArgs\(\{ model, readOnly, budgetUsd, resume, persist, settings \}\)/);
+{
+  const { claudeArgs, DEV_SETTINGS } = await import("../src/seals.js");
+  const work = claudeArgs({ model: "sonnet", readOnly: false, budgetUsd: 3 });
+  const plan = claudeArgs({ model: "sonnet", readOnly: true, budgetUsd: 1, settings: DEV_SETTINGS });
+  assert.ok(work.includes("--strict-mcp-config") && work[work.indexOf("--settings") + 1] === JOB_SETTINGS, "no connectors, the job seal by default");
+  assert.deepEqual(work.slice(-2), ["--permission-mode", "auto"]);
+  assert.deepEqual(plan.slice(-2), ["--tools", "Read,Glob,Grep"], "planning only looks");
+  assert.equal(plan[plan.indexOf("--settings") + 1], DEV_SETTINGS);
+  assert.ok(![...work, ...plan].some((a) => /bypass|dangerously/i.test(a)));
+  // Nothing in laptop.js starts Claude Code with its own flags.
+  assert.doesNotMatch(laptopSrc, /"--permission-mode"|"--strict-mcp-config"|dangerously|bypassPermissions/);
+}
+// The seals file is pure: nothing from the rest of Pip, so it can be read (and held for "ship N") on its own.
+const sealsSrc = fs.readFileSync(new URL("../src/seals.js", import.meta.url), "utf8");
+assert.deepEqual([...sealsSrc.matchAll(/^import .* from "([^"]+)";/gm)].map((m) => m[1]).sort(), ["fs", "os", "path"]);
 assert.match(laptopSrc, /function claudeRun\(\{[^}]*settings = JOB_SETTINGS \}\)/);
 assert.equal((laptopSrc.match(/settings: (?!DEV_SETTINGS)\w+/g) || []).length, 0, "only self-fixes pass their own settings");
 const deny = JSON.parse(JOB_SETTINGS).permissions.deny;
