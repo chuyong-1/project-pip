@@ -247,4 +247,16 @@ const usrc = { now: Date.now(), running: [{ id: 16, task: "Look inside the os fo
 assert.match(whichUpdate(usrc, { kind: "job" }), /Job #16\* · working now/, "'job update?' goes to the job that's working");
 assert.match(whichUpdate(usrc), /Update on which one\?/, "plain 'update?' still asks which");
 
+// 12. More from 2026-11-13: a .py runs with Python itself in a window that stays open (this laptop has no app set for
+// .py files, so job #19's "opened" game was only Windows asking which app to use); the OPEN: path stays in the message
+// so the file check sees it; "what is the status" right after opening a project goes to Claude (that project).
+assert.equal(lp.pyCommand(String.raw`C:\a b\game.py`, String.raw`C:\Py\python.exe`), String.raw`/c start "" cmd /k ""C:\Py\python.exe" "C:\a b\game.py""`);
+assert.equal(lp.pyCommand(String.raw`C:\x.py`, null), null, "no Python found: left to Windows");
+assert.ok(lsrc.includes(String.raw`/\.pyw?$/i.test(p) && findPython() ? runForOwner(p)`), "a job's .py opens through Python");
+assert.ok(lsrc.includes(String.raw`summary.replace(/^\s*OPEN:\s*`), "OPEN: lines become the path, not nothing");
+const { fastPath } = await import("../src/commands.js");
+store.saveState({ ...store.loadState(), lastProject: { name: "os", cwd: String.raw`C:\Users\x\Downloads\os`, at: Date.now(), opened: true } });
+const { updateOptions: uo } = await import("../src/activity.js");
+if (!uo().some((o) => o.active)) assert.equal(await fastPath("what is the status", "whatsapp"), null, "the current project's status: Claude answers");
+
 console.log("All activity tests passed.");

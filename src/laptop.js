@@ -233,7 +233,7 @@ export async function open(target) {
   }
   // A script or program (after your yes): in its own window that stays open, so you can see what it prints.
   const file = path.resolve(t.replace(/^"|"$/g, ""));
-  if (RUN_TYPES.test(file) && path.isAbsolute(t.replace(/^"|"$/g, "")) && fs.existsSync(file)) {
+  if ((RUN_TYPES.test(file) || (/\.pyw?$/i.test(file) && findPython())) && path.isAbsolute(t.replace(/^"|"$/g, "")) && fs.existsSync(file)) {
     runForOwner(file);
     return `🚀 Started ${path.basename(file)} in its own window (it stays open, so you can see what it prints).`;
   }
@@ -1009,7 +1009,7 @@ export function openRequested(task, text) {
   const okType = (p) => fs.statSync(p).isDirectory() || /\.(?:html?|py|pdf|txt|md|csv|json|png|jpe?g|gif|svg|mp3|mp4|docx?|xlsx?|pptx?)$/i.test(p);
   return paths.filter((p) => inside(p, HOME) && !inside(p, OWN_FOLDER) && fs.existsSync(p) && okType(p)).slice(0, 2);
 }
-const openForOwner = (p) => spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+const openForOwner = (p) => (/\.pyw?$/i.test(p) && findPython() ? runForOwner(p) : spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref());
 
 // Running programs and scripts for you (owner's request on 2026-11-13: "i should be able to open files and then debug
 // or work on them and also open and test from my whatsapp, make sure it can do that"; real miss: job #17 found
@@ -1037,7 +1037,18 @@ export function runArgs(p) {
   if (/\.(?:bat|cmd)$/i.test(p)) return ["/c", "start", "", "cmd", "/k", p];
   return ["/c", "start", "", p];
 }
-export const runForOwner = (p) => spawn("cmd", runArgs(p), { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+// A .py runs with Python itself (real miss, 2026-11-13: job #19 "opened" tic_tac_toe.py, but this laptop has no app
+// set for .py files, so Windows only asked which app to use). Built as one command line, because cmd /k needs the
+// outer quotes around "python" "file" kept exactly (cmd drops the first and last quote).
+export function pyCommand(p, py = findPython()) {
+  return py ? `/c start "" cmd /k ""${py}" "${p}""` : null;
+}
+export const runForOwner = (p) => {
+  const py = /\.pyw?$/i.test(p) ? pyCommand(p) : null;
+  const opts = { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" };
+  const child = py ? spawn("cmd", [py], { ...opts, windowsVerbatimArguments: true }) : spawn("cmd", runArgs(p), opts);
+  child.on("error", () => {}).unref();
+};
 
 const money = (n) => `$${n.toFixed(2)}`;
 const clipText = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
@@ -1602,7 +1613,9 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
     const scripts = runRequested(job.task, summary, job.started);
     for (const p of scripts.run) runForOwner(p);
     job.askToRun = scripts.ask;
-    summary = summary.replace(/^\s*OPEN:.*$/gim, "").trim() || "(no summary)";
+    // The path stays in the message (real miss, 2026-11-13: job #18 read "…using this file:" with nothing after it,
+    // then "the job didn't name any files"), so the file check below can see it too.
+    summary = summary.replace(/^\s*OPEN:\s*"?(.+?)"?\s*$/gim, (_, p) => `\`${p.trim()}\``).trim() || "(no summary)";
     const ran = [...toOpen, ...scripts.run];
     if (ran.length) opened = `\n📂 Opened on your laptop: ${ran.map((p) => path.basename(p)).join(", ")}${scripts.run.length ? " (in a window that stays open, so you can see what it prints)" : ""}`;
   }

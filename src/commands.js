@@ -25,7 +25,7 @@ import { quietCommand } from "./followups.js";
 import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
 import { clearCommand, cleanCommand } from "./clear.js";
 import { describeDev } from "./dev.js";
-import { askWhichUpdate, updateOn, answerUpdatePick } from "./activity.js";
+import { askWhichUpdate, updateOn, answerUpdatePick, updateOptions } from "./activity.js";
 import { typoReply } from "./command-list.js";
 import { watchCommand } from "./watch.js";
 import { webCommand } from "./web.js";
@@ -265,7 +265,12 @@ export async function fastPath(text, source) {
     // What's going on (src/activity.js): jobs, self-fixes, /watch, drafts and questions waiting for you, what ended lately.
     // Nothing going on: "what's the status" may mean something else, so Claude works it out.
     // "update?": the details when one thing is going on, else "update on which one?" (src/activity.js).
-    reply = askWhichUpdate(undefined, { kind: /\bjobs?\b/i.test(text) ? "job" : null });
+    // Nothing going on, but you just opened or talked about a project: "what is the status" means that project, so
+    // Claude answers with it (real miss, 2026-11-13: right after "open os in VS Code" it listed jobs from hours ago).
+    const mentionsJob = /\bjobs?\b/i.test(text);
+    const cur = store.loadState().lastProject;
+    if (!mentionsJob && cur && Date.now() - cur.at < 30 * 60_000 && !updateOptions().some((o) => o.active)) return null;
+    reply = askWhichUpdate(undefined, { kind: mentionsJob ? "job" : null });
     if (reply === null) return null;
     lanes = ["laptop"];
   } else if (f.kind === "update_on") {

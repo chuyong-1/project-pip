@@ -154,6 +154,16 @@ const cases = [
     check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /dark/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
   },
   {
+    // Real miss, 2026-11-13: "what is the status" right after opening os in VS Code listed jobs from hours ago.
+    name: "right after opening a project, 'what is the status' checks that project",
+    setup: () => {
+      store.rememberExchange("open pixelscrive in vscode", "🚀 Opened the whole pixelscrive folder in VS Code.", "whatsapp", "pip", null, ["projects"]);
+      store.saveState({ ...store.loadState(), lastLanes: ["projects"], lastProject: { name: "pixelscrive", cwd: "C:\\Users\\kwokw\\Downloads\\pixelscrive", at: Date.now(), opened: true } });
+    },
+    text: "what is the status",
+    check: ({ did }) => (did.project.some((p) => p.action === "status" && /pixel/i.test(p.query || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
+  },
+  {
     name: "'open it in vscode and fix X' is one carry-on job (it opens VS Code itself)",
     text: "open pixelscrive in vscode and fix the export button",
     check: ({ did }) => (did.project.some((p) => p.action === "continue" && /pixel/i.test(p.query || "") && /export/i.test(p.instruction || "")) && !did.laptop.some((l) => l.action === "task")) || JSON.stringify({ project: did.project, laptop: did.laptop }),
