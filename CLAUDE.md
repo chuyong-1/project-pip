@@ -46,6 +46,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   `classify` in `src/incoming.js` (tested in `test/incoming.test.js`): only text the owner sent in their own
   "Message yourself" chat. Their messages to other people, groups, status, channels and everything others send are
   read-only data (indexed for search). Keep every incoming message going through it.
+- **Jobs that could type as the owner (review on 2026-11-13; the owner asked "Fix the top five"):** while a laptop
+  job drives the owner's Chrome or screen, and for 2 minutes after, a self-chat message typed on WhatsApp Web or the
+  desktop app (not a phone: `fromComputer` in `src/incoming.js`) is `untrusted`: not followed, not a yes, and the
+  owner is told to send it from their phone or Pip's terminal (`agentCanType` in `src/laptop-control.js`).
 - **Solo groups (owner's choice on 2026-11-11, answering "Should Pip also take instructions from WhatsApp groups
   where you are the only member?": "Yes, solo groups").** A WhatsApp group whose ONLY member is the owner counts as
   another chat with themselves: text the owner types there is an instruction, and Pip's direct reply goes back into
@@ -76,8 +80,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   the whole process tree), on one of two engines:
   - **Codex** (the owner's ChatGPT account, Codex CLI from the Codex app; owner's choice on 2026-11-09: "Codex for all
     laptop jobs"). Runs `codex exec` with the `pipjob` permission profile (`codexSealArgs` in `src/laptop.js`): Windows
-    denies Codex's sandbox account any reading of `data/`, `.wwebjs_auth`, `.env`, `~/.ssh` and `~/.claude`; Pip's own
-    folder is read-only; no internet, no connectors, no approvals. Codex can't open windows, so it names results on
+    denies Codex's sandbox account any reading of `data/`, `backups/`, `.wwebjs_auth`, `.wwebjs_cache`, `.env`,
+    `~/.ssh` and `~/.claude`; Pip's own folder, `~/.codex`, `~/.gemini`, the self-fix copies (`~/.pip-dev`), the
+    Startup folder and PowerShell profile folders are read-only (`codexFs`, review 2026-11-13; tested: a write to
+    Downloads works, to Startup or `.codex` is refused); no internet, no connectors, no approvals. Codex can't open windows, so it names results on
     `OPEN:` lines and Pip opens them only if the task asked, only inside the home folder (never Pip's folder)
     (`openRequested`). **Programs and scripts (owner's request on 2026-11-13: "i should be able to open files and
     then debug or work on them and also open and test from my whatsapp, make sure it can do that"; job #17's run.bat
@@ -130,7 +136,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   - Never use `danger-full-access` or
     `--dangerously-bypass-approvals-and-sandbox`.
   - **Claude Code** (`claude -p`) in its `auto` permission mode (its own safety checks stay on). Do not switch it to
-    `bypassPermissions` / `--dangerously-skip-permissions`.
+    `bypassPermissions` / `--dangerously-skip-permissions`. Its deny rules only match text, so every Claude job and
+    self-fix also runs the guard hook `src/job-guard.mjs` before each file or shell step (`JOB_SETTINGS` /
+    `DEV_SETTINGS`, tested in `test/job-guard.test.js`): the same places as Codex's seal, in any spelling, wildcard,
+    recursive search or script it runs or writes. It can't see through deliberately obfuscated code, so it is not a
+    seal like Codex's (see 2f: home-folder jobs that started on Codex wait for Codex).
 - **Models for laptop jobs (owner's choices on 2026-11-09):** by default every job runs on **Codex Sol**. The owner may
   name another model in their own message: "use codex"/"sol", "terra", "astra" (Codex) or "haiku", "sonnet", "opus"
   (Claude), and "use opus to plan and sonnet to build". A model is used only if the owner's own message names it
@@ -238,7 +248,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   like any laptop job. `/dev #N <answer or change>` carries self-fix N on in its own copy (no yes: only the copy
   changes). Code in `src/dev.js` (git and bookkeeping) and `runDevJob` in `src/laptop.js`.
 - **A separate copy, never Pip's folder:** each self-fix works in a git worktree, `~/.pip-dev/dev-N` on branch
-  `pip-dev/N`, made from master (node_modules linked from Pip's folder). Claude Code's rules for it (`DEV_SETTINGS`)
+  `pip-dev/N`, made from master, with its own copy of node_modules (`copyModules`; review 2026-11-13: a junction to
+  Pip's node_modules let a job change the code the running Pip loads, which no diff, review or undo saw). Claude Code's rules for it (`DEV_SETTINGS`)
   keep every job seal and also deny editing Pip's own folder, any shell command that names it, `git push` and
   touching `restart.flag`; Codex can only write inside its workspace (the copy). The job never commits or restarts.
 - **Pip checks it itself:** Pip commits the job's work on the branch, then runs `npm run lint`, `npm test` and, when
@@ -247,9 +258,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   `TESTS:` lines from the job). A job that needs the owner ends with `QUESTION:`; they answer with `/dev #N …`.
 - **Goes live by itself once its checks pass (owner's request on 2026-11-12: "once its fixed it should redeploy
   itself", replacing "Ask me first")**: `runDevJob` ships it straight away and tells the owner. **Except** a fix that
-  changes the safety rules or the undo machinery (`CLAUDE.md`, `AGENTS.md`, `start.bat`, `keepalive.ps1`,
-  `tools/ship-check.mjs`, `src/whatsapp-guard.js`, `src/incoming.js`, `src/gmail-guard.mjs`, `src/dev.js`:
-  `safetyFiles` in `src/dev.js`): that one waits for "ship N" typed by the owner. A fix whose checks failed never
+  changes the safety rules, the code that enforces them, or the undo machinery (`safetyFiles` in `src/dev.js`: the
+  rule files, start-up scripts, `.gitignore`, `package.json`/lock, and since the 2026-11-13 review every file that
+  enforces a rule here: the guards, `laptop.js`, `laptop-control.js`, `core.js`, `brain.js`, `commands.js`,
+  `answers.js`, `actions.js`, `files.js`, `gmail.js`, `claude-cli.js`, `web.js`, `see.js`, `private.js`, `skills.js`,
+  `store/drafts.js`, `store/questions.js`): that one waits for "ship N" typed by the owner. A fix whose checks failed never
   ships by itself. `PIP_DEV_AUTOSHIP=0` brings back asking every time.
 - **Shipping** (by itself, or "ship N" typed by the owner; commands never run for forwarded messages) refuses when the
   checks failed (unless "ship N anyway"), when Pip's folder has uncommitted changes or isn't on master; if master moved
@@ -291,6 +304,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   minutes); the owner is told once per switch. When every agent is out, the job **waits** until one is back and
   carries on by itself (it re-checks every 15 s, at most 12 hours; `/stop N` still stops it). Only usage limits switch
   or wait: a time limit, the spending cap or a crash are reported as they are. Tested in `test/harness.test.js`.
+- **Except home-folder jobs that started on Codex (owner's choice on 2026-11-13: "Wait for Codex"):** a plain laptop
+  job works from the home folder, where only Codex's sandbox really seals Pip's data, so it waits for Codex instead
+  of moving to Claude (`homeOrder`); the owner is told why. Project jobs and self-fixes still switch.
 - **Gemini** runs through Google's **Antigravity CLI** (`agy`, in `%LOCALAPPDATA%\agy\bin`). Google switched the Gemini
   CLI off for personal and AI Pro accounts in June 2026; owner's choice on 2026-11-12: "i guess we can try the
   antigravity cli once". It is signed in with the owner's own Google account, and the owner signs in themselves. A

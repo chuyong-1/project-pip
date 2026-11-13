@@ -213,6 +213,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       announce(`⚠️ Job #${job.id} ${job.cancelled ? "was stopped" : `failed: ${e.message}`}.`, `job #${job.id}`);
     } finally {
       clearInterval(job.updateTimer);
+      noteJobEnded(job);
       jobs.delete(job.id);
       jobsChanged();
       // A job was waiting in line: it starts now.
@@ -378,6 +379,21 @@ export async function projectAction(p, { confirmSend, said = null } = {}) {
 }
 
 // Anything going on with jobs right now: running, in line, or waiting for your answer.
+// A job that can type as you (it drives your Chrome or your screen): while one works and for 2 minutes after, a
+// self-chat message from WhatsApp Web or the desktop app isn't taken as yours (review 2026-11-13; src/incoming.js).
+const AGENT_GRACE_MS = 2 * 60_000;
+const canType = (j) => Boolean(j?.chrome) || (j?.screen !== false && j?.screen != null);
+let lastTyper = { id: null, until: 0 };
+export function noteJobEnded(job, now = Date.now()) {
+  if (canType(job)) lastTyper = { id: job.id, until: now + AGENT_GRACE_MS };
+}
+// → the number of the job that could be typing, or null
+export function agentCanType(now = Date.now()) {
+  const live = [...jobs.values()].find(canType);
+  if (live) return live.id;
+  return now < lastTyper.until ? lastTyper.id : null;
+}
+
 export const jobsActive = () => jobs.size > 0 || queue.length > 0 || store.recentJobs().some((j) => j.state === "waiting for your answer");
 
 export function listJobs() {

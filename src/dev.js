@@ -68,28 +68,53 @@ export function saveDevItem(item) {
 // ---- the separate copy ----
 
 // The copy for self-fix N: made from master the first time, reused when the job continues after asking you something.
-// node_modules is linked from Pip's folder (a junction: no copying, and it's the exact set Pip runs with).
+// node_modules is the copy's OWN copy of Pip's (review 2026-11-13). It used to be a junction to Pip's folder: a job
+// writing through ~/.pip-dev/dev-N/node_modules (an edit, an npm install) changed the code the running Pip loads,
+// including the WhatsApp library the guard wraps, and since node_modules isn't in git, no diff, review or undo saw it.
+const isLink = (p) => {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+export async function copyModules(dir, from = path.join(OWN_FOLDER, "node_modules")) {
+  const mods = path.join(dir, "node_modules");
+  if (isLink(mods)) fs.rmdirSync(mods); // an old copy's junction: removes only the link, never what it points to
+  if (fs.existsSync(mods) || !fs.existsSync(from)) return;
+  if (process.platform === "win32") {
+    // robocopy: fast with many small files. /XJ: never follows a junction inside. Exit codes below 8 mean it worked.
+    const r = await sh("robocopy", [from, mods, "/E", "/XJ", "/MT:16", "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], dir, { timeoutMs: 10 * 60_000 });
+    if (r.code === null || r.code < 0 || r.code >= 8) throw new Error(`couldn't copy node_modules for the copy: ${r.out.split("\n").pop()}`);
+  } else {
+    await fs.promises.cp(from, mods, { recursive: true, verbatimSymlinks: true });
+  }
+}
+
 export async function prepareWorktree(id) {
   const dir = devDir(id);
-  if (fs.existsSync(path.join(dir, ".git"))) return dir;
-  fs.mkdirSync(DEV_ROOT, { recursive: true });
-  const r = await git(["worktree", "add", "-q", "-b", devBranch(id), dir, MAIN]);
-  if (r.code !== 0) throw new Error(`couldn't make a copy of my code: ${r.out.split("\n").pop()}`);
-  const mods = path.join(dir, "node_modules");
-  if (!fs.existsSync(mods)) await sh("cmd", ["/c", "mklink", "/J", mods, path.join(OWN_FOLDER, "node_modules")], dir);
+  if (!fs.existsSync(path.join(dir, ".git"))) {
+    fs.mkdirSync(DEV_ROOT, { recursive: true });
+    const r = await git(["worktree", "add", "-q", "-b", devBranch(id), dir, MAIN]);
+    if (r.code !== 0) throw new Error(`couldn't make a copy of my code: ${r.out.split("\n").pop()}`);
+  }
+  await copyModules(dir);
   return dir;
 }
 
-// Removes a copy and its branch. The node_modules junction goes first, so nothing can reach through it into Pip's
-// own node_modules while the folder is deleted.
+// Removes a copy and its branch. A junction left by an older copy goes first (only the link), so nothing deletes
+// through it into Pip's own node_modules.
 export async function removeWorktree(id, { keepBranch = false } = {}) {
   const dir = devDir(id);
   const mods = path.join(dir, "node_modules");
   try {
-    if (fs.lstatSync(mods).isSymbolicLink() || fs.existsSync(mods)) fs.rmdirSync(mods); // a junction: removes only the link
+    if (isLink(mods)) fs.rmdirSync(mods);
   } catch {}
   await git(["worktree", "remove", "--force", dir]);
   await git(["worktree", "prune"]);
+  try {
+    if (!isLink(mods)) fs.rmSync(dir, { recursive: true, force: true }); // what git left (the ignored node_modules copy)
+  } catch {}
   if (!keepBranch) await git(["branch", "-D", devBranch(id)]);
 }
 
@@ -177,7 +202,18 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
 // Going live by itself (owner's request, 2026-11-12: "once its fixed it should redeploy itself"): a self-fix that
 // passed its checks ships straight away (runDevJob in src/laptop.js), unless it changes the safety rules or the
 // machinery that undoes a bad update: those still wait for the owner's "ship N". PIP_DEV_AUTOSHIP=0 turns it off.
-const SAFETY_FILES = /^(?:CLAUDE\.md|AGENTS\.md|start\.bat|keepalive\.ps1|tools\/ship-check\.mjs|src\/(?:whatsapp-guard\.js|incoming\.js|gmail-guard\.mjs|dev\.js))$/;
+// Review 2026-11-13: the list used to stop at the guard files, so a self-fix could loosen the code that seals laptop
+// jobs and self-fixes (src/laptop.js), the yes-gates (core.js, answers.js, store/questions.js), forwarded-message
+// limits (brain.js), the Gmail filter, the sealed helpers' flags, the folder checks or the dependencies, and go live
+// without "ship N". Every file that enforces a CLAUDE.md rule is on it now.
+const SAFETY_FILES = new RegExp(
+  "^(?:CLAUDE\\.md|AGENTS\\.md|start\\.bat|keepalive\\.ps1|install-keepalive\\.ps1|\\.gitignore|package(?:-lock)?\\.json|" +
+    "tools/ship-check\\.mjs|src/(?:" +
+    ["whatsapp-guard\\.js", "incoming\\.js", "gmail-guard\\.mjs", "job-guard\\.mjs", "dev\\.js", "laptop\\.js", "laptop-control\\.js",
+      "core\\.js", "brain\\.js", "commands\\.js", "answers\\.js", "actions\\.js", "files\\.js", "gmail\\.js", "claude-cli\\.js",
+      "web\\.js", "see\\.js", "private\\.js", "skills\\.js", "store/drafts\\.js", "store/questions\\.js"].join("|") +
+    "))$",
+);
 export const autoShipOn = () => process.env.PIP_DEV_AUTOSHIP !== "0";
 export const safetyFiles = (files = []) => files.map((f) => String(f).replace(/\\/g, "/")).filter((f) => SAFETY_FILES.test(f));
 

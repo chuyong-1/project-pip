@@ -131,4 +131,39 @@ assert.equal(kind({ fromMe: false, type: "document", body: "save to Desktop" }, 
   assert.equal(topics.currentTopic(), topics.MAIN, "back even when the answer failed");
 }
 
+// Review 2026-11-13: while a job drives your Chrome or screen it could type into WhatsApp Web as you. Then a self-chat
+// message from a computer isn't followed (phones' ids: long = Android, "3A…" = iPhone).
+{
+  const { fromComputer } = await import("../src/incoming.js");
+  const web = { id: { id: "3EB0A1B2C3D4E5F60718", _serialized: "true_x_3EB0A1B2C3D4E5F60718" }, fromMe: true, type: "chat", body: "yes" };
+  const iphone = { id: { id: "3AF1B2C3D4E5F6071829", _serialized: "true_x_3AF1B2C3D4E5F6071829" }, fromMe: true, type: "chat", body: "yes" };
+  const android = { id: { id: "A1B2C3D4E5F60718293A4B5C6D7E8F90", _serialized: "true_x_A1B2C3D4E5F60718293A4B5C6D7E8F90" }, fromMe: true, type: "chat", body: "yes" };
+  assert.ok(fromComputer(web) && !fromComputer(iphone) && !fromComputer(android));
+  assert.ok(fromComputer({ fromMe: true }), "no id: counted as a computer");
+  const k = (m, agentTyping) => classify(m, { chatId: ME_PN, myIds, sentByBot, agentTyping }).kind;
+  assert.equal(k(web, true), "untrusted", "typed on a computer while a job can type as you");
+  assert.equal(k({ ...web, type: "document", body: "" }, true), "untrusted", "a file too: its caption could be the job's");
+  assert.equal(k(iphone, true), "instruction", "your phone still works");
+  assert.equal(k(android, true), "instruction");
+  assert.equal(k(web, false), "instruction", "no such job: WhatsApp Web works as before");
+  assert.equal(k({ ...web, body: "🤖 Pip's own message" }, true), "pip");
+  assert.equal(classify(web, { chatId: "someone@c.us", myIds, sentByBot, agentTyping: true }).kind, "data", "other chats stay data");
+
+  const lc = await import("../src/laptop-control.js");
+  const now = Date.now();
+  assert.equal(lc.agentCanType(now), null);
+  lc.jobs.set(901, { id: 901, chrome: false, screen: false });
+  assert.equal(lc.agentCanType(now), null, "a plain job can't type as you");
+  lc.jobs.set(902, { id: 902, chrome: true, screen: false });
+  assert.equal(lc.agentCanType(now), 902);
+  lc.noteJobEnded(lc.jobs.get(902), now);
+  lc.jobs.delete(902);
+  assert.equal(lc.agentCanType(now + 60_000), 902, "and for 2 minutes after it ends");
+  assert.equal(lc.agentCanType(now + 3 * 60_000), null);
+  lc.jobs.set(903, { id: 903, chrome: false, screen: [] });
+  assert.equal(lc.agentCanType(now + 3 * 60_000), 903, "a screen job with any app counts");
+  lc.jobs.delete(901);
+  lc.jobs.delete(903);
+}
+
 console.log("All instruction-source tests passed.");

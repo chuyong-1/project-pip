@@ -92,6 +92,21 @@ assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the Wha
   const seal = L.codexSealArgs(false).join(" ");
   for (const p of ["my personal/data", "my personal/.wwebjs_auth", "my personal/.env", "/.ssh", "/.claude"]) assert.ok(new RegExp(`${p.replace(/[.]/g, "\\.")}"="deny"`).test(seal), `Codex can't read ${p}`);
   assert.match(seal, /my personal"="read"/, "Codex can't change Pip's own folder");
+  // Review 2026-11-13: Pip's backups are sealed too, and a home-folder job can't change things that run later as you,
+  // Codex's own settings or the self-fix copies; a self-fix still works in its own copy.
+  assert.match(seal, /my personal\/backups"="deny"/);
+  for (const p of ["/.codex", "/Start Menu", "/WindowsPowerShell", "/.pip-dev"]) assert.ok(new RegExp(`${p.replace(/[.]/g, "\\.")}"="read"`).test(seal), `Codex can't change ${p}`);
+  assert.ok(!/\.pip-dev"="read"/.test(L.codexSealArgs(false, { cwd: path.join(os.homedir(), ".pip-dev", "dev-4") }).join(" ")), "a self-fix can change its copy");
+  assert.deepEqual(L.pluginNames('[plugins."a@x"]\n[plugins.b]\n[plugins]\nc = { enabled = true }\n"d@y".enabled = true\n[other]\nplugins."e".enabled = true'), ["a@x", "b", "c", "d@y", "e"], "every spelling of a plugin is switched off");
+  // A home-folder job that started on Codex waits for Codex; Claude-first ones still fall back (owner, 2026-11-13).
+  assert.deepEqual(L.homeOrder("sol"), ["codex"]);
+  assert.deepEqual(L.homeOrder("sonnet"), ["claude", "codex", "gemini"]);
+  // Claude jobs: the same places, plus the guard hook before every file or shell step.
+  const jd = JSON.parse(JOB_SETTINGS);
+  for (const p of ["my personal/backups/**", "/.ssh/**", "/.codex/**"]) assert.ok(jd.permissions.deny.some((r) => r.startsWith("Read(") && r.endsWith(`${p})`)), `Claude jobs can't read ${p}`);
+  assert.ok(jd.permissions.deny.some((r) => /^Edit\(.*\/Desktop\/my personal\/\*\*\)$/.test(r)), "Claude jobs can't change Pip's own folder");
+  assert.match(jd.hooks.PreToolUse[0].hooks[0].command, /job-guard\.mjs" job$/);
+  assert.match(jd.hooks.PreToolUse[0].matcher, /Bash/);
   assert.match(seal, /approval_policy="never"/);
   assert.match(seal, /mcp_servers=\{\}/, "Codex jobs get no connectors");
   // Models: named ones win; otherwise Codex Sol (or Sonnet if Codex is missing).

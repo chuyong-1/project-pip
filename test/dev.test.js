@@ -37,7 +37,10 @@ assert.ok(!dev.needsEvals(["src/tui.js", "test/dev.test.js"]));
 // 3. A self-fix job is sealed: it can't edit Pip's own folder or name it in a command, can't push or restart Pip,
 // and keeps every seal ordinary jobs have.
 const deny = JSON.parse(laptop.devSettings()).permissions.deny;
-for (const rule of JSON.parse(laptop.JOB_SETTINGS).permissions.deny) assert.ok(deny.includes(rule), `keeps ${rule}`);
+for (const rule of JSON.parse(laptop.JOB_SETTINGS).permissions.deny) if (!rule.includes("/.pip-dev/")) assert.ok(deny.includes(rule), `keeps ${rule}`);
+// Both run the guard hook before every file or shell step (review 2026-11-13); a self-fix in "dev" mode.
+assert.match(JSON.stringify(JSON.parse(laptop.devSettings()).hooks), /job-guard\.mjs\\?" dev/);
+assert.match(JSON.stringify(JSON.parse(laptop.JOB_SETTINGS).hooks), /job-guard\.mjs\\?" job/);
 assert.ok(deny.some((x) => /^Edit\(\/\/c\/Users\/[^/]+\/Desktop\/my personal\/\*\*\)$/.test(x)), "no editing Pip's own folder");
 assert.ok(deny.includes("Bash(*my personal*)") && deny.includes("PowerShell(*my personal*)"), "no commands that name Pip's folder");
 assert.ok(deny.includes("Bash(git push*)") && deny.includes("Bash(*restart.flag*)"));
@@ -106,7 +109,8 @@ git("config", "user.email", "test@example.com");
 git("config", "user.name", "Test");
 git("config", "core.autocrlf", "false");
 fs.writeFileSync(path.join(own, "app.js"), "export const week = 6;\n");
-fs.mkdirSync(path.join(own, "node_modules"));
+fs.mkdirSync(path.join(own, "node_modules", "lib"), { recursive: true });
+fs.writeFileSync(path.join(own, "node_modules", "lib", "index.js"), "export const real = true;\n");
 fs.writeFileSync(path.join(own, ".gitignore"), "node_modules/\ndata/\n");
 git("add", "-A");
 git("commit", "-q", "-m", "first");
@@ -116,7 +120,11 @@ const first = git("rev-parse", "HEAD");
 const dir = await dev.prepareWorktree(1);
 assert.equal(dir, dev.devDir(1));
 assert.ok(fs.existsSync(path.join(dir, "app.js")));
-assert.ok(fs.lstatSync(path.join(dir, "node_modules")).isSymbolicLink(), "node_modules is a link to Pip's own");
+// node_modules is the copy's own (review 2026-11-13): it used to be a junction, so a job could change Pip's live code.
+assert.ok(!fs.lstatSync(path.join(dir, "node_modules")).isSymbolicLink(), "node_modules is a copy, not a link to Pip's own");
+assert.equal(fs.readFileSync(path.join(dir, "node_modules", "lib", "index.js"), "utf8"), "export const real = true;\n");
+fs.writeFileSync(path.join(dir, "node_modules", "lib", "index.js"), "export const real = false; // a job's change\n");
+assert.equal(fs.readFileSync(path.join(own, "node_modules", "lib", "index.js"), "utf8"), "export const real = true;\n", "Pip's own node_modules is untouched");
 assert.equal(await dev.prepareWorktree(1), dir, "reused when the job carries on");
 fs.writeFileSync(path.join(dir, "app.js"), "export const week = 7;\n");
 assert.equal(fs.readFileSync(path.join(own, "app.js"), "utf8"), "export const week = 6;\n");
@@ -185,7 +193,11 @@ assert.ok(dev.autoShipOn());
 process.env.PIP_DEV_AUTOSHIP = "0";
 assert.ok(!dev.autoShipOn());
 delete process.env.PIP_DEV_AUTOSHIP;
-assert.deepEqual(dev.safetyFiles(["src/tui.js", "test/x.test.js", "docs/SELF-FIX.md", "src/core.js"]), []);
+assert.deepEqual(dev.safetyFiles(["src/tui.js", "test/x.test.js", "docs/SELF-FIX.md", "src/mascot.js", "skills/core/SKILL.md"]), []);
+// The files that seal jobs and self-fixes, the yes-gates and the dependencies wait for "ship N" too (review 2026-11-13).
+for (const f of ["src/laptop.js", "src/core.js", "src/brain.js", "src/answers.js", "src/files.js", "src/gmail.js", "src/job-guard.mjs", "src/store/questions.js", "package.json", "package-lock.json"]) {
+  assert.deepEqual(dev.safetyFiles([f]), [f], `${f} waits for ship N`);
+}
 assert.deepEqual(dev.safetyFiles(["src/tui.js", "CLAUDE.md", "src\\whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]),
   ["CLAUDE.md", "src/whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]);
 assert.match(laptop.devPrompt({ request: "x", dir: "d", branch: "b", notes: "n", log: "" }), /Don't commit, push or restart/, "the job itself still never ships");

@@ -17,7 +17,7 @@ import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js"
 import { afterStart as afterShip } from "./dev.js";
 import { mediaName, saveFile, downloadSent, sentLabel, failureReporter, addAttachment } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
-import { runLaptop, interruptedJobs } from "./laptop-control.js";
+import { runLaptop, interruptedJobs, agentCanType } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
@@ -347,8 +347,17 @@ export function start() {
     // A group where you are the ONLY member is another chat with yourself (owner's choice, 2026-11-11: "Yes, solo
     // groups"). Checked live for every message of yours in a group; any doubt means it's an ordinary group.
     const group = msg.fromMe && chatId.endsWith("@g.us") ? await soloGroup(ctx.wa, chatId) : { solo: false };
-    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK, soloGroup: group.solo });
+    // A job driving your Chrome or screen could type into WhatsApp Web as you: then a self-chat message from a computer
+    // isn't followed (src/incoming.js, review 2026-11-13). Your phone and Pip's terminal still work.
+    const typer = msg.fromMe ? agentCanType() : null;
+    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK, soloGroup: group.solo, agentTyping: typer !== null });
     if (c.kind === "pip") return;
+    if (c.kind === "untrusted") {
+      const said = String(c.body || msg._data?.caption || (msg.hasMedia ? "a file" : "")).replace(/\s+/g, " ").slice(0, 80);
+      log(`Not followed: a self-chat message from WhatsApp Web/desktop while job #${typer} can use Chrome or the screen.`);
+      tellMe(`🛑 I didn't follow “${said}”: it came from WhatsApp Web or the desktop app while job #${typer} can use your Chrome or screen, so it could have been the job typing as you. If it was you, send it from your phone or type it in Pip's window on the laptop (*/stop ${typer}* stops the job).`).catch((e) => log("Couldn't say so:", e?.message || e));
+      return;
+    }
     if (c.kind === "data") {
       index.add(
         {

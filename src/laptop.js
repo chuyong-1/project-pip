@@ -353,16 +353,23 @@ music. Do not copy the existing game's name, characters, sprites, music or level
 // - permission rules: no reading, editing or shell access to Pip's data (your WhatsApp index, chats, tasks, Gmail
 //   state), its WhatsApp login (.wwebjs_auth) or .env. Tested: Read, Bash and PowerShell attempts are refused.
 const claudePath = (p) => "//" + p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_, d) => d.toLowerCase());
-const SEALED = ["data", ".wwebjs_auth", ".env"].map((p) => claudePath(path.join(OWN_FOLDER, p)));
-export const JOB_SETTINGS = JSON.stringify({
-  permissions: {
-    deny: [
-      ...SEALED.flatMap((p) => [`Read(${p}${p.endsWith(".env") ? "" : "/**"})`, `Edit(${p}${p.endsWith(".env") ? "" : "/**"})`]),
-      "Bash(*my personal*data*)", "Bash(*my personal/data*)", "Bash(*wwebjs_auth*)", "Bash(*my personal*.env*)",
-      "PowerShell(*my personal*data*)", "PowerShell(*wwebjs_auth*)", "PowerShell(*my personal*.env*)",
-    ],
-  },
-});
+// Review 2026-11-13: these rules only match text, so every Claude job also runs src/job-guard.mjs before each file or
+// shell step (paths resolved, any spelling, wildcards, recursive searches, scripts it runs or writes). They now cover
+// what Codex's seal covers too: backups/ (daily copies of Pip's data), ~/.ssh, ~/.claude, ~/.codex, ~/.gemini, and
+// no changes to Pip's own folder (before, a plain Claude job could edit Pip's code) or to start-up places.
+const SEALED = ["data", "backups", ".wwebjs_auth", ".wwebjs_cache", ".env"].map((p) => claudePath(path.join(OWN_FOLDER, p)));
+const LOGINS = [".ssh", ".claude", ".codex", ".gemini"].map((p) => claudePath(path.join(HOME, p)));
+const NO_WRITE = [OWN_FOLDER, path.join(HOME, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu"), path.join(HOME, "Documents", "WindowsPowerShell"), path.join(HOME, "Documents", "PowerShell")].map(claudePath);
+const GUARD = path.join(OWN_FOLDER, "src", "job-guard.mjs");
+const guardHook = (mode) => ({ PreToolUse: [{ matcher: "Read|Edit|MultiEdit|Write|NotebookEdit|NotebookRead|Glob|Grep|LS|Bash|PowerShell", hooks: [{ type: "command", command: `node "${GUARD}" ${mode}` }] }] });
+const jobDeny = (dev) => [
+  ...SEALED.flatMap((p) => [`Read(${p}${p.endsWith(".env") ? "" : "/**"})`, `Edit(${p}${p.endsWith(".env") ? "" : "/**"})`]),
+  ...LOGINS.flatMap((p) => [`Read(${p}/**)`, `Edit(${p}/**)`]),
+  ...[...NO_WRITE, ...(dev ? [] : [claudePath(path.join(HOME, ".pip-dev"))])].map((p) => `Edit(${p}/**)`), // Edit rules cover every file-writing tool
+  "Bash(*my personal*data*)", "Bash(*my personal/data*)", "Bash(*wwebjs_auth*)", "Bash(*my personal*.env*)",
+  "PowerShell(*my personal*data*)", "PowerShell(*wwebjs_auth*)", "PowerShell(*my personal*.env*)",
+];
+export const JOB_SETTINGS = JSON.stringify({ permissions: { deny: jobDeny(false) }, hooks: guardHook("job") });
 
 // Claude Code's steps → live progress: files it writes, commands it runs, its to-do list.
 function claudeStep(block, onEvent) {
@@ -549,7 +556,7 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
     if (!usable.length) throw new Error(`none of ${order.map((e) => ENGINE_LABEL[e]).join(", ")} is set up on the laptop`);
     const back = Math.min(...usable.map((e) => outUntil(e) || Date.now()));
     if (!wait || back > giveUpAt) throw new Error(`${usable.map((e) => ENGINE_LABEL[e]).join(", ")} ${usable.length === 1 ? "is" : "are all"} out of usage${wait ? " for more than 12 hours" : ""}`);
-    onWait(back);
+    onWait(back, usable);
     await pause(() => usable.some((e) => !outUntil(e)), opts.job);
   }
 }
@@ -561,7 +568,9 @@ export function claudeOrCodex(opts, { onSwitch = () => {}, run = claudeRun, code
 
 // What a job tells you when another agent takes over, or when all of them are out and it waits.
 export const switchText = (job, from, to) => `🔁 Job #${job.id}: ${ENGINE_LABEL[from]} ${outUntil(from) ? "is out of usage right now" : "isn't available"}, so ${ENGINE_LABEL[to]} is carrying on with it.`;
-export const waitText = (job, until) => `⏸️ Job #${job.id}: Claude, Codex and Gemini are all out of usage. I'll carry on by myself at about ${new Date(until).toTimeString().slice(0, 5)}, when the first one is back (the laptop stays awake). */stop ${job.id}* cancels it.`;
+export const waitText = (job, until, engines = null) => `⏸️ Job #${job.id}: ${engines?.length === 1 ? `${ENGINE_LABEL[engines[0]]} is out of usage${engines[0] === "codex" ? " (this job works in your home folder, where only Codex's sandbox keeps Pip's data sealed, so it waits for Codex)" : ""}.` : "Claude, Codex and Gemini are all out of usage."} I'll carry on by myself at about ${new Date(until).toTimeString().slice(0, 5)}, when the first one is back (the laptop stays awake). */stop ${job.id}* cancels it.`;
+// A plain job (from your home folder): Codex-first ones wait for Codex, never stand-ins (owner's choice, 2026-11-13).
+export const homeOrder = (model) => (isCodex(model) ? ["codex"] : orderFor(model));
 // The usual order for a job whose first choice is this model.
 export const orderFor = (model) => ({ claude: ["claude", "codex", "gemini"], codex: ["codex", "claude", "gemini"], gemini: ["gemini", "claude", "codex"] })[engineOf(model)];
 
@@ -734,11 +743,30 @@ async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd }) {
 // so you and Pip are unaffected). It can change files only inside your home folder, never Pip's own folder, and never
 // read your SSH keys or Claude sign-in. No connectors or browser plugins, no approvals (it can't escalate).
 const fwd = (p) => p.replace(/\\/g, "/");
-const CODEX_FS = {
-  [fwd(OWN_FOLDER)]: "read",
-  ...Object.fromEntries(["data", ".wwebjs_auth", ".env"].map((p) => [fwd(path.join(OWN_FOLDER, p)), "deny"])),
-  ...Object.fromEntries([".ssh", ".claude"].map((p) => [fwd(path.join(HOME, p)), "deny"])),
-};
+// Review 2026-11-13: a plain job's workspace is your whole home folder, so it could also write things that run later
+// as you (the Startup folder, PowerShell profiles), Codex's own settings (which decide what plugins a job gets), the
+// self-fix copies Pip later ships (~/.pip-dev) and Gemini's settings. Those are read-only now, and backups/ (copies of
+// Pip's data) and the WhatsApp cache are sealed like data/. Windows applies this by making the folder if it's missing
+// (that's how an empty ".env" folder appeared on 2026-11-09), so optional ones are only listed when they exist.
+const exists = (p) => fs.existsSync(p);
+export function codexFs(cwd = HOME) {
+  const insideOf = (dir) => path.resolve(cwd).toLowerCase().startsWith(path.resolve(dir).toLowerCase());
+  const docs = [path.join(HOME, "Documents"), path.join(HOME, "OneDrive", "Documents")].filter(exists);
+  const deny = [
+    ...["data", "backups", ".wwebjs_auth", ".wwebjs_cache"].map((p) => path.join(OWN_FOLDER, p)),
+    ...[path.join(OWN_FOLDER, ".env")].filter(exists),
+    path.join(HOME, ".ssh"), path.join(HOME, ".claude"),
+  ];
+  const read = [
+    OWN_FOLDER,
+    path.join(HOME, ".codex"),
+    path.join(HOME, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu"),
+    ...docs.flatMap((d) => [path.join(d, "WindowsPowerShell"), path.join(d, "PowerShell")]),
+    ...[path.join(HOME, ".gemini")].filter(exists),
+    ...(insideOf(path.join(HOME, ".pip-dev")) ? [] : [path.join(HOME, ".pip-dev")]),
+  ];
+  return { ...Object.fromEntries(read.map((p) => [fwd(p), "read"])), ...Object.fromEntries(deny.map((p) => [fwd(p), "deny"])) };
+}
 const tomlTable = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(", ")}}`;
 
 // Codex app plugins (browser, computer use, documents…) are switched OFF for every job, so a job can't reach anything
@@ -746,10 +774,37 @@ const tomlTable = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify
 // (owner's request, 2026-11-09: "give access to chrome and use only my primary account"). It works through the
 // ChatGPT extension, which is installed only in your Mc Argon Chrome profile, so no other profile can be reached.
 export const CHROME_PLUGIN = "chrome@openai-bundled";
+// Every plugin named in Codex's config.toml, in any TOML spelling (review 2026-11-13: only [plugins."x"] headers were
+// read, so a plugin written as [plugins.x], plugins."x".enabled = … or inside a [plugins] table stayed on).
+const TOML_KEY = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_@.-]+?))\s*(?:\.|=|$)/;
+const keyOf = (s) => {
+  const m = String(s).trim().match(TOML_KEY);
+  return m ? m[1] || m[2] || m[3] : null;
+};
+export function pluginNames(cfg) {
+  const names = new Set();
+  let table = null;
+  for (const raw of String(cfg || "").split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "").trim();
+    let m;
+    if ((m = line.match(/^\[\[?\s*(.+?)\s*\]\]?$/))) {
+      table = m[1];
+      if ((m = table.match(/^plugins\s*\.\s*(.+)$/))) names.add(keyOf(m[1]));
+      continue;
+    }
+    if ((m = line.match(/^plugins\s*\.\s*(.+)$/))) names.add(keyOf(m[1]));
+    else if (table === "plugins" && line && !line.startsWith("#")) names.add(keyOf(line));
+    else if (table === null && (m = line.match(/^plugins\s*=\s*\{(.*)\}$/))) {
+      for (const k of m[1].matchAll(/(?:^|,)\s*(?:"([^"]+)"|([A-Za-z0-9_@.-]+))\s*=/g)) names.add(k[1] || k[2]);
+    }
+  }
+  names.delete(null);
+  return [...names];
+}
 export function codexPlugins() {
   try {
     const cfg = fs.readFileSync(path.join(HOME, ".codex", "config.toml"), "utf8");
-    return [...new Set([...cfg.matchAll(/^\[plugins\."([^"]+)"\]/gm)].map((m) => m[1]).concat(CHROME_PLUGIN))];
+    return [...new Set(pluginNames(cfg).concat(CHROME_PLUGIN))];
   } catch {
     return [CHROME_PLUGIN];
   }
@@ -770,10 +825,10 @@ const pluginArgs = (chrome, screen = false) => [
   ...codexPlugins().flatMap((p) => ["-c", `plugins.${JSON.stringify(p)}.enabled=${(chrome && p === CHROME_PLUGIN) || (screen && SCREEN_PLUGINS.includes(p))}`]),
 ];
 
-export const codexSealArgs = (readOnly, { chrome = false, screen = false } = {}) => [
+export const codexSealArgs = (readOnly, { chrome = false, screen = false, cwd = HOME } = {}) => [
   ...pluginArgs(chrome, screen),
   "-c", `permissions.pipjob.extends="${readOnly ? ":read-only" : ":workspace"}"`,
-  "-c", `permissions.pipjob.filesystem=${tomlTable(CODEX_FS)}`,
+  "-c", `permissions.pipjob.filesystem=${tomlTable(codexFs(cwd))}`,
   "-c", `default_permissions="pipjob"`,
   "-c", `approval_policy="never"`,
   "-c", `model_reasoning_effort="medium"`,
@@ -793,7 +848,7 @@ function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME
   if (!exe) throw new Error("Codex isn't installed");
   // "fork" has no folder option of its own: the folder (-C) goes before it, on "exec".
   const args = ["exec", "-C", cwd, ...(resume ? ["fork"] : []), "--json", "--skip-git-repo-check", ...(persist ? [] : ["--ephemeral"]),
-    "-m", CODEX_MODELS[model], ...codexSealArgs(readOnly, { chrome: job?.chrome, screen: job?.screen }), ...(resume ? [resume] : []), "-"];
+    "-m", CODEX_MODELS[model], ...codexSealArgs(readOnly, { chrome: job?.chrome, screen: job?.screen, cwd }), ...(resume ? [resume] : []), "-"];
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
@@ -891,7 +946,7 @@ function codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = H
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
   const allowed = Array.isArray(job?.screen) ? job.screen : [];
-  const args = ["app-server", ...codexSealArgs(readOnly, { chrome: job?.chrome, screen: true })];
+  const args = ["app-server", ...codexSealArgs(readOnly, { chrome: job?.chrome, screen: true, cwd })];
   return new Promise((resolve, reject) => {
     const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     if (job) job.children.add(child);
@@ -1166,9 +1221,9 @@ const billFor = (b) => (b.engine === "claude" ? `cost ≈ ${money(b.cost)}` : b.
 const whoFor = (b, model) => (b.switched ? `${ENGINE_LABEL[b.engine]}, standing in for ${modelLabel(model)}` : modelLabel(model));
 const agentHooks = (job, onUpdate) => ({
   onSwitch: (from, to) => onUpdate(switchText(job, from, to)),
-  onWait: (until) => {
-    job.state = `waiting for Claude, Codex or Gemini until ${new Date(until).toTimeString().slice(0, 5)}`;
-    onUpdate(waitText(job, until));
+  onWait: (until, engines = null) => {
+    job.state = `waiting for ${engines?.length === 1 ? ENGINE_LABEL[engines[0]] : "Claude, Codex or Gemini"} until ${new Date(until).toTimeString().slice(0, 5)}`;
+    onUpdate(waitText(job, until, engines));
   },
 });
 
@@ -1177,15 +1232,17 @@ const agentHooks = (job, onUpdate) => ({
 // code and never in Pip's own folder: Claude Code's permission rules block editing that folder and any shell command
 // that names it, and Codex can only write inside its workspace (the copy). Pip's data, WhatsApp login and .env stay
 // sealed like for every job. Pip commits the work and runs the checks itself; it goes live once they pass.
+// Self-fixes: the job rules (their own copy in ~/.pip-dev is theirs to change) and the guard in "dev" mode.
 const DEV_SETTINGS = JSON.stringify({
   permissions: {
     deny: [
-      ...JSON.parse(JOB_SETTINGS).permissions.deny,
-      `Edit(${claudePath(OWN_FOLDER)}/**)`, `Write(${claudePath(OWN_FOLDER)}/**)`,
+      ...jobDeny(true),
+      `Edit(${claudePath(OWN_FOLDER)}/**)`,
       "Bash(*my personal*)", "PowerShell(*my personal*)",
       "Bash(git push*)", "Bash(*restart.flag*)", "PowerShell(*restart.flag*)",
     ],
   },
+  hooks: guardHook("dev"),
 });
 export const devSettings = () => DEV_SETTINGS;
 
@@ -1482,9 +1539,10 @@ export async function runJob(job, onUpdate = () => {}) {
   // folder, so plain jobs go between Claude and Codex.
   let toldSwitch = false;
   const hooks = agentHooks(job, onUpdate);
-  // Your Chrome and your screen only work through Codex: such a job waits for Codex instead of moving to an agent that
-  // would quietly do it without them (2026-11-13).
-  const order = (model) => (job.chrome || job.screen) && isCodex(model) ? ["codex"] : orderFor(model);
+  // A plain job works from your home folder. When it started on Codex, it waits for Codex instead of moving to Claude:
+  // only Codex's sandbox really seals Pip's data there (owner's choice on 2026-11-13: "Wait for Codex"). Its Chrome and
+  // your screen only work through Codex anyway. Project jobs and self-fixes still switch.
+  const order = homeOrder;
   const runModel = (model, opts) => runAgents({ ...opts, model, onEvent }, { order: order(model), ...hooks, onSwitch: (f, t) => ((toldSwitch = true), hooks.onSwitch(f, t)) });
   const blocker = isCodex(builder) ? "its sandbox blocks" : "Claude Code blocks";
   const OPEN_HOW = isCodex(builder)
