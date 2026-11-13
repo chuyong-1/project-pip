@@ -1,7 +1,7 @@
 ---
 name: laptop
 description: The user's own Windows laptop — find or send files on it, screenshots, status, lock/shutdown, opening apps or websites, and background Claude Code jobs that build, run, organise or fix things.
-triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|websites|browser|chrome|google|googling|online|internet|web|look up|search online|search the web|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|banao|kholo|chalao|band karo|hatao)\b
+triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|websites|browser|chrome|google|googling|online|internet|web|look up|search online|search the web|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|run|file|files|program|terminal|mouse|keyboard|visit|url|link|site|claude|chatgpt|codex|banao|kholo|chalao|band karo|hatao)\b|\b[a-z0-9-]+\.(?:com|ai|org|io|net|dev|app)\b
 fields: laptop
 data: laptop_jobs
 ---

@@ -402,6 +402,15 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   "Remember more", up from 6000), older conversation is summarised
   into `data/summary.md`. Only new information is appended; the file is never rewritten, so Pip keeps learning.
   The summary keeps only what the owner said about their life, never the contents of chats, emails, files or job results.
+- **Leaner and never in the way (owner's request on 2026-11-14: "improve it on terms of context management and making
+  it smart and efficient"; measured from `data/traces.jsonl`):** older conversation is also summarised once 8
+  exchanges have dropped out of the prompt (only those; before, they sat unread because a normal prompt stays under
+  80%), and the summary runs in the background after the answer, taking out exactly the exchanges it summarised
+  (`compactPlan` / `compactInBackground` in `src/brain.js`, `dropExchanges` in the store). A forwarded message never
+  reaches the summariser (`forSummary`): it can't become a note or a graph link (rule 2). In the prompt, the newest 6
+  exchanges keep Pip's answer and older ones only its start (`conversationFor`); notes that were only true that day
+  ("draft #2 was unsent", "Pip cannot…") are left out, the file untouched (`lastingNotes`); the 3 newest laptop jobs
+  carry their result. Tested in `test/context.test.js`.
 - **What goes in each prompt (owner's request on 2026-11-12: "find ways to manage context … and implement it"):** the
   recent conversation is the last 16 exchanges but only as many as fit in ~35% of the budget, newest first
   (`recentFor`); the learned notes are the ones sharing words with the message first, then the newest (`pickNotes`), not

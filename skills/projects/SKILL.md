@@ -1,7 +1,7 @@
 ---
 name: projects
 description: The user's coding projects in Claude Code and Codex on the laptop — where a project stands, carrying one on from where its session left off, and starting a new project (folder, git, GitHub repo).
-triggers: \b(?:projects?|repo|repos|repository|github|codebase|code ?base|claude code|codex (?:chats?|sessions?|projects?)|status of|where (?:is|are|am|did)\b.{0,30}\b(?:at|up to|left off)|carry on|pick up where|continue (?:with|on|working)|left off|new project|start (?:a |the )?project|kahan tak|(?:bug|feature|fix|code)\b.{0,40}\bpip|pip\b.{0,40}\b(?:bug|feature|code)|(?:fix|improve|upgrade) yourself|your (?:own )?code)\b
+triggers: \b(?:projects?|repo|repos|repository|github|codebase|code ?base|claude code|codex (?:chats?|sessions?|projects?)|status of|where (?:is|are|am|did)\b.{0,30}\b(?:at|up to|left off)|carry on|pick up where|continue (?:with|on|working)|left off|new project|start (?:a |the )?project|kahan tak|(?:bug|feature|fix|code)\b.{0,40}\bpip|pip\b.{0,40}\b(?:bug|feature|code)|(?:fix|improve|upgrade) yourself|your (?:own )?code|(?:add|want|need|build|make)\b.{0,20}\bfeature|new feature|fix (?:a |the |this |that )?bug|dev tab|on dev|self-?fix(?:es)?)\b
 fields: project
 data: your_projects
 ---

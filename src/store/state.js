@@ -43,6 +43,22 @@ export function trimHistory(keep) {
   state.history = keep > 0 ? state.history.slice(-keep) : [];
   saveState(state);
 }
+
+// Takes exactly these exchanges out of the conversation (the ones just summarised into summary.md), wherever they
+// are now: the conversation you're in, or a topic put aside while the summary was being written. Exchanges that
+// arrived meanwhile stay. → how many were removed
+export function dropExchanges(list) {
+  const key = (h) => `${h.ts}|${h.at}|${h.you}`;
+  const gone = new Set((list || []).map(key));
+  if (!gone.size) return 0;
+  const state = loadState();
+  let n = 0;
+  const keep = (history) => (history || []).filter((h) => !(gone.has(key(h)) && ++n));
+  state.history = keep(state.history);
+  for (const t of Object.values(state.topics || {})) t.history = keep(t.history);
+  if (n) saveState(state);
+  return n;
+}
 // Reminders and summaries shown in the dashboard.
 // ---- laptop job history: so Pip knows what its jobs already did ("run it", "open the folder") ----
 
