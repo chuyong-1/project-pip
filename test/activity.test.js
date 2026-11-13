@@ -157,4 +157,22 @@ store.recordJob({ id: 14, task: "make a game", state: "done", result: "Made it."
 assert.equal(needsBrowser(), null, "the newest job didn't need a browser");
 assert.ok(NEEDS_BROWSER.test("no internet") && !NEEDS_BROWSER.test("Made it."));
 
+// 9. Screen control for a job (owner's choice, 2026-11-13: "Full control, when I ask"): only from your own words
+// naming a desktop app or the screen, never for WhatsApp or payments; the seal opens computer use only then.
+const { wantsScreen } = await import("../src/brain.js");
+for (const t of ["open the claude desktop app and check the scheduled tab", "go to the desktop claude and make a scheduled task for 9am", "use my mouse to close the popup", "open spotify app and play my liked songs"]) assert.ok(wantsScreen(t), `screen: ${t}`);
+for (const t of ["open whatsapp desktop app and send hi to ling", "open the claude app and pay for max", "use my mouse to open my banking app", "make a tic tac toe game", "open claude.ai and check usage", "take a screenshot"]) assert.ok(!wantsScreen(t), `no screen: ${t}`);
+const lp = await import("../src/laptop.js");
+const plain = lp.codexSealArgs(false).join(" ");
+const screenArgs = lp.codexSealArgs(false, { screen: true }).join(" ");
+assert.match(plain, /--disable computer_use/);
+assert.match(plain, /mcp_servers\.cua_repl=\{command="cmd\.exe", enabled=false\}/);
+assert.match(plain, /mcp_servers\.node_repl=\{command="cmd\.exe", enabled=false\}/, "a plain job has no JavaScript tool");
+assert.doesNotMatch(screenArgs, /--disable computer_use/);
+assert.match(screenArgs, /--enable computer_use/);
+assert.doesNotMatch(screenArgs, /mcp_servers\.node_repl=\{command="cmd\.exe", enabled=false\}/);
+assert.match(screenArgs, /permissions\.pipjob\.filesystem=/, "the file seal stays");
+assert.match(screenArgs, /web_search="disabled"/, "still no web search");
+assert.doesNotMatch(screenArgs, /danger-full-access|dangerously/);
+
 console.log("All activity tests passed.");

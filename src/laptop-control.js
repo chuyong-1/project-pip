@@ -37,13 +37,13 @@ __setWatchDeps({
 
 export const SAFE_LAPTOP = new Set(["find_file", "search_text", "send_file", "screenshot", "status", "lock", "cancel_shutdown"]);
 
-export function describeLaptop(action, target, { planner, builder, chrome, project, updateEvery, dev: d } = {}) {
+export function describeLaptop(action, target, { planner, builder, chrome, screen, project, updateEvery, dev: d } = {}) {
   const upd = updateEvery ?? project?.updateEvery;
   const updates = upd ? `, updates every ${upd} min` : "";
   if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; it goes live by itself once my checks pass)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
-  const web = chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : "";
+  const web = `${chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : ""}${screen && laptop.isCodex(m.builder) ? ", using your mouse and keyboard (screen control)" : ""}`;
   const models = m.planner ? ` (plan: ${laptop.modelLabel(m.planner)} → build: ${laptop.modelLabel(m.builder)}${web})` : ` (${laptop.modelLabel(m.builder)}${web})`;
   return {
     shutdown: "Shut down the laptop (in 60 s)",
@@ -132,16 +132,16 @@ export function announce(text, label) {
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
 // chain: how many times in a row this job carried on with an answer from memory (src/decisions.js), so it can't loop.
-export function startJob(task, { planner = null, builder = null, chrome = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0 } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0 } = {}) {
   if (jobs.size >= MAX_JOBS) {
-    queue.push({ task, opts: { planner, builder, chrome, project, screenshot, study, updateEvery, dev: d, chain } });
+    queue.push({ task, opts: { planner, builder, chrome, screen, project, screenshot, study, updateEvery, dev: d, chain } });
     log(`Job queued (${queue.length} waiting): ${String(task).slice(0, 120)}`);
     jobsChanged();
     return `⏳ ${jobs.size} jobs are already working (the most at once), so this one is *#${queue.length} in line*. It starts by itself as soon as one finishes, and I'll tell you. */jobs* shows the line.`;
   }
   // Project jobs and self-fixes bring their model already chosen; other jobs pick theirs here.
   const m = project ? { planner: null, builder } : d ? { planner: null, builder: d.model } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screen: Boolean(screen) && laptop.isCodex(m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -169,7 +169,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
         // Waiting for you: keep everything needed to carry on ("#N your answer"). A project job carries on in its own
         // folder and session (before, the answer started a plain job in your home folder, lost from the project).
         store.recordJob({ id: job.id, task: task.slice(0, 300), state: "waiting for your answer", question: job.question, result: jobSummary(result),
-          resume: { task: (job.project ? job.project.instruction || task : task).slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome, chain: job.chain || 0, where,
+          resume: { task: (job.project ? job.project.instruction || task : task).slice(0, 4000), done: jobSummary(result), planner: job.planner, builder: job.builder, chrome: job.chrome, screen: job.screen, chain: job.chain || 0, where,
             ...(job.project ? { project: { ...job.project, mode: "continue", sessionId: job.session || job.project.sessionId, size: 0 } } : {}),
             ...(job.dev ? { dev: job.dev.id } : {}) } });
       } else {
@@ -252,7 +252,7 @@ export function continueJob(id, answer, { auto = false } = {}) {
   if (r.dev) return continueDev(r.dev, answer, { auto, chain });
   const task = continuationTask(waiting, answer);
   if (r.project) return startJob(`Carry on with ${r.project.name}: ${String(answer).slice(0, 200)}`, { builder: r.builder, project: { ...r.project, instruction: task }, chain });
-  return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome, chain });
+  return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome, screen: r.screen, chain });
 }
 
 // ---- Pip working on its own code (self-fixes; src/dev.js, CLAUDE.md 2e) ----
@@ -502,7 +502,7 @@ async function studyFor(asked) {
   return { ...r, study: { ...r.study, copy } };
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, project = null, screenshot = false, updateEvery = null, dev: d = null } = {}) {
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, updateEvery = null, dev: d = null } = {}) {
   let study = null;
   let studyLabel = null;
   if (action === "task" && isStudyRequest(target)) {
@@ -511,7 +511,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     study = r.study;
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
-  const opts = { planner, builder, chrome, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}) };
+  const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}) };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -523,7 +523,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
   const prev = store.pendingOfType("confirm_laptop");
-  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, project, screenshot, study, updateEvery, label, ...(d ? { dev: d } : {}) }];
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, screen, project, screenshot, study, updateEvery, label, ...(d ? { dev: d } : {}) }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   const prompt = items.length > 1
     ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`

@@ -79,8 +79,10 @@ assert.equal(skipsQueue("1h"), false, "used up: back to normal");
 assert.equal(await command("1h"), null);
 
 // 7. A reminder sent late from the outbox starts its hour when you actually get it.
-const [late] = store.addTasks([{ title: "Submit form", remind_at: "2026-11-10 07:00" }]);
-store.addOutbox("reminder", "⏰ Reminder: Submit form", store.parseLocal("2026-11-10 07:00").getTime(), { taskIds: [late.id] });
+// (2 hours ago, not a fixed date: the outbox drops anything over 3 days old, so a fixed date broke this on 2026-11-13.)
+const lateAt = store.formatLocal(new Date(Date.now() - 2 * 3_600_000));
+const [late] = store.addTasks([{ title: "Submit form", remind_at: lateAt }]);
+store.addOutbox("reminder", "⏰ Reminder: Submit form", store.parseLocal(lateAt).getTime(), { taskIds: [late.id] });
 const back = Date.now();
 await flushOutbox(async () => true, back);
 assert.deepEqual(store.loadState().lastReminder.ids, [late.id]);

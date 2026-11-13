@@ -344,6 +344,13 @@ export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on
 // Real miss, 2026-11-13: "go to claude and go the scheduled what do you see there" had none of the web words, so job
 // #13 ran without Chrome and couldn't reach claude.ai. Web addresses, "website/url" and "go to/open <known site>" count.
 
+// Screen control for a job (owner's choice on 2026-11-13: "the desktop claude, give codex the access to it", then
+// "Full control, when I ask"): only when YOUR message names a desktop app or the screen, decided by code like Chrome.
+// Never for anything about WhatsApp, payments or banking (those stay out of reach whatever the words).
+export const WANTS_SCREEN = /\b(?:(?:claude|chatgpt|codex|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|settings|calculator|notepad|paint|photos)\s+(?:desktop\s+)?app|desktop\s+(?:claude|app|version)|claude\s+desktop|the\s+app\s+on\s+my\s+(?:laptop|pc|computer)|(?:on|from)\s+my\s+screen|use\s+(?:my\s+)?(?:mouse|screen|keyboard)|screen\s+control|control\s+(?:my\s+)?(?:screen|laptop|pc))\b/i;
+const SCREEN_NEVER = /\b(?:whats\s?app|wa\s+web|bank(?:ing)?|upi|paytm|phonepe|gpay|google\s+pay|card\s+details|payment|pay\s+(?:for|the|my)|checkout|password\s+manager|bitwarden|1password)\b/i;
+export const wantsScreen = (text) => WANTS_SCREEN.test(String(text || "")) && !SCREEN_NEVER.test(String(text || ""));
+
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
 const NEEDS_TARGET = new Set(["open", "task", "find_file", "send_file", "search_text"]);
@@ -402,8 +409,9 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
     // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
     const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
+    const screen = job.action === "task" && wantsScreen(lastUserText); // mouse and keyboard: your words only
     const screenshot = shotAfter && job.action === "task";
-    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screenshot ? { screenshot } : {}), ...(updateEvery && job.action === "task" ? { updateEvery } : {}) }));
+    extras.push(await actions.laptop(job.action, job.target, { planner: named(job.planner), builder: named(job.builder), chrome, ...(screen ? { screen } : {}), ...(screenshot ? { screenshot } : {}), ...(updateEvery && job.action === "task" ? { updateEvery } : {}) }));
     if (screenshot) extras.push("📸 I'll send you a screenshot when it's done.");
   }
   if (plan.mail_question && actions.mail) extras.push(await actions.mail(plan.mail_question));

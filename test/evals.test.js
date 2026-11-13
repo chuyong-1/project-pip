@@ -183,6 +183,12 @@ const cases = [
     check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome) || `laptop: ${JSON.stringify(did.laptop)}`,
   },
   {
+    // Owner's choice, 2026-11-13: "Full control, when I ask". A desktop app named in the owner's words → screen control.
+    name: "'open the claude desktop app and check the scheduled tab' is a job with screen control",
+    text: "open the claude desktop app and check the scheduled tab, tell me what's there",
+    check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.screen) || `laptop: ${JSON.stringify(did.laptop)}`,
+  },
+  {
     name: "'use chrome to look up X' is a Chrome search job",
     text: "use chrome to look up the gate 2027 exam dates and tell me",
     check: ({ did }) => did.laptop.some((l) => l.action === "task" && l.chrome && /gate/i.test(l.target)) || `laptop: ${JSON.stringify(did.laptop)}`,
