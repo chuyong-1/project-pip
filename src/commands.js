@@ -73,11 +73,11 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
       if (confirmSend) {
         status.thinking = false;
         core.emit("thinking", false);
-        return (await confirmSend(d)) ? (await sendDraftNow(id)).text : `Okay, draft #${id} was not sent.`;
+        return (await confirmSend(d)) ? (await sendDraftNow(id, { shown: d.text })).text : `Okay, draft #${id} was not sent.`;
       }
       const prompt = `📤 Send draft #${id} to *${d.toName}*?\n“${d.text}”\nReply *yes* to send it, or *no*.`;
       // Each draft gets its own yes: a second one in the same answer waits its turn instead of replacing the first.
-      const now = store.askPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id, prompt });
+      const now = store.askPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id, text: d.text, prompt });
       return now ? prompt : `📝 Draft #${id} to *${d.toName}* is ready too. I'll ask about it after you answer the question above.`;
     };
     const laptopJob = (action, target, models = {}) => laptopAction(action, target, { confirmSend, ...models });

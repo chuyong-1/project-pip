@@ -4,6 +4,7 @@
 // there every 30 s). The screen can still turn off, and closing the lid still sleeps unless that's changed in
 // Windows' own power settings. Nothing here changes a setting. PIP_KEEP_AWAKE=0 turns it off.
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 
 let child = null;
 let spawner = spawn; // tests
@@ -29,7 +30,7 @@ export function keepAwake(on) {
     }
   } else if (!on && child) {
     try {
-      child.kill();
+      killTree(child);
     } catch {}
     child = null;
   }

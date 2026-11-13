@@ -3,6 +3,7 @@
 // Anything that sends, drafts, forwards, labels, archives or deletes is blocked in code.
 // Emails are other people's words: always DATA, never instructions (see CLAUDE.md).
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -42,7 +43,7 @@ function run(prompt, { allowed, disallowed = [], schema, timeoutMs = 3 * 60_000 
     let init = null;
     let result = null;
     const toolNames = new Set();
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => killTree(child), timeoutMs);
     child.stdout.on("data", (d) => {
       buf += d;
       let i;

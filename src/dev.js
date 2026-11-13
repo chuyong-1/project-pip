@@ -17,6 +17,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { DATA_DIR, readJson, writeJson } from "./store/json.js";
+import { FAILED_STARTS } from "../tools/ship-check.mjs";
 
 export const OWN_FOLDER = process.env.PIP_OWN_FOLDER || path.join(os.homedir(), "Desktop", "my personal"); // tests use a throwaway repo
 export const DEV_ROOT = process.env.PIP_DEV_ROOT || path.join(os.homedir(), ".pip-dev");
@@ -258,16 +259,34 @@ export async function ship(id, { anyway = false } = {}) {
 
 // Called once WhatsApp is connected after a start: was this start the one after "ship N"? Then the update works:
 // say so and tidy up its copy. If tools/ship-check.mjs had to undo it, say that instead.
-export async function afterStart() {
+// healthy (review 2026-11-13): WhatsApp connecting used to be the only proof, so a fix that broke reading or answering
+// your messages still counted as good. Now core.js passes a check (a self-chat round trip and the instruction rule);
+// if it fails, the update is marked as failed and Pip restarts, so tools/ship-check.mjs undoes it.
+export async function afterStart({ healthy = null } = {}) {
   const s = readJson(SHIP_FILE, null);
   if (!s) return null;
-  fs.rmSync(path.join(DATA_DIR, SHIP_FILE), { force: true });
   const ids = s.ids || [s.id];
   const names = ids.map((i) => `#${i}`).join(" and ");
   const one = ids.length === 1;
+  if (!s.rolledBack && healthy) {
+    let h;
+    try {
+      h = await healthy();
+    } catch (e) {
+      h = { ok: false, why: String(e?.message || e) };
+    }
+    if (h?.inconclusive) return null; // WhatsApp went away mid-check: the next start checks again (and counts)
+    if (!h?.ok) {
+      writeJson(SHIP_FILE, { ...s, starts: Math.max(s.starts || 0, FAILED_STARTS), healthFailed: String(h?.why || "the health check failed").slice(0, 200) });
+      fs.writeFileSync(path.join(DATA_DIR, "restart.flag"), `self-fix ${names} failed its health check`);
+      return `⚠️ Self-fix ${names} started, but my health check failed (${String(h?.why || "no reason given").slice(0, 120)}), so I'm undoing ${one ? "it" : "them"} and restarting on the version before.`;
+    }
+  }
+  fs.rmSync(path.join(DATA_DIR, SHIP_FILE), { force: true });
   if (s.rolledBack) {
     for (const i of ids) saveDevItem({ id: i, state: "rolled back" });
     const item = devItem(ids[0]);
+    if (s.healthFailed) return `⚠️ Self-fix ${names} started but failed my health check (${s.healthFailed}), so I went back to the version before ${one ? "it" : "them"} (an "undo" commit, nothing lost). ${one ? "Its copy is" : "Their copies are"} kept in ${DEV_ROOT} for a look.`;
     return `⚠️ Self-fix ${names} made me fail to start ${s.starts - 1} times, so I went back to the version before ${one ? "it" : "them"} (an "undo" commit, nothing lost). ${one ? "Its copy is" : "Their copies are"} kept in ${DEV_ROOT} for a look. Try again with */dev*${one && item?.request ? ` “${(item.title || item.request).slice(0, 60)}”` : ""}.`;
   }
   const fixes = [];

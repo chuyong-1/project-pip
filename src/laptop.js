@@ -3,6 +3,7 @@
 //  Need the owner's "yes":  runTask (Claude Code with tools), power (shutdown/restart/sleep), open (app/website)
 // See CLAUDE.md. Callers in core.js decide which ones need the yes; this file only does the work.
 import { spawn, spawnSync, execFile } from "child_process";
+import { killTree } from "./kill.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -20,7 +21,7 @@ function run(cmd, args, { timeout = 30_000, input, cwd } = {}) {
     const child = spawn(cmd, args, { windowsHide: true, cwd, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
-    const timer = setTimeout(() => child.kill(), timeout);
+    const timer = setTimeout(() => killTree(child), timeout);
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => {
@@ -409,7 +410,7 @@ function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, onEvent
     let err = "";
     let result = null;
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child);
       reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
     }, timeoutMs);
     child.stdout.on("data", (d) => {

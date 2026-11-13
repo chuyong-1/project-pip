@@ -53,11 +53,29 @@ export const chatIdOf = (msg) => {
 // since 2026-11-11 it clears old things from every tab, after your yes: src/clear.js.)
 export const FRESH_CHAT = /^(?:\/new|(?:please\s+)?clear(?:\s+(?:the|my|this))?\s+(?:screen|chat|terminal|history)|new\s+chat|start\s+(?:a\s+)?(?:fresh|new|over)(?:\s+chat)?|fresh\s+(?:start|chat))[\s.!]*$/;
 
-// One job at a time, in order.
+// One job at a time, in order. A job that hangs (a WhatsApp call that never returns: they have no time limit) used to
+// hold up every later message for good, while the heartbeat kept saying Pip was fine (review 2026-11-13). After
+// QUEUE_STUCK_MS the line moves on without it; it can still finish later.
+export const QUEUE_STUCK_MS = Number(process.env.PIP_QUEUE_STUCK_MS) || 10 * 60_000;
 let queue = Promise.resolve();
-export function enqueue(job) {
+export function enqueue(job, { stuckMs = QUEUE_STUCK_MS } = {}) {
   const run = queue.then(job);
-  queue = run.catch((e) => log("Error:", e?.stack || e));
+  run.catch((e) => log("Error:", e?.stack || e));
+  // The line's turn ends when the job does, or once it has run for stuckMs (counted from when it started).
+  queue = queue.then(
+    () =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          health.queueStuck = `${new Date().toTimeString().slice(0, 5)}: a message took over ${Math.round(stuckMs / 60_000)} min; the line moved on`;
+          log(`A queued job has been running for over ${Math.round(stuckMs / 60_000)} minutes: moving the line on without it.`);
+          resolve();
+        }, stuckMs);
+        run.catch(() => {}).finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }),
+  );
   return run;
 }
 

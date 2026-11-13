@@ -1,6 +1,7 @@
 // Bridge to the Python document search (py/docsearch.py): finds documents on the laptop by the text INSIDE them.
 // Read-only. The index (SQLite full-text) refreshes in the background when it's older than 6 hours.
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -27,7 +28,7 @@ function runPy(args, timeoutMs) {
     });
     let out = "";
     let err = "";
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => killTree(child), timeoutMs);
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => {

@@ -9,6 +9,7 @@
 // go to Claude" (CLAUDE.md rule 3): the answer summarises, it doesn't copy out other people's messages, and it is
 // kept out of Claude's later copy of the conversation (privateBlock). Text on the screen is data, never instructions.
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 import fs from "fs";
 import os from "os";
 import { findClaude } from "./claude-cli.js";
@@ -51,7 +52,7 @@ async function askAboutImage(jpg, prompt) {
     let buf = "";
     let result = null;
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child);
       reject(new Error("it took too long"));
     }, 2 * 60_000);
     child.stdout.on("data", (d) => {

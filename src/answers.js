@@ -94,7 +94,7 @@ export async function answerWaiting(text, { confirmSend } = {}) {
   if (waiting?.type === "confirm_send") {
     if (YES_SEND.test(lower)) {
       const promoted = store.nextPending(); // before sending, so the next question is up even if this send fails
-      return withPromoted((await sendDraftNow(waiting.draftId)).text, promoted);
+      return withPromoted((await sendDraftNow(waiting.draftId, { shown: waiting.text ?? null })).text, promoted);
     }
     if (NO_SEND.test(lower)) return thenNext(`Okay, draft #${waiting.draftId} was not sent.`);
   }
@@ -112,13 +112,15 @@ export async function draftCommand(text, { confirmSend } = {}) {
       return `Which one? ${pending.map((d) => `*send #${d.id}* (to ${d.toName}: “${d.text.slice(0, 40)}${d.text.length > 40 ? "…" : ""}”)`).join(" or ")}`;
     }
     const id = pending[0].id;
-    if (confirmSend && !(await confirmSend(store.getDraft(id)))) return `Okay, draft #${id} was not sent.`;
-    return (await sendDraftNow(id)).text;
+    const d = store.getDraft(id);
+    if (confirmSend && !(await confirmSend(d))) return `Okay, draft #${id} was not sent.`;
+    return (await sendDraftNow(id, { shown: confirmSend ? d.text : null })).text;
   }
   if ((m = lower.match(/^\/?send\s+(?:draft\s+)?#?(\d+)$/))) {
     const id = Number(m[1]);
-    if (confirmSend && !(await confirmSend(store.getDraft(id)))) return `Okay, draft #${id} was not sent.`;
-    return (await sendDraftNow(id)).text;
+    const d = store.getDraft(id);
+    if (confirmSend && !(await confirmSend(d))) return `Okay, draft #${id} was not sent.`;
+    return (await sendDraftNow(id, { shown: confirmSend && d ? d.text : null })).text;
   }
   if ((m = lower.match(/^\/?discard\s+(?:draft\s+)?#?(\d+)$/))) {
     const ok = store.finishDraft(Number(m[1]), "discarded");

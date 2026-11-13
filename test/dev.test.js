@@ -220,6 +220,35 @@ assert.match(backBoth, /Self-fix #6 and #7 are live/);
 assert.match(backBoth, /#6: Fixed 6\.\n#7: Fixed 7\./);
 assert.ok(["live"].includes(dev.devItem(6).state) && dev.devItem(7).state === "live");
 
+// 7i. A fix that starts but fails the health check (review 2026-11-13: WhatsApp connecting isn't enough) is undone.
+{
+  const good = git("rev-parse", "HEAD");
+  const d = await dev.prepareWorktree(8);
+  fs.writeFileSync(path.join(d, "fix8.js"), "export const replies = false; // starts, but doesn't answer\n");
+  const w = await dev.commitWork(d, 8, "break answering");
+  dev.saveDevItem({ id: 8, request: "break answering", state: "ready to ship", files: w.files, fix: "Fixed 8." });
+  assert.ok((await dev.ship(8)).ok);
+  runCheck(); // the restart after shipping: start 1
+  fs.rmSync(path.join(process.env.ASSISTANT_DATA_DIR, "restart.flag"), { force: true });
+  assert.equal(await dev.afterStart({ healthy: async () => ({ inconclusive: true }) }), null, "WhatsApp went away mid-check: nothing decided");
+  const bad = await dev.afterStart({ healthy: async () => ({ ok: false, why: "a message to your self-chat didn't come back" }) });
+  assert.match(bad, /failed \(a message to your self-chat didn't come back\), so I'm undoing it/);
+  assert.match(fs.readFileSync(path.join(process.env.ASSISTANT_DATA_DIR, "restart.flag"), "utf8"), /health check/);
+  assert.match(runCheck().stdout, /undone/, "the next start puts the version before it back");
+  assert.ok(!fs.existsSync(path.join(own, "fix8.js")) && git("log", "-1", "--format=%s").startsWith("Revert"));
+  assert.match(await dev.afterStart({ healthy: async () => ({ ok: true }) }), /failed my health check \(a message to your self-chat didn't come back\), so I went back/);
+  assert.equal(dev.devItem(8).state, "rolled back");
+  assert.ok(git("rev-parse", "HEAD") !== good, "an undo commit on top: nothing lost");
+  // A healthy one is live as before.
+  const d9 = await dev.prepareWorktree(9);
+  fs.writeFileSync(path.join(d9, "fix9.js"), "export const ok = true;\n");
+  const w9 = await dev.commitWork(d9, 9, "fine");
+  dev.saveDevItem({ id: 9, request: "fine", state: "ready to ship", files: w9.files, fix: "Fixed 9." });
+  assert.ok((await dev.ship(9)).ok);
+  runCheck();
+  assert.match(await dev.afterStart({ healthy: async () => ({ ok: true }) }), /Self-fix #9 is live/);
+}
+
 // 8. The lessons file in the real repo has a Lessons list the Dev tab can count.
 assert.ok(dev.lessonCount(path.resolve(".")) >= 1);
 

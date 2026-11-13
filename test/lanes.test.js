@@ -90,7 +90,9 @@ assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the Wha
 {
   const L = await import("../src/laptop.js");
   const seal = L.codexSealArgs(false).join(" ");
-  for (const p of ["my personal/data", "my personal/.wwebjs_auth", "my personal/.env", "/.ssh", "/.claude"]) assert.ok(new RegExp(`${p.replace(/[.]/g, "\\.")}"="deny"`).test(seal), `Codex can't read ${p}`);
+  // .env only when it exists: Windows makes a missing one as a folder (it did on 2026-11-09, so .env was ignored).
+  assert.equal(seal.includes('my personal/.env"="deny"'), fs.existsSync(path.join(os.homedir(), "Desktop", "my personal", ".env")));
+  for (const p of ["my personal/data", "my personal/.wwebjs_auth", "/.ssh", "/.claude"]) assert.ok(new RegExp(`${p.replace(/[.]/g, "\\.")}"="deny"`).test(seal), `Codex can't read ${p}`);
   assert.match(seal, /my personal"="read"/, "Codex can't change Pip's own folder");
   // Review 2026-11-13: Pip's backups are sealed too, and a home-folder job can't change things that run later as you,
   // Codex's own settings or the self-fix copies; a self-fix still works in its own copy.

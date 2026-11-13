@@ -234,8 +234,15 @@ export const actions = {
   },
 };
 
-export async function sendDraftNow(id) {
-  const approved = store.approveDraft(id);
+// shown: the draft's text as the owner saw it when they said yes (null: they typed "send #N" themselves).
+export async function sendDraftNow(id, { shown = null } = {}) {
+  const cur = store.getDraft(id);
+  if (shown !== null && cur?.status === "pending" && cur.text !== shown) {
+    return { ok: false, changed: true, text: `⚠️ Draft #${id} changed after I asked you, so I didn't send it. It now says:
+“${cur.text}”
+Say *send #${id}* if this is the one.` };
+  }
+  const approved = store.approveDraft(id, shown);
   if (!approved) return { ok: false, text: `⚠️ Draft #${id} isn't waiting to be sent.` };
   try {
     const msg = await sendApprovedDraft(ctx.wa, approved);

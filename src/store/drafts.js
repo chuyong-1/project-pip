@@ -33,12 +33,16 @@ export function editDraft(id, text) {
 }
 
 // Called only from the owner's own action (dashboard click or "send #N" typed by the owner).
-export function approveDraft(id) {
+// shown: the text the owner was shown when they said yes. If the draft changed since (an edit in a later message),
+// nothing is approved (review 2026-11-13: a "yes" to text A could send text B), and the guard then checks the sent
+// text is still exactly what was approved.
+export function approveDraft(id, shown = undefined) {
   const db = loadDrafts();
   const d = db.drafts.find((x) => x.id === id && x.status === "pending");
   if (!d) return null;
+  if (shown !== undefined && shown !== null && d.text !== shown) return null;
   d.status = "approved";
-  d.approvedText = d.text;
+  d.approvedText = shown ?? d.text;
   saveDrafts(db);
   return d;
 }

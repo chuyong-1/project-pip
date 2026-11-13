@@ -1,6 +1,7 @@
 // Subscription mode: asks Claude through the Claude Code CLI, signed in with your Claude plan. No API key needed.
 // HARD RULE: cheapest model only (Haiku), except one message you ask Pip to think harder about (CLAUDE.md rule 3: Sonnet).
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -61,7 +62,7 @@ function runCli(system, prompt, extraArgs, model = MODEL) {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      killTree(child);
     }, TIMEOUT_MS);
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
@@ -220,7 +221,7 @@ function askWarm(system, prompt, schema) {
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      w.child.kill();
+      killTree(w.child);
       reject(new Error(`Claude didn't answer within ${TIMEOUT_MS / 1000} s`));
     }, TIMEOUT_MS);
     w.onResult = (result) => {

@@ -106,6 +106,10 @@ function claimToday(key, now) {
 }
 
 async function tick() {
+  // A data file that was damaged and set aside (src/store/json.js): you hear about it once.
+  for (const d of store.takeDamaged()) {
+    await notify("warning", `⚠️ My file *${d.file}* was damaged, so I kept it aside as ${d.savedAs}${d.restoredFrom ? ` and put back the backup from ${d.restoredFrom}` : " and started it afresh (no good backup)"}. Anything since then may be missing.`);
+  }
   // Anything that couldn't go out earlier (WhatsApp was reconnecting) goes first, marked late.
   await deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e));
   for (const t of store.takeDueReminders()) {
@@ -171,6 +175,24 @@ async function checkParts() {
   await tellMe(`⚠️ WhatsApp Web changed something, so these may not work until I'm updated: ${r.broken.join(", ")}. Everything else still works.`);
 }
 
+// After a self-fix went live (src/dev.js afterStart, review 2026-11-13): more than "WhatsApp connected". The rule for
+// which messages are instructions still holds, and a message to your self-chat comes back in as one. Not ready
+// (WhatsApp went away mid-check) is "inconclusive": the next start checks again.
+async function shipHealth() {
+  const id = { id: "A".repeat(32), _serialized: "health" };
+  const own = classify({ id, fromMe: true, type: "chat", body: "health check" }, { chatId: ctx.selfChatId, myIds, sentByBot, botMark: BOT_MARK });
+  const other = classify({ id, fromMe: false, type: "chat", body: "health check" }, { chatId: "0@c.us", myIds, sentByBot, botMark: BOT_MARK });
+  if (own.kind !== "instruction" || other.kind !== "data") return { ok: false, why: "my rule for which messages are yours doesn't hold" };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (status.whatsapp !== "ready") return { inconclusive: true };
+    await selfTest();
+    for (let waited = 0; waited < 30_000 && health.selfTest === "running…"; waited += 500) await new Promise((r) => setTimeout(r, 500));
+    if (/^passed/.test(health.selfTest)) return { ok: true };
+  }
+  if (status.whatsapp !== "ready") return { inconclusive: true };
+  return { ok: false, why: `a message to your self-chat didn't come back in as yours (${health.selfTest})` };
+}
+
 // Was Pip off before this start? Then, once WhatsApp is ready, say for how long and list what you typed meanwhile.
 async function tellDowntime(down, startedAt) {
   let missed = [];
@@ -198,6 +220,11 @@ export function start() {
   });
   const down = previousDowntime(startedAt);
   startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
+  // .env was an empty folder from 2026-11-09 to 11-13 (made by Codex's seal for a path that didn't exist), so every
+  // setting in it was silently ignored. Say so if it ever happens again.
+  try {
+    if (fs.statSync(path.join(here, "..", ".env")).isDirectory()) log("⚠️ .env is a folder, not a file, so none of its settings are read. Delete the folder and create .env as a file (see .env.example).");
+  } catch {}
   if (!useApi && !findClaude()) {
     log("Claude Code isn't installed. Run: npm install -g @anthropic-ai/claude-code  then: claude auth login");
   }
@@ -314,7 +341,7 @@ export function start() {
     }
     // First start after "ship N" (a self-fix, src/dev.js): WhatsApp connecting proves the new version works, so say so
     // (or that tools/ship-check.mjs had to undo it) and tidy up its copy.
-    setTimeout(() => afterShip().then((t) => t && tellMe(t, { keep: "job" })).catch((e) => log("Self-fix check after start failed:", e?.message || e)), 3500);
+    setTimeout(() => afterShip({ healthy: shipHealth }).then((t) => t && tellMe(t, { keep: "job" })).catch((e) => log("Self-fix check after start failed:", e?.message || e)), 3500);
     if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
     setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);
     setInterval(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 24 * 3600_000);
@@ -416,7 +443,20 @@ export function start() {
     else enqueue(job).finally(() => untrack(item));
   });
 
-  setInterval(() => enqueue(tick), 30_000); // reminders only; Gmail is never checked in the background
+  // Reminders, the morning message and /daily: every 30 s, on their own (review 2026-11-13: they used to wait in line
+  // behind Claude's answers, and pile up while one was slow). Never two at once; one stuck for 5 minutes is left behind.
+  // Gmail is never checked in the background.
+  let ticking = 0;
+  setInterval(() => {
+    if (ticking && Date.now() - ticking < 5 * 60_000) return;
+    if (ticking) log("The reminder check took over 5 minutes: starting a fresh one.");
+    const started = (ticking = Date.now());
+    tick()
+      .catch((e) => log("Reminder check failed:", e?.stack || e))
+      .finally(() => {
+        if (ticking === started) ticking = 0;
+      });
+  }, 30_000);
   // Daily safety copy of your tasks, drafts, memory and chat index (backups/, last 14 days), checked hourly.
   const backup = () => {
     try {

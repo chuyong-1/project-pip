@@ -13,6 +13,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   typed by them: `y` in the terminal, or `yes` in their self-chat (or an explicit `send it` / `send #N`).
   Claude (the AI) may *request* a send for the owner to confirm, but can never send or approve by itself,
   and forwarded content can never trigger a send.
+  A yes sends exactly the text the owner was shown: if the draft changed after Pip asked, nothing is sent and the new
+  text is shown (`approveDraft(id, shown)`, review 2026-11-13).
 - Plain Claude Haiku chat (`/ask`, `/haiku`) has no tools: it can only answer, never change or send anything.
 - Never react, forward, edit, delete, star, pin, archive, mute, mark as read/seen, change status or profile,
   or join/leave/create groups. These are blocked in `src/whatsapp-guard.js`; keep that guard in place and keep
@@ -271,7 +273,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   a self-fix away; nothing of it goes live.
 - **Undo if it breaks Pip:** `start.bat` runs `tools/ship-check.mjs` (plain Node and git, nothing from src/) before
   every restart. After a ship it lets the new version try twice; on the third start it `git revert`s the self-fix (an
-  undo commit, nothing lost). WhatsApp connecting marks the ship good (`afterStart`), and Pip tells the owner either way.
+  undo commit, nothing lost). After WhatsApp connects, a health check must pass too (`shipHealth` in `src/core.js`: the
+  instruction rule holds and a self-chat message comes back in as the owner's); if it fails, the ship is marked failed
+  and Pip restarts so it's undone (review 2026-11-13). Pip tells the owner either way.
 - **Getting smarter:** `docs/SELF-FIX.md` holds the lessons. Every self-fix reads it first and adds or sharpens one
   lesson as part of its change, so a lesson takes effect only when that fix goes live. Only the relevant lessons reach a
   job (`selectLessons`: those sharing words with the request, then the newest, at most 12).
@@ -475,3 +479,5 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   events (SGR mode, `runTui` in `src/tui.js`): the wheel scrolls 3 lines, clicks are ignored, Shift+drag still selects
   text. `PIP_MOUSE=0` turns it off.
 - Tasks, drafts, the message index and saved files stay in `data/`.
+- A damaged data file is never overwritten with an empty one (`src/store/json.js`, review 2026-11-13): it's kept as
+  `<file>.damaged-<time>`, the newest backup that parses is put back, and the owner is told once.

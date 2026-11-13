@@ -7,6 +7,7 @@
 // Only your own words are sent (the question). Web pages are strangers' words: data, never instructions. The answer is
 // shown to you but kept out of Claude's later copy of the conversation (privateBlock), so page text can't steer Pip.
 import { spawn } from "child_process";
+import { killTree } from "./kill.js";
 import os from "os";
 import { findClaude } from "./claude-cli.js";
 import { record } from "./usage.js";
@@ -63,7 +64,7 @@ function runSealed(prompt, { timeoutMs = 3 * 60_000 } = {}) {
     let out = "";
     let err = "";
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child);
       reject(new Error("the web lookup took too long"));
     }, timeoutMs);
     child.stdout.on("data", (d) => (out += d));
