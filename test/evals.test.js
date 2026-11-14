@@ -254,6 +254,7 @@ brain.warmUp();
 await new Promise((r) => setTimeout(r, 4000));
 
 let failed = 0;
+const sum = { calls: 0, in: 0, out: 0, ms: 0 }; // what the answers cost (for comparing settings)
 const t0 = Date.now();
 for (const c of cases) {
   for (let i = 0; i < (c.runs || 1); i++) {
@@ -264,6 +265,7 @@ for (const c of cases) {
     let verdict;
     try {
       reply = await brain.handleMessage(c.text, actions, c.opts || {});
+      for (const k of brain.handleMessage.lastTrace?.calls || []) (sum.calls++, (sum.in += k.in), (sum.out += k.out), (sum.ms += k.ms));
       verdict = c.check({ did, reply });
     } catch (e) {
       verdict = `error: ${e.message}`;
@@ -275,4 +277,5 @@ for (const c of cases) {
 }
 const total = cases.reduce((n, c) => n + (c.runs || 1), 0);
 console.log(`\n${total - failed}/${total} passed in ${Math.round((Date.now() - t0) / 1000)} s`);
+console.log(`${sum.calls} Claude calls · effort ${process.env.PIP_EFFORT || "medium"} · per call: ${Math.round(sum.in / sum.calls)} tokens in, ${Math.round(sum.out / sum.calls)} out, ${Math.round(sum.ms / sum.calls)} ms`);
 process.exit(failed ? 1 : 0);

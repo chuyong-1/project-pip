@@ -8,6 +8,9 @@ import path from "path";
 import { record } from "./usage.js";
 
 const MODEL = "haiku";
+// How hard Haiku thinks before it answers (its thinking is most of an answer's output, so most of the wait).
+// PIP_EFFORT=low|medium|high; anything else is medium. Measured with the evals before changing the default.
+const EFFORT = ["low", "medium", "high"].includes(process.env.PIP_EFFORT) ? process.env.PIP_EFFORT : "medium";
 
 export function findClaude() {
   const candidates = [
@@ -49,7 +52,7 @@ function runCli(system, prompt, extraArgs, model = MODEL) {
     "--system-prompt", system,
     "--tools", "", // no tools: Claude can only answer, never act
     "--model", model,
-    "--effort", "medium",
+    "--effort", EFFORT,
     "--no-session-persistence",
     "--setting-sources", "",
     "--strict-mcp-config",
@@ -123,7 +126,7 @@ function spawnWarm(system, schema) {
   const exe = findClaude();
   if (!exe) return null;
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--system-prompt", system, "--tools", "", "--model", MODEL, "--effort", "medium", "--no-session-persistence",
+    "--system-prompt", system, "--tools", "", "--model", MODEL, "--effort", EFFORT, "--no-session-persistence",
     "--setting-sources", "", "--strict-mcp-config", "--json-schema", JSON.stringify(schema)];
   const child = spawn(exe, args, { env: cliEnv(), cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const w = { child, born: Date.now(), dead: false, onResult: null, buf: "", system, schema };
