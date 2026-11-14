@@ -652,6 +652,14 @@ export function warmUp() {
 let askForTests = null;
 export const __setAsk = (fn) => (askForTests = fn);
 
+// An answer that gives up without doing anything ("I can't…", "I'm not sure what you mean…"). Exported for tests.
+export const GIVES_UP = /\b(?:i can(?:not|'?t)|i'?m not (?:sure|able)|i am not (?:sure|able)|i (?:don'?t|do not) (?:know how|have a way|see a way)|unable to|there'?s no way (?:for me )?to|i couldn'?t find a way)\b/i;
+const NEVER_GIVE_UP = `## One more try
+Your first answer to this message said you couldn't do it or weren't sure, and did nothing. Every skill is now loaded.
+Either DO what the user asked with the fields of the skills above, or ask ONE short question that names 2–3 concrete
+options to pick from — never a bare "I'm not sure what you mean". Say something is impossible only when a rule above
+really forbids it; then name the rule and what the user can do instead.`;
+
 // "Think harder" (owner's choice, 2026-11-12: "Think harder when asked"): "/smart …", "/think …", or "think hard /
 // carefully / deeply / it through" in your own message → that one message is answered by Claude Sonnet instead of
 // Haiku. Decided by code from your words, never by the AI, and never for forwarded content (CLAUDE.md rule 3).
@@ -772,6 +780,19 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   }
   let plan = restrictPlan(raw, lanes);
   if (forwarded) plan = limitForwarded(plan);
+  // Never give up (owner's choice, 2026-11-15: "Never gives up"; real misses #2 "clear drafts" and #6 "can you use
+  // codex…" both got "I can't / not sure" and stopped there): an answer that does nothing and reads like giving up
+  // gets ONE more try, with every skill loaded and a push to either do it or ask one sharp question with options.
+  // The second answer wins only if it acts or stops giving up; a real rule ("needs your yes") just gets restated.
+  let retried = false;
+  if (!forwarded && GIVES_UP.test(String(plan.message || "")) && describePlan(plan).join("") === "just replied") {
+    retried = true;
+    lanes = [...LANES];
+    system = `${systemWith(lanes)}\n\n${NEVER_GIVE_UP}`;
+    prompt = contextFor(userText, { forwarded, replyTo, lanes });
+    const second = restrictPlan(await ask(system, prompt, schemaFor(lanes), planOpts), lanes);
+    if (describePlan(second).join("") !== "just replied" || !GIVES_UP.test(String(second.message || ""))) plan = second;
+  }
   // Replies to a chat get proofread against that chat before you see them (a failed check never blocks the draft).
   let proofread = 0;
   if (replyTo && !forwarded && plan.drafts.length) {
@@ -798,7 +819,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     warmUp();
   }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
-  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, ...(learned.length ? { learnedAreas: learned } : {}), ...(contextFor.lastRecalled ? { recalled: contextFor.lastRecalled } : {}), did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, ...(retried ? { retried: true } : {}), ...(learned.length ? { learnedAreas: learned } : {}), ...(contextFor.lastRecalled ? { recalled: contextFor.lastRecalled } : {}), did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
   const reply = await applyPlan(plan, actions, userText);
   compactInBackground(ask, promptTokens); // older conversation → notes, after the answer, never in its way
   if (!smart.on) return reply;

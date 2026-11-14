@@ -175,6 +175,19 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - Files the owner sends to the self-chat wait in `data/inbox` until they say where to put them (deleted after a day).
   A forwarded file's caption is someone else's text: Pip asks the owner instead of following it.
 
+## 2b-3. Voice notes (owner's choice on 2026-11-15, picking the "Voice notes" upgrade)
+
+- A voice note the owner records in their own "Message yourself" chat speaks for them: it is turned into text **on
+  this PC** (faster-whisper via `python tools/transcribe.py`, model in the local cache; the audio never leaves the
+  laptop, and is deleted right after, like screenshots), shown back as “🎙️ Heard: …”, and then handled exactly like
+  the same words typed. Decided in `classify` (`src/incoming.js`): only the owner's own, never forwarded voice notes
+  (someone else's voice = a file, data), never other chats; an audio *file* (a song) is still a file.
+- **A spoken yes/no never answers a waiting gate** (send a draft, run a job, shutdown): speech can be misheard, so
+  the final yes must still be *typed* (rule 1). `voiceGate` in `src/voice.js`, tested in `test/voice.test.js`.
+- `PIP_VOICE=0` turns voice notes off; `PIP_VOICE_MODEL` picks the model (default `base`). Set up once with
+  `pip install faster-whisper "av==13.1.0"` (av 19 broke faster-whisper 1.2 on 2026-11-15; the pin makes WhatsApp's
+  ogg/opus notes decode, tested with a real opus file).
+
 ## Restarting Pip during development
 
 - Never kill the running process while the owner may be using it. Create `data/restart.flag`: Pip restarts itself as
@@ -239,6 +252,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   Downloads/Desktop/Documents themselves). Continue/new jobs open that folder in VS Code when they start and show each
   file they change there (`liveVscode` in `src/laptop.js`: only files inside the folder, one jump every 4 s, 12 files
   at most; `PIP_VSCODE_LIVE=0` turns it off). The opened project becomes the "current project" for follow-ups.
+  A plain "open X in VS Code" that clearly names a project is recognised by code in a millisecond (`parseFast`
+  "open_vscode", 2026-11-15; before, 29 s of AI planning) — the yes-gate still applies like any app open.
 - Models: one the owner named (if it can open that kind of session), else Codex Sol for Codex projects; Claude Code
   projects use Haiku for status (cheapest) and Sonnet to continue; new projects follow the laptop-job default.
 
@@ -406,6 +421,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   "help me decide", "which is better", "compare", "plan my week"), or writes 40+ words. Decided by code (`autoThink` in
   `src/brain.js`), never by the AI, never for forwarded content; at most `AUTO_SMART_PER_DAY` (15) a day;
   `/smart auto off` turns it off (`on` back on); the answer says so.
+- **Never gives up (owner's choice on 2026-11-15, picking the "Never gives up" upgrade):** an answer that did nothing
+  and reads like giving up ("I can't…", "I'm not sure what you mean"; `GIVES_UP` in `src/brain.js`) gets ONE more try
+  on the same Haiku, with every skill loaded and a push to either do it or ask one sharp question with options. The
+  second answer is used only if it acts or stops giving up; a real rule ("needs your yes") just gets restated. `/why`
+  shows `retried`. Tested in `test/nevergiveup.test.js`.
 - **Out of Claude usage in a chat** (`src/chat-limit.js`): the reply says when it's back (from Claude's own message),
   what still works without Claude, and Pip messages the owner once it's back with what they asked meanwhile, without
   running any of it. The chat is never switched to another company's AI (see 2f).

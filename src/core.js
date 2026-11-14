@@ -17,6 +17,7 @@ import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js"
 import { afterStart as afterShip } from "./dev.js";
 import { mediaName, saveFile, downloadSent, sentLabel, failureReporter, addAttachment } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
+import { voiceOn, transcribe, voiceGate, deleteQuietly } from "./voice.js";
 import { runLaptop, interruptedJobs, agentCanType } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
@@ -76,6 +77,42 @@ async function receiveFile(msg, forwarded = isForwarded(msg)) {
   }
   const item = track(`📎 ${name} — ${caption}`, "whatsapp");
   enqueue(async () => tellMe(await route(caption, "whatsapp", { item }))).finally(() => untrack(item));
+}
+
+// A voice note you recorded in your self-chat (classify: your own, never forwarded): turned into text on this PC and
+// then handled like the same words typed (owner's choice, 2026-11-15). The audio file is deleted right after. A
+// spoken yes/no never answers a waiting gate (voiceGate): the final yes must be typed (rule 1).
+async function receiveVoice(msg) {
+  if (!voiceOn()) return tellMe("🎙️ I got your voice note, but speech-to-text isn't set up on the laptop yet (it needs Python with *pip install faster-whisper*). Type it for now.");
+  const turn = downloading.then(() => downloadSent(msg));
+  downloading = turn.catch(() => {});
+  let media;
+  try {
+    media = await turn;
+  } catch (e) {
+    log(`Receiving a voice note failed: ${e?.message || e}`);
+    return reportFailed("your voice note");
+  }
+  const dir = path.join(store.DATA_DIR, "inbox");
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `voice_${Date.now()}.ogg`);
+  fs.writeFileSync(tmp, Buffer.from(media.data, "base64"));
+  let text;
+  try {
+    text = await transcribe(tmp);
+  } catch (e) {
+    log(`Transcribing failed: ${e?.message || e}`);
+    return tellMe(`🎙️ I couldn't turn your voice note into text (${String(e?.message || e).slice(0, 120)}). Type it for now.`);
+  } finally {
+    deleteQuietly(tmp);
+  }
+  const gate = voiceGate(text, { confirmPending: store.isConfirm(store.getPending()) });
+  if (gate.block) return tellMe(gate.block);
+  log(`🎙️ Voice note: ${gate.run}`);
+  core.emit("incoming", gate.run);
+  const item = track(`🎙️ ${gate.run}`, "whatsapp");
+  await tellMe(`🎙️ Heard: “${gate.run}”`);
+  enqueue(async () => tellMe(await route(gate.run, "whatsapp", { item }))).finally(() => untrack(item));
 }
 
 
@@ -407,6 +444,15 @@ export function start() {
     }
 
     health.lastSelfMessage = new Date().toISOString();
+    if (c.kind === "voice") {
+      // Your own voice note in your self-chat: text on this PC, then handled like typed words (src/voice.js).
+      if (!group.solo) {
+        ctx.selfChatId = chatId;
+        registerSelfChat(chatId);
+      }
+      receiveVoice(msg).catch((e) => log("Voice note failed:", e?.stack || e));
+      return;
+    }
     if (c.kind === "file") {
       // (A file sent in a solo group is taken too; Pip's answer about it comes to your self-chat.)
       if (!group.solo) {

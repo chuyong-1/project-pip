@@ -2,6 +2,7 @@
 // One decision, in one place, so it can be tested on its own (test/incoming.test.js):
 //   instruction: text YOU typed in your own "Message yourself" chat → Pip does what it says
 //   forwarded:   something you forwarded into your self-chat → someone else's words: data only (tasks + a reply)
+//   voice:       a voice note you recorded in your self-chat → turned into text on this PC, then an instruction
 //   file:        a file you sent to your self-chat (its caption is an instruction only if it isn't forwarded)
 //   data:        every other chat, including your own messages to other people and groups → read-only, indexed
 //                for search, never an instruction
@@ -35,6 +36,10 @@ export function classify(msg, { chatId, myIds, sentByBot = new Set(), botMark = 
   if (sentByBot.has(msg.id?._serialized) || body.startsWith(botMark)) return { kind: "pip" };
   if (agentTyping && fromComputer(msg)) return { kind: "untrusted", body };
   const forwarded = isForwarded(msg);
+  // A voice note YOU record in your self-chat (ptt = push-to-talk) speaks for you: it is turned into text on this PC
+  // (src/voice.js) and handled like the same words typed (owner's choice, 2026-11-15: "Voice notes"). A forwarded
+  // voice note is someone else's voice (a file, data), and an audio FILE (a song, a recording) stays a file.
+  if (msg.type === "ptt" && !forwarded) return { kind: "voice" };
   if (FILE_TYPES.has(msg.type)) return { kind: "file", forwarded };
   if (msg.type !== "chat" || !body) return { kind: "ignore" };
   return { kind: forwarded ? "forwarded" : "instruction", body };

@@ -74,4 +74,12 @@ assert.equal(at("remind me to call mom today at 9am"), null, "today 9am already 
   store.setPending(null);
 }
 
+// "Open X in VS Code" (real miss, 2026-11-13: 29 s of AI planning). Parsed by code; the yes-gate still applies.
+assert.deepEqual(parseFast("Open the folder os on downloads on vs code"), { kind: "open_vscode", query: "os" });
+assert.deepEqual(parseFast("open pixelscrive in vscode"), { kind: "open_vscode", query: "pixelscrive" });
+assert.deepEqual(parseFast("open the project freight ai in VS Code"), { kind: "open_vscode", query: "freight ai" });
+assert.deepEqual(parseFast("open banao from my desktop in code"), { kind: "open_vscode", query: "banao" });
+assert.equal(parseFast("open youtube.com in chrome"), null, "not VS Code: Claude handles it");
+assert.equal(parseFast("open the file I sent you yesterday about the exam in vscode"), null, "long: Claude handles it");
+
 console.log("All fast-path tests passed.");

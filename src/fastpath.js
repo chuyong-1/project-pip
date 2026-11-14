@@ -41,6 +41,9 @@ const JOB_STATUS = /^(?:(?:what'?s|whats|what is)\s+(?:the\s+)?(?:status|progres
 // going on (src/activity.js); with nothing going on, Claude works out what was meant.
 const WHATS_GOING_ON = /^(?:(?:any\s+)?updates?|status\s+update|what'?s\s+(?:happening|going\s+on|new\s+with\s+(?:it|the\s+(?:job|fix)))|whats\s+(?:happening|going\s+on)|what\s+is\s+(?:happening|going\s+on)|where\s+are\s+we(?:\s+at)?|how\s+far\s+(?:along\s+)?is\s+it|is\s+(?:it|the\s+fix|the\s+job)\s+(?:live|working|running)(?:\s+yet)?|did\s+(?:it|the\s+fix|the\s+job)\s+(?:finish|go\s+live|ship))[\s?.!]*$/i;
 const LOCK = /^lock\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|screen)(?:\s+now)?[.!\s]*$/i;
+// "Open the folder os on downloads on vs code" (real miss, 2026-11-13: 29 s of AI planning for a one-action request).
+// The folder words ("on downloads", "from my desktop") are dropped: the app finds the project by name anyway.
+const OPEN_VSCODE = /^open\s+(?:the\s+)?(?:folder\s+|project\s+)?(.+?)(?:\s+(?:on|in|from)\s+(?:my\s+)?(?:downloads?|desktop|documents?))?\s+(?:on|in|with)\s+(?:vs\s?code|code|visual studio code)[\s.!]*$/i;
 const MAIL = /^(?:any\s+|check\s+(?:my\s+)?)?(?:new\s+)?(?:e-?mails?|mails?|inbox)(?:\s+now)?\s*\??$/i;
 // Only thanks: "ok" / "👍" / "great" are often a yes to something Pip just asked, so those still go to Claude.
 const THANKS = /^(?:thanks|thank you|thx|ty|tysm)(?:\s+(?:pip|so much|a lot))?[!.\s]*$/i;
@@ -181,6 +184,8 @@ export function parseFast(text) {
   if (SCREENSHOT.test(t)) return { kind: "laptop", action: "screenshot" };
   if (STATUS.test(t)) return { kind: "laptop", action: "status" };
   if (LOCK.test(t)) return { kind: "laptop", action: "lock" };
+  const v = t.match(OPEN_VSCODE);
+  if (v && v[1].split(/\s+/).length <= 5) return { kind: "open_vscode", query: clean(v[1]) };
   if (MAIL.test(t)) return { kind: "mail" };
   const r = parseReminder(t);
   if (r) return { kind: "reminder", ...r };

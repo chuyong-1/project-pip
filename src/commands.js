@@ -12,7 +12,7 @@ import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
 import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes, teamCommand } from "./laptop-control.js";
-import { describeProjects } from "./projects.js";
+import { describeProjects, findProject } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
 import { mailCheck } from "./mail-bridge.js";
@@ -237,7 +237,7 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
   }
   if (chatMode() !== "haiku") {
     const t0 = Date.now();
-    const fast = await fastPath(text, source).catch((e) => (log("Fast path failed, asking Claude:", e?.message || e), null));
+    const fast = await fastPath(text, source, confirmSend).catch((e) => (log("Fast path failed, asking Claude:", e?.message || e), null));
     if (fast !== null) {
       addTrace({ via: "instant", source, you: text, did: [`instant ${parseFast(text)?.kind || "answer"}`], answer: forAi(fast), ms: Date.now() - t0 });
       return fast;
@@ -257,12 +257,20 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
 // Only for your own typed messages (route is never used for forwarded content), and never while Pip is waiting for
 // your yes/no (that answer must stay in order). A "which one?" question waiting doesn't slow quick lookups down: it
 // stays waiting for your answer. Anything unclear returns null and goes to Claude as usual.
-export async function fastPath(text, source) {
+export async function fastPath(text, source, confirmSend) {
   if (store.isConfirm(store.getPending())) return null;
   const f = parseFast(text);
   if (!f) return null;
   let reply = null;
   let lanes = [];
+  if (f.kind === "open_vscode") {
+    // "Open the folder os on vs code" (real miss: 29 s of planning). Only when the name clearly matches a project;
+    // anything else goes to Claude as usual. The open itself still needs your yes, like any app (projectAction).
+    const { best, sure } = findProject(f.query);
+    if (!best || (!sure && f.query)) return null;
+    reply = await projectAction({ action: "open", query: f.query }, { confirmSend });
+    lanes = ["projects", "laptop"];
+  }
   if (f.kind === "read_chat") {
     let name = f.name;
     if (!name) {
