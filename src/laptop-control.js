@@ -15,7 +15,9 @@ import { getPick, usedNote } from "./picks.js";
 import { isStudyRequest, studyRecipe, studyOutput, topicOf, STUDY_DIR } from "./study.js";
 import * as dev from "./dev.js";
 import { rememberAnswer, recallAnswer } from "./decisions.js";
+import { teamAsk, planTeam, partTask, joinTask, teamLabel } from "./bots.js";
 import { keepAwake } from "./awake.js";
+import { findClaude } from "./claude-cli.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
@@ -43,6 +45,7 @@ const screenList = (screen, builder) => (screen && laptop.isCodex(builder) ? (Ar
 export function describeLaptop(action, target, { planner, builder, chrome, screen, project, updateEvery, dev: d } = {}) {
   const upd = updateEvery ?? project?.updateEvery;
   const updates = upd ? `, updates every ${upd} min` : "";
+  if (action === "team") return String(target);
   if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; it goes live by itself once my checks pass)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
@@ -69,6 +72,9 @@ let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); /
 // How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
 // and everything else keep working while jobs run. LAPTOP_MAX_JOBS in .env changes it (1 to 6).
 export const MAX_JOBS = Math.max(1, Math.min(6, Number(process.env.LAPTOP_MAX_JOBS) || 3));
+// Tests stand in for the engines (nothing is started on the laptop); everything else about a job is the real code.
+let runJobImpl = (job, onUpdate) => laptop.runJob(job, onUpdate);
+export const __setRunJob = (fn) => (runJobImpl = fn || ((job, onUpdate) => laptop.runJob(job, onUpdate)));
 
 // What a job's result says, short, for Pip's memory of it (the full text went to your chat).
 const jobSummary = (text) =>
@@ -135,9 +141,9 @@ export function announce(text, label) {
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
 // chain: how many times in a row this job carried on with an answer from memory (src/decisions.js), so it can't loop.
-export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0 } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0, onEnd = null } = {}) {
   if (jobs.size >= MAX_JOBS) {
-    queue.push({ task, opts: { planner, builder, chrome, screen, project, screenshot, study, updateEvery, dev: d, chain } });
+    queue.push({ task, opts: { planner, builder, chrome, screen, project, screenshot, study, updateEvery, dev: d, chain, onEnd } });
     log(`Job queued (${queue.length} waiting): ${String(task).slice(0, 120)}`);
     jobsChanged();
     return `⏳ ${jobs.size} jobs are already working (the most at once), so this one is *#${queue.length} in line*. It starts by itself as soon as one finishes, and I'll tell you. */jobs* shows the line.`;
@@ -162,7 +168,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
   store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: "running" });
   (async () => {
     try {
-      const result = await laptop.runJob(job, (update) => {
+      const result = await runJobImpl(job, (update) => {
         jobsChanged();
         announce(update, `job #${job.id}`);
       });
@@ -216,6 +222,12 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       noteJobEnded(job);
       jobs.delete(job.id);
       jobsChanged();
+      // A team waits for its parts (startTeam): told when this one ended, and how.
+      try {
+        onEnd?.(job, store.recentJobs().find((j) => Number(j.id) === job.id) || null);
+      } catch (e) {
+        log(`Job #${job.id}: its team couldn't carry on:`, e?.message || e);
+      }
       // A job was waiting in line: it starts now.
       if (queue.length && jobs.size < MAX_JOBS) {
         const next = queue.shift();
@@ -491,6 +503,8 @@ export async function runLaptop(action, target, opts = {}) {
         return startJob(target, opts); // runs in the background; Pip messages you when done
       case "project": // continue or start a project (after your yes): opts.project says which and how
         return startJob(target, { builder: opts.builder, project: opts.project, updateEvery: opts.updateEvery });
+      case "team": // several bots on one job (after your yes): opts.team is the plan you were shown
+        return opts.team ? startTeam(opts.team) : "⚠️ I lost track of that team's plan. Ask again with */team …*.";
       case "dev": // a self-fix (after your yes): opts.dev = { id, request, model }
         if (!opts.dev) return "⚠️ I lost track of which self-fix that was. Ask again with */dev …*.";
         return startJob(`Self-fix #${opts.dev.id}: ${opts.dev.title || opts.dev.request}`.slice(0, 600), { dev: opts.dev });
@@ -526,7 +540,7 @@ async function studyFor(asked) {
   return { ...r, study: { ...r.study, copy } };
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, updateEvery = null, dev: d = null } = {}) {
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, updateEvery = null, dev: d = null, team = null } = {}) {
   let study = null;
   let studyLabel = null;
   if (action === "task" && isStudyRequest(target)) {
@@ -535,7 +549,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     study = r.study;
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
-  const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}) };
+  const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
@@ -547,7 +561,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   // (applyPlan clears the pending question first, so a waiting one here was asked in this same answer.)
   // A send question asked first keeps its place: this one waits its turn behind it (store.askPending).
   const prev = store.pendingOfType("confirm_laptop");
-  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, screen, project, screenshot, study, updateEvery, label, ...(d ? { dev: d } : {}) }];
+  const items = [...(prev ? prev.items || [prev] : []), { action, target, planner, builder, chrome, screen, project, screenshot, study, updateEvery, label, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) }];
   const question = items.length > 1 ? `Do these ${items.length} things on the laptop: ${items.map((i, n) => `${n + 1}) ${i.label}`).join("; ")}` : `Confirm on the laptop: ${label}`;
   const prompt = items.length > 1
     ? `🖥️ *Do these ${items.length} things on the laptop?*\n${items.map((i, n) => `${n + 1}) ${i.label}`).join("\n")}\nOne *yes* does all ${items.length}, in order. *no* cancels them.`
@@ -557,6 +571,73 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   return items.length > 1
     ? `🖥️ *And then: ${label}?*\nOne *yes* does all ${items.length}, in order. *no* cancels them.`
     : `🖥️ *${label}?*\nReply *yes* to go ahead, or *no*.`;
+}
+
+// Who's on the team right now, for Pip's screen: set up or not, and out of usage or not.
+let botsSeen = { at: 0, list: null };
+let geminiHasModel = false;
+let geminiAskedAt = 0;
+export function botsOnline(now = Date.now()) {
+  if (botsSeen.list && now - botsSeen.at < 30_000) return botsSeen.list;
+  let gemini = false;
+  try {
+    gemini = laptop.geminiReady();
+    if (gemini && now - geminiAskedAt > 10 * 60_000) {
+      geminiAskedAt = now;
+      laptop.geminiModel().then((id) => (geminiHasModel = Boolean(id))).catch(() => {});
+    }
+  } catch {}
+  const one = (name, label, ready, note = "") => ({ name, label, ready, out: ready && Boolean(laptop.outUntil(name, now)), note });
+  botsSeen = { at: now, list: [one("claude", "Claude", Boolean(findClaude())), one("codex", "Codex", Boolean(laptop.findCodex())), one("gemini", "Gemini", gemini && geminiHasModel, gemini && !geminiHasModel ? "no good model" : "")] };
+  return botsSeen.list;
+}
+// The teams at work: [{ id, done, total }].
+export const teamsNow = () => [...teams.values()].map((t) => ({ id: t.id, done: t.reports.filter(Boolean).length, total: t.parts.length }));
+
+// ---- a team on one job (owner's choice on 2026-11-14: "A team on one job"; the plan is made in src/bots.js) ----
+// "/team build a quiz website": Claude Haiku splits the job into 2 or 3 parts that don't share a file; after your one
+// yes (the question lists the parts), each part is an ordinary laptop job (the same engines, seals and limits, no
+// Chrome, no screen control), all started at once. When every part has ended, one more job joins the parts and
+// checks the whole thing, with the parts' reports fenced as facts. A bot you stopped means the team isn't joined.
+// The team lives in memory, like the job line: a restart loses it (the parts' files stay where they are).
+export const teams = new Map();
+let teamSeq = 0;
+export function startTeam(team) {
+  const t = { ...team, id: ++teamSeq, reports: team.parts.map(() => null), left: team.parts.length };
+  teams.set(t.id, t);
+  const started = team.parts.map((p, i) => startJob(partTask(team, i), { onEnd: (job, rec) => partEnded(t, i, job, rec) }));
+  const ids = started.map((s) => s.match(/Job #(\d+) started/)?.[1]).filter(Boolean);
+  const inLine = started.length - ids.length;
+  return `👥 *Team #${t.id} started*: ${team.parts.length} bots are building the parts at the same time${ids.length ? ` (job${ids.length > 1 ? "s" : ""} ${ids.map((i) => `#${i}`).join(", ")}${inLine ? `; ${inLine} waiting in line` : ""})` : " as soon as a bot is free"}.
+${team.parts.map((p, i) => `${i + 1}) ${p.title}`).join("\n")}
+When they're done, one more bot joins the parts and checks them. I'll message you at each step. */jobs* to check · */stop N* stops one bot.`;
+}
+function partEnded(t, i, job, rec) {
+  t.reports[i] = { state: job.cancelled ? "stopped" : job.question ? "stopped to ask a question" : rec?.state || "ended", result: String(rec?.result || "").slice(0, 600) };
+  if (--t.left > 0) return;
+  teams.delete(t.id);
+  if (t.reports.some((r) => r.state === "stopped")) {
+    announce(`👥 Team #${t.id}: you stopped a bot, so I'm not joining the parts. What was built is in ${t.folder}. Say */team …* again, or tell me what to do with it.`, `team #${t.id}`);
+    return;
+  }
+  announce(`🧩 *Team #${t.id}: all ${t.reports.length} parts are in.* One bot is joining them and checking the whole thing now.\n${startJob(joinTask(t, t.reports), {})}`, `team #${t.id}`);
+}
+
+// "/team build a quiz website" (or "use a team to …"), typed by you. Null for anything else.
+export async function teamCommand(text, { confirmSend } = {}) {
+  const task = teamAsk(text);
+  if (task === null) return null;
+  if (task.split(/\s+/).filter(Boolean).length < 3) return "👥 What should the team build? For example: */team build a quiz website about the solar system and open it*\nI split it into parts, several bots build them at the same time, then one joins and checks them. I'll show you the parts and ask before anything starts.";
+  let plan;
+  try {
+    plan = await planTeam(task);
+  } catch (e) {
+    log("Team: couldn't plan the job:", e?.message || e);
+    return /limit/i.test(String(e?.message)) ? "👥 Claude is out of usage right now, so I can't split the job into parts. Say it as a normal job and one bot will do it." : "👥 I couldn't split that job into parts just now. Try again in a moment, or say it as a normal job.";
+  }
+  if (!plan) return `👥 That job is one piece (or too small to split), so one bot will do it.\n${await laptopAction("task", task, { confirmSend })}`;
+  const team = { ...plan, task: task.slice(0, 2000), folder: projects.newProjectFolder(plan.name, ""), open: /\b(?:open|run|launch|show me)\b/i.test(task) };
+  return laptopAction("team", teamLabel(team), { confirmSend, team });
 }
 
 // Warn once when Pip's estimated plan usage passes 50% (5-hour session or week): self-chat + Pip's screen.

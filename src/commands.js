@@ -6,12 +6,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import * as store from "./store.js";
 import * as index from "./messages.js";
 import * as usage from "./usage.js";
-import { handleMessage, startFreshChat, chatWithHaiku, AUTO_SMART_PER_DAY } from "./brain.js";
+import { handleMessage, startFreshChat, chatWithHaiku, AUTO_SMART_PER_DAY, thinkHarder } from "./brain.js";
 import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes, teamCommand } from "./laptop-control.js";
 import { describeProjects } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
@@ -22,7 +22,8 @@ import { deadlinesMessage } from "./deadlines.js";
 import { isStudyRequest } from "./study.js";
 import { appsMessage } from "./apps.js";
 import { quietCommand } from "./followups.js";
-import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand } from "./topics.js";
+import { splitTopic, switchTopic, switchedText, topicLabel, currentTopic, topicsCommand, MAIN } from "./topics.js";
+import { splitBot, botTopic, botOfTopic, allBots, switchedToBot, botsCommand, councilCommand } from "./bots.js";
 import { clearCommand, cleanCommand } from "./clear.js";
 import { describeDev } from "./dev.js";
 import { askWhichUpdate, updateOn, answerUpdatePick, updateOptions } from "./activity.js";
@@ -171,7 +172,16 @@ export async function usageCheck() {
 // Topics (src/topics.js): "#study …" switches to that topic first, then the rest is answered there; "#study" alone just
 // switches. Replies in a topic other than main say which one, so you always know where you are.
 export async function route(text, source, opts = {}) {
-  const { topic, rest } = splitTopic(text);
+  // "@coder why is this slow": one of your named bots (src/bots.js). A bot is a conversation of its own, like a
+  // topic, plus its own voice; "@pip" goes back to the main conversation.
+  const bot = splitBot(text);
+  if (bot) {
+    const r = switchTopic(bot.bot === "pip" ? MAIN : botTopic(bot.bot));
+    changed();
+    if (!r.ok || !bot.rest) return commandReply(text, switchedToBot(bot.bot, r), source);
+    text = bot.rest;
+  }
+  const { topic, rest } = bot ? { topic: null, rest: text } : splitTopic(text);
   if (topic) {
     const r = switchTopic(topic);
     changed();
@@ -180,6 +190,8 @@ export async function route(text, source, opts = {}) {
   }
   const reply = await routeMessage(text, source, opts);
   const label = topicLabel();
+  const speaking = botOfTopic(currentTopic());
+  if (speaking && typeof reply === "string") return `${allBots()[speaking].icon} _@${speaking}_\n${reply}`;
   return label && typeof reply === "string" ? `🏷️ _${label}_\n${reply}` : reply;
 }
 
@@ -328,6 +340,8 @@ Text me anything to do and I'll make tasks. Also:
 • "make flashcards for OS unit 3" → a study pack from your notes (after your yes)
 • "#study what's due this week?" → a separate conversation per topic (*#main* to go back, */topics* lists them)
 • */know* · "what do you know about Ling?" → what Pip knows and how things connect (*/unlearn N* fixes a wrong link)
+• *@coder* / *@study* / *@coach* / *@writer* … → talk to one of your bots (*/bots* lists them, *@pip* comes back)
+• */council should I…* → Claude, Codex and Gemini each answer and I sum them up · */team build…* → several bots on one job
 • */recall os notes* → what we said about it in earlier chats (I look there myself when it helps)
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
@@ -540,6 +554,9 @@ const HANDLERS = [
   (text) => topicsCommand(text), // /topics, /topics drop name (src/topics.js)
   (text) => cleanCommand(text), // /clean: wipes the chat now (src/clear.js)
   (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
+  (text) => botsCommand(text), // /bots, /bots add name: …, /bots remove name (src/bots.js)
+  (text) => councilCommand(text, { smart: thinkHarder(text.replace(/^\/council\s*/i, "")).on }), // /council question: Claude, Codex and Gemini answer, a chair sums up
+  (text, lower, opts) => teamCommand(text, opts), // /team job: several bots build parts at once, one joins them (after your yes)
   (text) => recallCommand(text), // /recall words: what Pip finds in your earlier conversations (src/recall.js)
   (text) => knowCommand(text), // /know, /know Ling, "what do you know about Ling?", /unlearn N (src/graph.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)
@@ -572,6 +589,7 @@ export function isInstant(text) {
 // reply?", "check whatsapp", "battery?", a screenshot, "remind me in 10 min…"), which code answers without AI. Not
 // while Pip is waiting for your yes/no (that answer must stay in order) and not in plain Haiku chat.
 export function skipsQueue(text) {
+  if (splitBot(text)) return false; // talking to a bot keeps its place in line too
   if (splitTopic(text).topic) return false; // switching topic keeps its place in line, so messages stay in order
   if (isInstant(text) || isReminderReply(text)) return true;
   const q = store.getPending(); // "2" / "Sam Lee" answering "which one?" is answered by code: no need to wait

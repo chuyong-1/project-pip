@@ -54,6 +54,13 @@ other people's messages never reach the AI.
 </table>
 <p align="center"><sub>The yellow <b>❓ Waiting for you</b> line above the input shows the question Pip is waiting on, even one it asked on WhatsApp.</sub></p>
 
+**Multiple bots.** Three ways to have more than one AI on something:
+- **Named bots:** start a message with `@coder`, `@study`, `@coach` or `@writer` and that bot answers, in its own voice and its own conversation; `@pip` comes back. `/bots add chef: talks like a strict head chef` makes your own. They are all still Pip on Claude Haiku, with every rule.
+- **The council:** `/council should I take the offer or wait?` asks Claude, Codex and Gemini the same question at the same time, and a chair sums up where they agree and differ. Only that one question is sent to them.
+- **A team on one job:** `/team build a quiz website and open it` is split into 2 or 3 parts that don't share a file; after your one yes, separate bots build the parts at the same time and one more joins and checks them.
+
+The bots row under the status bar shows who is there (● ready, ◐ out of usage for now, ○ not set up), who you're talking to and any team at work.
+
 **What Pip remembers of your chats with it** (`/recall words`): every exchange Claude answered is kept on this PC (your words and the start of Pip's reply, never other people's messages or forwarded ones), and for each new message code picks the few older ones that share words with it and adds them to the prompt, filtered by area. If you corrected Pip ("no, the pdf one"), the correction comes back with it, so you don't have to say it twice. `/clear recall` empties it. When Claude has to ask for a skill it wasn't given, Pip loads that skill straight away for similar messages afterwards.
 
 **What Pip knows** (the Graph tab, or `/know` and "what do you know about Priya?" on WhatsApp): a small knowledge graph of the people, courses, companies, projects and places in your life. It's built from your tasks, applications, picks and memory, plus links Haiku picks up from *your own* words when a conversation is summarised. Only the bits a message mentions go to Claude, filtered by area. `/know learned` lists what was learned, `/unlearn N` removes a wrong link, and `/clear graph` empties them. It all stays on this PC.

@@ -13,6 +13,9 @@ import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
 import * as graph from "./graph.js";
 import { commandMenu, suggestCommand } from "./command-list.js";
 import * as dev from "./dev.js";
+import { botsOnline, teamsNow } from "./laptop-control.js";
+import { botOfTopic, allBots } from "./bots.js";
+import { count as recallCount } from "./recall.js";
 
 const h = React.createElement;
 const TEAL = "#2bb5a0";
@@ -31,6 +34,24 @@ const TIPS = [
   "applied to Zomato for SDE intern", "did Ling reply?", "check whatsapp", "/scene night", "/pet", "/help",
   "send me the lease pdf", "any internship interviews?", "/clear", "/apps",
 ];
+
+// A colour sweep across a word, teal → violet, one colour per letter.
+const SWEEP = [[43, 181, 160], [96, 165, 250], [167, 139, 250]];
+export function sweep(text) {
+  const chars = [...text];
+  return chars.map((ch, i) => {
+    const t = chars.length > 1 ? (i / (chars.length - 1)) * (SWEEP.length - 1) : 0;
+    const a = SWEEP[Math.floor(t)];
+    const b = SWEEP[Math.min(SWEEP.length - 1, Math.floor(t) + 1)];
+    const mix = (k) => Math.round(a[k] + (b[k] - a[k]) * (t - Math.floor(t)));
+    return [ch, `#${[0, 1, 2].map((k) => mix(k).toString(16).padStart(2, "0")).join("")}`];
+  });
+}
+// A small gauge: gauge(40) → "▰▰▱▱▱".
+export const gauge = (pct, cells = 5) => {
+  const on = Math.max(0, Math.min(cells, Math.round((Math.max(0, Math.min(100, pct)) / 100) * cells)));
+  return "▰".repeat(on) + "▱".repeat(cells - on);
+};
 
 // ---- text helpers ----
 
@@ -853,7 +874,7 @@ export function App() {
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
     const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
-    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|clean|know|unlearn|recall|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
+    const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|clean|know|unlearn|recall|bots?|council|team|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip|smart|think)\b/i.test(text); // plain Haiku chat, switching modes, thinking harder
     if (!text.startsWith("/") || engineCmd) {
       // Show the chat for conversation and for commands with longer answers; quick ones just flash a note.
@@ -1113,12 +1134,39 @@ export function App() {
   }
   stage.push(h(Text, { key: "ground", color: "#374151" }, "▔".repeat(cols)));
 
+  const speaking = botOfTopic(data.topic);
+  // The bots row (2026-11-14): who's on the team right now (● there, ◐ out of usage for now, ○ not set up), the bot
+  // you're talking to, teams at work and how much Pip can recall. Left out in a short window, where every row counts.
+  const hudRows = [];
+  if (size.rows >= 26 && cols >= 70) {
+    let online = [];
+    let working = [];
+    let kept = 0;
+    try {
+      online = botsOnline();
+      working = teamsNow();
+      kept = recallCount();
+    } catch {}
+    hudRows.push(h(Text, { key: "hud", wrap: "truncate" },
+      h(Text, { color: "#a78bfa", bold: true }, " ⬡ bots "),
+      ...online.flatMap((b) => [
+        h(Text, { key: b.name + "d", color: !b.ready ? "#6b7280" : b.out ? "#f59e0b" : "#22c55e" }, !b.ready ? " ○" : b.out ? " ◐" : " ●"),
+        h(Text, { key: b.name, dimColor: !b.ready }, ` ${b.label}${b.out ? " (resting)" : b.note ? ` (${b.note})` : ""}`),
+      ]),
+      h(Text, { dimColor: true }, " │ "),
+      h(Text, { color: speaking ? "#c4b5fd" : undefined, dimColor: !speaking }, speaking ? `talking to @${speaking}` : "@coder @study @coach @writer"),
+      ...working.map((t) => h(Text, { key: "team" + t.id, color: "#fbbf24" }, ` │ 👥 team #${t.id} ${gauge((t.done / t.total) * 100, t.total)} ${t.done}/${t.total} parts`)),
+      h(Text, { dimColor: true }, ` │ 🗂️ ${kept} past chats to recall · /council · /team`)));
+  }
+
   // Status bar (plan % is an estimate from Pip's own Claude calls — the bigger of the 5-hour and weekly figures)
   const u = usage.summary();
   const planPct = Math.round(Math.max(u.session.pct, u.week.pct) * 100);
   const waDot = { ready: ["●", "#22c55e"], qr: ["●", "#f59e0b"], starting: ["○", "#f59e0b"], disconnected: ["●", "#ef4444"] }[status.whatsapp];
   const statusBar = h(Text, { wrap: "truncate" },
-    h(Text, { color: TEAL, bold: true }, " ✻ My Assistant "),
+    h(Text, { color: TEAL, bold: true }, " ✻ "),
+    ...sweep("My Assistant").map(([ch, color], i) => h(Text, { key: "b" + i, color, bold: true }, ch)),
+    h(Text, {}, " "),
     h(Text, { dimColor: true }, " │ "),
     h(Text, { color: waDot[1] }, waDot[0]),
     h(Text, {}, ` WhatsApp ${status.whatsapp === "ready" ? status.name : status.whatsapp === "qr" ? "· scan QR" : status.whatsapp}`),
@@ -1126,14 +1174,15 @@ export function App() {
     // a narrow window never cuts them off.
     data.outbox ? h(Text, { color: "#f59e0b" }, ` · 📮 ${data.outbox} waiting to send`) : null,
     data.quiet ? h(Text, { dimColor: true }, " · 🤫 quiet") : null,
-    data.topic ? h(Text, { color: "#c4b5fd", bold: true }, ` · 🏷️ #${data.topic}`) : null,
+    speaking ? h(Text, { color: "#c4b5fd", bold: true }, ` · ${allBots()[speaking].icon} @${speaking}`) : data.topic ? h(Text, { color: "#c4b5fd", bold: true }, ` · 🏷️ #${data.topic}`) : null,
     h(Text, { dimColor: true }, " │ "),
     h(Text, {}, status.mode),
     h(Text, { color: "#c4b5fd", bold: true }, status.chatMode === "haiku" ? "  ✦ Haiku chat" : ""),
     h(Text, { dimColor: true }, " │ "),
     h(Text, {}, status.indexing ? `indexing ${status.indexing.done}/${status.indexing.total}` : `${(status.indexed || 0).toLocaleString()} msgs searchable`),
     h(Text, { dimColor: true }, " │ "),
-    h(Text, { color: planPct >= 50 ? "#f59e0b" : undefined, dimColor: planPct < 50 }, `plan ~${planPct}% (est.)`),
+    h(Text, { color: planPct >= 80 ? "#ef4444" : planPct >= 50 ? "#f59e0b" : TEAL }, gauge(planPct)),
+    h(Text, { color: planPct >= 50 ? "#f59e0b" : undefined, dimColor: planPct < 50 }, ` plan ~${planPct}% (est.)`),
   );
 
   // Running jobs: one live line each, with the progress bar ("🛠️ #5 ▓▓▓▓░░░░░░ ~40% · writing snake.html · 3 min").
@@ -1175,7 +1224,7 @@ export function App() {
     h(Text, { key: "menu" + i, wrap: "truncate" },
       h(Text, { color: i ? "#9ca3af" : TEAL, bold: !i }, (i ? "   " : " ⇥ ") + c.cmd.padEnd(12)),
       h(Text, { dimColor: true }, " " + c.desc)));
-  const contentH = Math.max(3, size.rows - stage.length - 1 - jobRows.length - 1 - 3 - 1 - 1 - (waitingRow ? 1 : 0) - menuRows.length);
+  const contentH = Math.max(3, size.rows - stage.length - 1 - hudRows.length - jobRows.length - 1 - 3 - 1 - 1 - (waitingRow ? 1 : 0) - menuRows.length);
   let lines;
   if (status.qr) lines = qrLines();
   else if (view === "chat") lines = chatLines(data, width, local, status.inflight);
@@ -1230,7 +1279,7 @@ export function App() {
       : " ↵ send · ⇥ tabs · /inbox /apps /know /log for more · type / for commands · ↑↓ history · wheel or PgUp/PgDn scrolls · /quit");
 
   return h(Box, { flexDirection: "column", width: cols },
-    ...stage, statusBar, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), ...menuRows, promptBox, footer);
+    ...stage, statusBar, ...hudRows, ...jobRows, tabs, content, ...(waitingRow ? [waitingRow] : []), ...menuRows, promptBox, footer);
 }
 
 export function runTui() {

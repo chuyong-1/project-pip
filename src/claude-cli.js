@@ -271,6 +271,7 @@ export async function askViaCli(system, prompt, schema, { warm: useWarm = false,
 }
 
 // Plain text answer (normal Claude Haiku chat).
-export async function askPlainViaCli(system, prompt) {
-  return withRetry(async () => String((await runCli(system, prompt, [])).result || "").trim());
+// model: "sonnet" only where your own words asked Pip to think harder (the council's chair, src/bots.js).
+export async function askPlainViaCli(system, prompt, { model = MODEL } = {}) {
+  return withRetry(async () => String((await runCli(system, prompt, [], model)).result || "").trim());
 }

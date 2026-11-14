@@ -59,7 +59,7 @@ export async function answerWaiting(text, { confirmSend } = {}) {
       const promoted = store.nextPending(); // before running, so a question a job asks waits behind it
       const items = waiting.items || [waiting];
       const results = [];
-      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, screen: i.screen, project: i.project, screenshot: i.screenshot, study: i.study, updateEvery: i.updateEvery, dev: i.dev }));
+      for (const i of items) results.push(await runLaptop(i.action, i.target, { planner: i.planner, builder: i.builder, chrome: i.chrome, screen: i.screen, project: i.project, screenshot: i.screenshot, study: i.study, updateEvery: i.updateEvery, dev: i.dev, team: i.team }));
       return withPromoted(results.join("\n\n"), promoted);
     }
     if (NO.test(lower)) return thenNext("Okay, I didn't do that.");

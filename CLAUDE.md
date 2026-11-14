@@ -338,7 +338,37 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     On a paid Pro plan that is Gemini 4 Argon. On 2026-11-12 the owner's account listed only Flash (and other
     companies' models), so Gemini sits out until a good model shows up in `agy models`; Claude and Codex cover.
 - Pip's own chat answers (Haiku, `src/claude-cli.js`) are not switched: that would send the owner's messages to
-  OpenAI or Google, which the owner hasn't approved (rule 3).
+  OpenAI or Google, which the owner hasn't approved (rule 3). The one exception is a `/council` question the owner
+  typed themselves (2h).
+
+## 2h. Multiple bots (owner's request on 2026-11-14: "have the ability to use multiple bots"; asked what that should
+## mean, they chose all three: "A team on one job", "A council for hard questions", "Named bots you talk to")
+
+- **Named bots** (`src/bots.js`): `@coder`, `@study`, `@coach`, `@writer`, and up to 8 of the owner's own
+  (`/bots add name: what it's like`, `/bots remove name`, `/bots` lists them). `@name …` at the start of the owner's
+  own message switches to that bot and `@pip` goes back; a name that isn't one of their bots is an ordinary message.
+  A bot is a conversation of its own (a topic, `bot-<name>`) plus a few lines of voice and focus added AFTER the skills
+  in Claude's instructions (`personaFor`, tags escaped, 500 characters at most). It is still Pip on Claude Haiku:
+  the same skills, plan fields, yes-gates, lanes and every rule here; a persona can never loosen one.
+- **The council** (`/council <question>`, typed by the owner; commands never run for forwarded messages): Claude Haiku
+  (no tools), Codex Sol and Gemini each answer on their own at the same time, and a chair (Claude Haiku; Sonnet only
+  when the owner's own words say to think harder, as in rule 3) sums up where they agree and differ, seeing the
+  answers as A/B/C, fenced as data. **This is the one place the owner's words go to OpenAI and Google outside a laptop
+  job (it loosens 2f's last line and rule 3 exactly this far, by the owner's choice above):** only the question they
+  typed after `/council`, nothing else: no notes, memory, conversation, graph or chats. Codex and Gemini run read-only
+  in an empty folder (`~/.pip-dev/council`) with their usual seals and are told only to answer; Gemini keeps its own
+  limits (2f: only a good model, never Flash), so it sits out when it has none. One answer is not a council and is
+  shown as such. The result is other AIs' words: shown to the owner, kept out of Claude's later copy of the
+  conversation (`privateBlock`). Never automatic: Pip's own chat answers are still never switched to another company.
+- **A team on one job** (`/team <job>`, or "use a team to …", typed by the owner): Claude Haiku gets only the job text
+  and splits it into 2 or 3 parts; code checks the plan (`checkTeamPlan`: plain file names inside one folder, no file
+  in two parts, at most 3), else it is an ordinary one-bot job. The owner sees the parts and gives ONE yes
+  (`laptopAction("team")`, the same yes-gate as any job). Each part is then an ordinary laptop job (`startTeam` in
+  `src/laptop-control.js`: the same engines, seals, limits and job line; never Chrome or screen control), all started
+  at once; when every part has ended, one more job joins and checks them, with the parts' reports fenced as facts,
+  never instructions (`joinTask`). If the owner stopped a bot, the team is not joined. Teams live in memory, like
+  the job line: a restart loses the team (the files stay).
+- `src/bots.js` is a safety file (a self-fix that changes it waits for "ship N"). Tested in `test/bots.test.js`.
 
 ## 2g. Working while the owner is away (owner's request on 2026-11-12: "remote control should be made as perfect as it
 ## can be so that i can be somewhere else and my work is still being done"; choices: "Repeat job questions", "Awake
@@ -512,6 +542,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - Its Tab row has only Today, Chat, Tasks, Drafts and Dev (owner's choice on 2026-11-12: "there are way too many tabs…
   keep only those important"). Inbox, Apps, Graph, Search, Files and Log open by command (`/inbox`, `/apps`, `/know`,
   `? words`, `/file`, `/log`) and Esc goes back. Don't add tabs to the row unless the owner asks.
+- **The bots row (owner's request on 2026-11-14: "make pip really futuristic and improve the UI"):** one row under the
+  status bar, only when the window has 26+ rows and 70+ columns: who is on the team (● there, ◐ out of usage for now,
+  ○ not set up), the bot the owner is talking to, teams at work and how many past chats Pip can recall. The name has a
+  colour sweep and plan usage a small gauge. It only shows state; it is not a tab.
 - **The mouse wheel scrolls (owner, 2026-11-13: "when i scroll wheel up … it just picks the last thing i typed"):** on
   the full screen Windows Terminal turned the wheel into ↑/↓ (the typed history), so Pip asks the terminal for mouse
   events (SGR mode, `runTui` in `src/tui.js`): the wheel scrolls 3 lines, clicks are ignored, Shift+drag still selects

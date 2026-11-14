@@ -10,6 +10,8 @@ import { updatesEvery } from "./job-progress.js";
 import { contextFor as graphContext, learn as learnLinks, learnLinks as learnFacts, groundFacts, KINDS } from "./graph.js";
 import { activityContext } from "./activity.js";
 import { recallContext } from "./recall.js";
+import { personaFor } from "./bots.js";
+import { currentTopic } from "./topics.js";
 import { stripQuoted } from "./private.js";
 import { words as realWords } from "./decisions.js";
 
@@ -746,7 +748,11 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   // A skill Claude had to ask for last time a message like this came in is loaded straight away (learnedLanes).
   const learned = forwarded ? [] : learnedLanes(userText).filter((l) => !lanes.includes(l));
   if (learned.length) lanes = LANES.filter((l) => lanes.includes(l) || learned.includes(l));
-  let system = systemFor(lanes);
+  // Talking to one of your named bots (@coder, @study…; src/bots.js): its voice and focus are added after the skills.
+  // It changes nothing else: the same skills, plan fields, data and rules.
+  const persona = personaFor(currentTopic());
+  const systemWith = (l) => (persona ? `${systemFor(l)}\n\n${persona}` : systemFor(l));
+  let system = systemWith(lanes);
   let prompt = contextFor(userText, { forwarded, replyTo, lanes });
   const promptTokens = estimateTokens(system) + estimateTokens(prompt);
   // The answer format only has the fields of the skills loaded for this message: smaller prompt, shorter answer
@@ -760,7 +766,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   if (extra.length) {
     learnLanes(userText, extra);
     lanes = LANES.filter((l) => lanes.includes(l) || extra.includes(l));
-    system = systemFor(lanes);
+    system = systemWith(lanes);
     prompt = contextFor(userText, { forwarded, replyTo, lanes });
     raw = await ask(system, prompt, schemaFor(lanes), planOpts);
   }
