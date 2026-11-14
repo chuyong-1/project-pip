@@ -36,6 +36,7 @@ import { screenshotTip } from "./review.js";
 import { isWatching } from "./watch.js";
 import { screenshot as takeScreenshot } from "./laptop.js";
 import { knowCommand } from "./graph.js";
+import { archive, correctLast, recallCommand } from "./recall.js";
 import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
 import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.js";
@@ -63,6 +64,7 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
   changed();
   let reply;
   let lanes = null;
+  let answered = false;
   const t0 = Date.now();
   handleMessage.lastTrace = null;
   try {
@@ -89,6 +91,7 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
     const projectJob = (p) => projectAction(p, { confirmSend, said: forwarded ? null : text });
     reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed, retry: forwarded ? null : retry } });
     lanes = handleMessage.lastLanes || null;
+    answered = true;
     if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
   } catch (err) {
     log(err?.stack || err);
@@ -105,6 +108,9 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
   }
   // You see everything; Claude's copy of the conversation leaves out other people's messages.
   store.rememberExchange(forwarded ? `[forwarded] ${text}` : text, forDisplay(reply), source, "pip", forAi(reply), lanes, topic);
+  // Kept for later recall (src/recall.js): your words and Claude's copy of the answer. Never forwarded content, and
+  // not an answer that failed before Claude replied.
+  if (answered && !forwarded) archive({ you: text, answer: forAi(reply), lanes: lanes || [] });
   // A note of how this answer was made (/why, and for mistakes you flag). Redacted answer only.
   // The exchange just before is kept too (redacted), so a flagged mistake can be replayed with its context.
   const prev = store.recentHistory(2).length === 2 ? store.recentHistory(2)[0] : null;
@@ -185,6 +191,7 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
   try {
     const prev = lastTrace();
     const why = likelyMistake(text, prev, { pending: store.getPending() });
+    if (why === "you corrected it") correctLast(text); // kept with the exchange it corrects (src/recall.js)
     retryWhy = why; // a correction or a retry after a failed answer: this one gets Sonnet (auto think-harder, src/brain.js)
     if (why && addFeedback(prev, `(noticed: ${why}) you then said: “${text.trim().slice(0, 200)}”`, { auto: true })) log(`Noted a likely mistake: "${prev.you}" (${why}).`);
   } catch (e) {
@@ -321,6 +328,7 @@ Text me anything to do and I'll make tasks. Also:
 • "make flashcards for OS unit 3" → a study pack from your notes (after your yes)
 • "#study what's due this week?" → a separate conversation per topic (*#main* to go back, */topics* lists them)
 • */know* · "what do you know about Ling?" → what Pip knows and how things connect (*/unlearn N* fixes a wrong link)
+• */recall os notes* → what we said about it in earlier chats (I look there myself when it helps)
 • "remember my mom is Mama 💕 on WhatsApp" → I'll remember it
 • "/ask why is the sky blue?" → normal Claude Haiku answer (*/haiku* to stay in Haiku chat, */pip* to come back)
 • "send me my resume from my laptop", "take a screenshot", "how's my battery" → done right away
@@ -532,6 +540,7 @@ const HANDLERS = [
   (text) => topicsCommand(text), // /topics, /topics drop name (src/topics.js)
   (text) => cleanCommand(text), // /clean: wipes the chat now (src/clear.js)
   (text) => clearCommand(text), // /clear, /clear tasks… (asks first; src/clear.js)
+  (text) => recallCommand(text), // /recall words: what Pip finds in your earlier conversations (src/recall.js)
   (text) => knowCommand(text), // /know, /know Ling, "what do you know about Ling?", /unlearn N (src/graph.js)
   (text) => appsMessage(text), // /apps…, "applied to X", "interview at X on…" (src/apps.js)
   (text) => answerUpdatePick(text), // "2" / "all" / "the job" to "update on which one?" (src/activity.js)

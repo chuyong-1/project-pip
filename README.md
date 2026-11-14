@@ -54,6 +54,8 @@ other people's messages never reach the AI.
 </table>
 <p align="center"><sub>The yellow <b>❓ Waiting for you</b> line above the input shows the question Pip is waiting on, even one it asked on WhatsApp.</sub></p>
 
+**What Pip remembers of your chats with it** (`/recall words`): every exchange Claude answered is kept on this PC (your words and the start of Pip's reply, never other people's messages or forwarded ones), and for each new message code picks the few older ones that share words with it and adds them to the prompt, filtered by area. If you corrected Pip ("no, the pdf one"), the correction comes back with it, so you don't have to say it twice. `/clear recall` empties it. When Claude has to ask for a skill it wasn't given, Pip loads that skill straight away for similar messages afterwards.
+
 **What Pip knows** (the Graph tab, or `/know` and "what do you know about Priya?" on WhatsApp): a small knowledge graph of the people, courses, companies, projects and places in your life. It's built from your tasks, applications, picks and memory, plus links Haiku picks up from *your own* words when a conversation is summarised. Only the bits a message mentions go to Claude, filtered by area. `/know learned` lists what was learned, `/unlearn N` removes a wrong link, and `/clear graph` empties them. It all stays on this PC.
 
 <table>

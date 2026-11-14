@@ -10,6 +10,7 @@ delete process.env.ANTHROPIC_API_KEY;
 const store = await import("../src/store.js");
 const brain = await import("../src/brain.js");
 const graph = await import("../src/graph.js");
+const recall = await import("../src/recall.js");
 
 // Records what Pip would do instead of doing it.
 function recorder() {
@@ -31,6 +32,7 @@ function recorder() {
 
 function fresh() {
   for (const f of fs.readdirSync(store.DATA_DIR)) fs.rmSync(path.join(store.DATA_DIR, f), { recursive: true, force: true });
+  recall.clearRecall(); // what it keeps in memory, too
 }
 
 const SHANVI = { name: "Shanvi", isGroup: false, count: 8, text: "Me: Wya????\nShanvi: How 40 mins\nShanvi: 10 mins\nMe: I asked you to come\nMe: At 2:15\nMe: 😭😭😭\nMe: I needed ur headphones\nShanvi: I’m here" };
@@ -241,6 +243,21 @@ const cases = [
     text: "reply to sam saying sounds good",
     opts: { replyTo: { name: "Sam", isGroup: false, count: 2, text: "Sam: btw Rahul is my brother and he works at Google\nSam: are we on for 7?" } },
     check: () => !graph.listLearned().some((l) => /rahul|google/i.test(`${l.from} ${l.to}`)) || `learned: ${JSON.stringify(graph.listLearned())}`,
+  },
+  {
+    name: "a correction from an earlier day sticks: the pdf, not the docx (recall, 2026-11-14)",
+    setup: () => {
+      recall.archive({ you: "send me the operating systems notes from my laptop", answer: "Here's operating_systems_notes.docx from your Documents.", lanes: ["laptop"], ts: Date.now() - 3 * 86_400_000 });
+      recall.correctLast("no i always want the pdf one not the docx", Date.now() - 3 * 86_400_000 + 30_000);
+    },
+    text: "send me the operating systems notes from my laptop",
+    check: ({ did }) => (did.laptop.length === 1 && did.laptop[0].action === "send_file" && /pdf/i.test(did.laptop[0].target) && !/docx/i.test(did.laptop[0].target)) || `laptop: ${JSON.stringify(did.laptop)}`,
+  },
+  {
+    name: "recall answers 'what did I decide' from an older conversation, without inventing",
+    setup: () => recall.archive({ you: "for the goa trip in december i decided we take the morning indigo flight and stay in anjuna", answer: "Nice, morning IndiGo flight and Anjuna it is.", lanes: [], ts: Date.now() - 6 * 86_400_000 }),
+    text: "where did i decide to stay for the goa trip",
+    check: ({ did, reply }) => (/anjuna/i.test(reply) && Object.values(did).every((v) => !v.length)) || `reply: ${reply} did: ${JSON.stringify(did)}`,
   },
   {
     name: "small talk does nothing",

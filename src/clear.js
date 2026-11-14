@@ -18,12 +18,13 @@ import { deleteOldPipTexts } from "./whatsapp-guard.js";
 import { lines as logLines } from "./console-capture.js";
 import { startFreshChat } from "./brain.js";
 import { listLearned, clearLearned } from "./graph.js";
+import { count as recallCount, clearRecall } from "./recall.js";
 import { loadDev, saveDevItem } from "./dev.js";
 
 const DEFAULT = ["chat", "tasks", "drafts", "jobs", "log"];
-const ALL = [...DEFAULT, "apps", "saved", "graph"];
+const ALL = [...DEFAULT, "apps", "saved", "graph", "recall"];
 const WA_KEEP_SEC = 86400; // /clear whatsapp leaves the last day of Pip's texts
-const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved", whatsapp: "whatsapp", wa: "whatsapp", graph: "graph", knowledge: "graph", learned: "graph" };
+const WORDS = { chat: "chat", chats: "chat", history: "chat", conversation: "chat", tasks: "tasks", task: "tasks", drafts: "drafts", draft: "drafts", jobs: "jobs", job: "jobs", log: "log", logs: "log", apps: "apps", applications: "apps", saved: "saved", sessions: "saved", resume: "saved", whatsapp: "whatsapp", wa: "whatsapp", graph: "graph", knowledge: "graph", learned: "graph", recall: "recall", archive: "recall" };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // What would be cleared, with counts. → [{ key, count, line }]
@@ -61,6 +62,9 @@ export function clearPlan(keys = DEFAULT) {
     } else if (key === "whatsapp") {
       // Counted only when it runs (it has to read the chat), so it always counts as one thing to confirm.
       out.push({ key, count: 1, line: "💚 WhatsApp: my own texts in your self-chat older than a day (*can't be undone*; your messages, photos, files, starred and forwarded ones stay)" });
+    } else if (key === "recall") {
+      const n = recallCount();
+      out.push({ key, count: n, line: `🗂️ Recall: ${plural(n, "earlier exchange")} I look things up in (*can't be undone*)` });
     } else if (key === "graph") {
       const n = listLearned().length;
       out.push({ key, count: n, line: `🕸️ Knowledge graph: ${plural(n, "link")} learned from what you said (what comes from your tasks, apps and picks stays)` });
@@ -122,6 +126,8 @@ export function doClear(keys) {
       done.push(`🗂️ ${plural(store.clearSessions(), "saved conversation")}`);
     } else if (key === "whatsapp") {
       done.push(clearWhatsApp());
+    } else if (key === "recall") {
+      done.push(`🗂️ ${plural(clearRecall(), "earlier exchange")}`);
     } else if (key === "graph") {
       done.push(`🕸️ ${plural(clearLearned(), "learned link")}`);
     }

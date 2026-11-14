@@ -411,6 +411,22 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   exchanges keep Pip's answer and older ones only its start (`conversationFor`); notes that were only true that day
   ("draft #2 was unsent", "Pip cannot…") are left out, the file untouched (`lastingNotes`); the 3 newest laptop jobs
   carry their result. Tested in `test/context.test.js`.
+- **Recall, corrections that stick, skill picks that learn (owner's request on 2026-11-14: "find ways to make pip
+  smarter, look into hermes and copy from it and look into harness and context engineering … see if we can implement
+  rag"; Hermes Agent's session search and learning loop, sized for Pip):** every exchange Claude answered is kept in
+  `data/recall.jsonl` (`src/recall.js`, last 3000): the owner's words, the start of Claude's copy of Pip's answer
+  (`forAi`, quoted chat lines stripped: never other people's messages, emails, documents or job results) and its areas.
+  Never forwarded messages, commands or an answer that failed. For each message, code (BM25 word ranking: no AI, no
+  network, nothing leaves the PC) picks at most 3 older exchanges that share two of its words, or one rare one, and
+  aren't in the recent conversation; they go in as `<data name="earlier_conversations">`, only from the areas loaded
+  for that message (the lanes of 4b), never for forwarded content. An old "I can't…" answer is shown only as "it
+  didn't work at the time". When the owner's next message within 5 minutes corrects Pip (`likelyMistake`), their
+  correction is kept with that exchange and comes back with it (`correctLast`). `/recall words` shows the owner what
+  it finds (every area; kept out of Claude's copy with `privateBlock`); `/clear recall` empties it after their yes.
+  When Claude had to ask for a skill (`need_skills`), the message's words are kept with that skill and a later message
+  with 75% of them (at least two) gets it straight away (`learnLanes` / `learnedLanes` in `src/brain.js`): by code,
+  from the owner's own words, never for forwarded content; it only loads a skill, never an action. `src/recall.js`
+  is a safety file (a self-fix that changes it waits for "ship N"). Tested in `test/recall.test.js`.
 - **What goes in each prompt (owner's request on 2026-11-12: "find ways to manage context … and implement it"):** the
   recent conversation is the last 16 exchanges but only as many as fit in ~35% of the budget, newest first
   (`recentFor`); the learned notes are the ones sharing words with the message first, then the newest (`pickNotes`), not

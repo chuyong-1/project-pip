@@ -49,6 +49,7 @@ export const COMMANDS = [
   { cmd: "/memory", desc: "what Pip remembers" },
   { cmd: "/forget", desc: "forget one thing: /forget 2", arg: true },
   { cmd: "/know", desc: "explore what Pip knows: /know Priya", arg: true },
+  { cmd: "/recall", desc: "find something in earlier chats: /recall os notes", arg: true },
   { cmd: "/picks", desc: "choices Pip remembers" },
   { cmd: "/quiet", desc: "fewer extra messages" },
   { cmd: "/ask", desc: "plain Claude Haiku answer: /ask why is the sky blue", arg: true },

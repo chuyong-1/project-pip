@@ -9,6 +9,9 @@ import { listProjects } from "./projects.js";
 import { updatesEvery } from "./job-progress.js";
 import { contextFor as graphContext, learn as learnLinks, learnLinks as learnFacts, groundFacts, KINDS } from "./graph.js";
 import { activityContext } from "./activity.js";
+import { recallContext } from "./recall.js";
+import { stripQuoted } from "./private.js";
+import { words as realWords } from "./decisions.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
 function projectNames() {
@@ -119,8 +122,7 @@ export const SCHEMA = {
 
 // What Claude may see of an earlier reply: never other people's messages (CLAUDE.md rule 3). Newer replies keep a
 // redacted copy (forAi); for older ones, lines that quote chat messages ("[07/11 17:32] Ling: …") are dropped.
-const QUOTED_MSG = /^\s*(?:•\s*)?\[(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}) \d{2}:\d{2}\][^\n]*$/gm;
-export const aiText = (h) => String(h.forAi ?? h.assistant ?? "").replace(QUOTED_MSG, "[a chat message shown to the user]");
+export const aiText = (h) => stripQuoted(h.forAi ?? h.assistant ?? "");
 
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s);
 
@@ -231,7 +233,19 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
   const pending = store.getPending();
   const pendingVisible = pending && (!laneOfPending(pending) || lanes.includes(laneOfPending(pending)));
   const attachment = want("file_you_just_sent") ? store.loadState().attachment || null : null;
-  const recent = recentFor(lanes);
+  const shown = store.recentHistory(RECENT_MAX);
+  const recent = recentFor(lanes, shown);
+  // Earlier conversations (src/recall.js): the few past exchanges, from any day, that share words with this message
+  // and aren't in the recent conversation, from the areas loaded for it. Never for forwarded content.
+  let earlier = "";
+  if (!forwarded) {
+    try {
+      earlier = recallContext(userText, lanes, shown);
+    } catch (e) {
+      console.log("Recall failed:", e?.message || e);
+    }
+  }
+  contextFor.lastRecalled = earlier ? earlier.split("\n").filter((l) => /^\[/.test(l)).length : 0;
   const notes = lastingNotes(store.readSummary());
   // The bits of the knowledge graph this message is about (src/graph.js), from the areas loaded for it. When there
   // are some, the older free-text notes get a smaller share of the prompt.
@@ -277,6 +291,7 @@ export function contextFor(userText, { forwarded = false, replyTo = null, lanes 
     want("your_projects") ? data("your_projects", projectNames()) : "",
     happening ? data("whats_happening", `newest first · time · kind #id · what · state · next
 ${happening}`) : "",
+    earlier ? data("earlier_conversations", `Older exchanges (any day) that share words with this message, best match first. Background only.\n${earlier}`) : "",
     recent ? data("recent_conversation", recent) : "",
     // Shared only because the user asked to reply to this chat (owner's choice 2026-11-09, CLAUDE.md rule 3).
     replyTo && !forwarded && want("chat_to_reply_to")
@@ -678,6 +693,31 @@ function countAutoSmart(now = new Date()) {
   return st.autoSmart.n;
 }
 
+// Skill picks that learn (2026-11-14; Hermes Agent improves its own skills from use, this is Pip's small version):
+// when Claude had to ask for a skill (need_skills: a second call, ~5 s), the message's real words are kept with that
+// skill. A later message with most of the same words gets the skill straight away. Decided by code from your own
+// words; loading a skill only adds instructions and that area's data, never an action. Kept in Pip's state (last 60).
+const LEARNED_MAX = 60;
+export function learnLanes(text, lanes) {
+  const w = [...realWords(text)];
+  const add = (lanes || []).filter((l) => LANES.includes(l));
+  if (w.length < 2 || !add.length) return false;
+  const st = store.loadState();
+  st.laneLearned = [...(st.laneLearned || []).filter((e) => e.w.join(" ") !== w.join(" ")), { w, lanes: add }].slice(-LEARNED_MAX);
+  store.saveState(st);
+  return true;
+}
+// → the skills learned for messages like this one: at least 75% of a kept message's words (and two) are in it.
+export function learnedLanes(text, list = store.loadState().laneLearned || []) {
+  const mine = realWords(text);
+  const out = new Set();
+  for (const e of list) {
+    const both = e.w.filter((x) => mine.has(x)).length;
+    if (both >= 2 && both / e.w.length >= 0.75) for (const l of e.lanes) if (LANES.includes(l)) out.add(l);
+  }
+  return [...out];
+}
+
 // hints: { chatNamed, replyTo } from the app (see pickLanes in src/skills.js)
 export async function handleMessage(userText, actions, { forwarded = false, replyTo = null, hints = {} } = {}) {
   const ask = askForTests || (process.env.ANTHROPIC_API_KEY ? askViaApi : askViaCli);
@@ -703,6 +743,9 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     pendingLane: laneOfPending(store.getPending()),
     lastLanes: state.lastLanes || [],
   });
+  // A skill Claude had to ask for last time a message like this came in is loaded straight away (learnedLanes).
+  const learned = forwarded ? [] : learnedLanes(userText).filter((l) => !lanes.includes(l));
+  if (learned.length) lanes = LANES.filter((l) => lanes.includes(l) || learned.includes(l));
   let system = systemFor(lanes);
   let prompt = contextFor(userText, { forwarded, replyTo, lanes });
   const promptTokens = estimateTokens(system) + estimateTokens(prompt);
@@ -715,6 +758,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   const extra = forwarded ? [] : [...new Set(raw?.need_skills || [])].filter((l) => LANES.includes(l) && !lanes.includes(l));
   const firstLanes = [...lanes];
   if (extra.length) {
+    learnLanes(userText, extra);
     lanes = LANES.filter((l) => lanes.includes(l) || extra.includes(l));
     system = systemFor(lanes);
     prompt = contextFor(userText, { forwarded, replyTo, lanes });
@@ -748,7 +792,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     warmUp();
   }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
-  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, ...(learned.length ? { learnedAreas: learned } : {}), ...(contextFor.lastRecalled ? { recalled: contextFor.lastRecalled } : {}), did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
   const reply = await applyPlan(plan, actions, userText);
   compactInBackground(ask, promptTokens); // older conversation → notes, after the answer, never in its way
   if (!smart.on) return reply;
