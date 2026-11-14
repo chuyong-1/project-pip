@@ -602,7 +602,17 @@ export const teamsNow = () => [...teams.values()].map((t) => ({ id: t.id, done: 
 // The team lives in memory, like the job line: a restart loses it (the parts' files stay where they are).
 export const teams = new Map();
 let teamSeq = 0;
+// Pip makes the team's folder itself, after your yes (like a new project's). Real run, 2026-11-14: ~/Projects wasn't
+// there yet and the sealed bots may not create a new folder at the top of your home folder, so all three parts wrote
+// nothing; inside a folder Pip made first, they can write (tested).
+let makeFolder = (dir) => fs.mkdirSync(dir, { recursive: true });
+export const __setMakeFolder = (fn) => (makeFolder = fn || ((dir) => fs.mkdirSync(dir, { recursive: true }))); // tests
 export function startTeam(team) {
+  try {
+    makeFolder(team.folder);
+  } catch (e) {
+    return `⚠️ I couldn't make the folder for the team (${team.folder}): ${String(e?.message || e).slice(0, 120)}. Nothing was started.`;
+  }
   const t = { ...team, id: ++teamSeq, reports: team.parts.map(() => null), left: team.parts.length };
   teams.set(t.id, t);
   const started = team.parts.map((p, i) => startJob(partTask(team, i), { onEnd: (job, rec) => partEnded(t, i, job, rec) }));

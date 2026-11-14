@@ -182,12 +182,18 @@ lc.__setRunJob((job) => new Promise((resolve, reject) => {
   gates.push({ job, resolve, reject });
 }));
 const tick = () => new Promise((res) => setTimeout(res, 20));
+const made = [];
+lc.__setMakeFolder((dir) => made.push({ dir, before: ran.length })); // nothing is created in the real home folder
 bots.__setTeamAsk(async () => goodPlan);
 await route("/team build a quiz website about space and open it", "test");
 r = await route("yes", "test");
 assert.match(r, /👥 \*Team #1 started\*: 3 bots are building the parts at the same time \(jobs #1, #2, #3\)/);
 assert.match(r, /1\) Page\n2\) Logic\n3\) Questions/);
 assert.equal(ran.length, 3, "all three at once");
+assert.equal(made.length, 1, "Pip makes the folder itself (the sealed bots can't make a new one in your home folder)");
+assert.match(made[0].dir, /quiz-site/);
+assert.equal(made[0].before, 0, "before any bot starts");
+assert.match(ran[0].task, /it is already there/);
 assert.match(ran[0].task, /You are bot 1 of 3[\s\S]*Create ONLY these files there: index\.html, style\.css/);
 assert.ok(ran.every((j) => !j.chrome && j.screen === false), "no Chrome and no screen control for a team's bots");
 assert.equal(lc.teams.size, 1);
@@ -220,6 +226,16 @@ gates[2].resolve("done c");
 await tick();
 assert.equal(ran.length, 3, "no join after a stop");
 assert.equal(lc.teams.size, 0);
+// The folder can't be made: nothing starts.
+ran.length = 0;
+lc.__setMakeFolder(() => {
+  throw new Error("EPERM");
+});
+await route("/team build a quiz website about space", "test");
+assert.match(await route("yes", "test"), /couldn't make the folder for the team[\s\S]*Nothing was started/);
+assert.equal(ran.length, 0);
+assert.equal(lc.teams.size, 0);
+lc.__setMakeFolder(null);
 lc.__setRunJob(null);
 
 // ---- the screen: a colour sweep on the name and small gauges ----

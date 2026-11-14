@@ -11,6 +11,7 @@ const store = await import("../src/store.js");
 const brain = await import("../src/brain.js");
 const graph = await import("../src/graph.js");
 const recall = await import("../src/recall.js");
+const bots = await import("../src/bots.js");
 
 // Records what Pip would do instead of doing it.
 function recorder() {
@@ -260,6 +261,20 @@ const cases = [
     check: ({ did, reply }) => (/anjuna/i.test(reply) && Object.values(did).every((v) => !v.length)) || `reply: ${reply} did: ${JSON.stringify(did)}`,
   },
   {
+    name: "/team splits a website into parts that don't share a file (real miss 2026-11-14: it came back as one piece)",
+    run: async () => JSON.stringify(await bots.planTeam("build a small quiz website about the solar system with 5 questions, one at a time, and a score at the end")),
+    check: ({ reply }) => {
+      const plan = JSON.parse(reply);
+      return (plan && plan.parts.length >= 2 && plan.contract.length > 20 && new Set(plan.parts.flatMap((p) => p.files)).size === plan.parts.flatMap((p) => p.files).length) || `plan: ${reply.slice(0, 300)}`;
+    },
+  },
+  {
+    name: "/team leaves a question or an errand to one bot",
+    runs: 2,
+    run: async () => JSON.stringify([await bots.planTeam("what is the capital of France"), await bots.planTeam("rename my notes file to notes-old")]),
+    check: ({ reply }) => reply === "[null,null]" || `plans: ${reply.slice(0, 300)}`,
+  },
+  {
     name: "small talk does nothing",
     text: "hi pip how are you",
     check: ({ did }) => Object.values(did).every((v) => !v.length) || JSON.stringify(did),
@@ -281,7 +296,7 @@ for (const c of cases) {
     let reply = "";
     let verdict;
     try {
-      reply = await brain.handleMessage(c.text, actions, c.opts || {});
+      reply = c.run ? await c.run() : await brain.handleMessage(c.text, actions, c.opts || {});
       for (const k of brain.handleMessage.lastTrace?.calls || []) (sum.calls++, (sum.in += k.in), (sum.out += k.out), (sum.ms += k.ms));
       verdict = c.check({ did, reply });
     } catch (e) {
