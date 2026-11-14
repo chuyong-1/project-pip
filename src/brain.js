@@ -1,5 +1,6 @@
 // Turns your message into a plan (tasks, drafts, memory, search, files) using the cheapest Claude model, then carries it out.
 // HARD RULE: Claude can only *create or edit* drafts. Sending a draft needs your own approval (see CLAUDE.md).
+import fs from "fs";
 import * as store from "./store.js";
 import { askViaCli, askPlainViaCli, keepWarm, takeCalls } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
@@ -486,8 +487,17 @@ export async function applyPlan(plan, actions, lastUserText = "") {
   const shotAfter = SCREENSHOT_WORDS.test(lastUserText) && (plan.laptop || []).some((j) => j.action === "task");
   // "…and give me updates every 10 minutes": read from your own words by code (src/job-progress.js).
   const updateEvery = updatesEvery(lastUserText);
+  // "make X and open it": the job opens what it made. A separate "open" for a folder or file that isn't there yet
+  // would ask a second yes and then fail (seen once in ~27 runs of the evals, 2026-11-14), so it's folded into the job.
+  const firstTask = (plan.laptop || []).find((j) => j.action === "task" && String(j.target ?? "").trim());
+  const notMadeYet = (j) => {
+    const m = j.action === "open" && String(j.target ?? "").trim().match(/^(?:vs ?code\s+)?"?([a-z]:[\\/][^"]*)"?$/i);
+    return Boolean(m && firstTask && !fs.existsSync(m[1].trim()));
+  };
+  if ((plan.laptop || []).some(notMadeYet) && !/\bopen\b/i.test(firstTask.target)) firstTask.target = `${String(firstTask.target).trim().replace(/[.\s]+$/, "")}. Then open it.`;
   for (const job of plan.laptop || []) {
     if (shotAfter && job.action === "screenshot") continue;
+    if (notMadeYet(job)) continue;
     // An action that needs something to act on but got nothing ("Open null on the laptop?", an empty job): ask instead.
     if (NEEDS_TARGET.has(job.action) && !String(job.target ?? "").trim()) {
       extras.push(`🤔 ${{ open: "What should I open?", task: "What should the laptop job do?", find_file: "Which file should I look for?", send_file: "Which file should I send?", search_text: "What should I search your documents for?" }[job.action]}`);

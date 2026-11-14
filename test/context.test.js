@@ -155,4 +155,20 @@ assert.deepEqual(pickLanes("remind me to call mom at 5"), ["tasks"]);
 assert.deepEqual(pickLanes("tell ling i'll be late"), ["whatsapp"]);
 assert.deepEqual(pickLanes("any update from Rahul?"), ["gmail"]);
 
+// 7. "make X and open it": a separate "open" for a folder that isn't there yet is folded into the job (one yes, and
+// nothing tries to open what doesn't exist). Opening something that exists alongside a job is left alone.
+const ran = [];
+const laptopActions = { laptop: async (action, target) => (ran.push({ action, target }), "") };
+const missing = path.join(process.env.ASSISTANT_DATA_DIR, "todo");
+await brain.applyPlan({ ...EMPTY, laptop: [{ action: "task", target: `Make a to-do website in ${missing}.`, planner: null, builder: null }, { action: "open", target: `vscode ${missing}`, planner: null, builder: null }] }, laptopActions, "make a todo site and open it");
+assert.equal(ran.length, 1);
+assert.equal(ran[0].action, "task");
+assert.match(ran[0].target, /Make a to-do website in .*todo\. Then open it\.$/);
+ran.length = 0;
+await brain.applyPlan({ ...EMPTY, laptop: [{ action: "task", target: "Fix the bug, then open it", planner: null, builder: null }, { action: "open", target: `vscode ${process.env.ASSISTANT_DATA_DIR}`, planner: null, builder: null }, { action: "open", target: "youtube.com", planner: null, builder: null }] }, laptopActions, "open the folder, fix the bug and open youtube");
+assert.deepEqual(ran.map((r) => r.action), ["task", "open", "open"], "things that exist, and sites, still open");
+ran.length = 0;
+await brain.applyPlan({ ...EMPTY, laptop: [{ action: "open", target: `vscode ${missing}`, planner: null, builder: null }] }, laptopActions, "open todo");
+assert.equal(ran.length, 1, "with no job, the open goes through as before (the app says if it isn't there)");
+
 console.log("context.test.js passed");

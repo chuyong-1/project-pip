@@ -12,8 +12,9 @@ LAPTOP ACTIONS — put each in "laptop" as {action, target, planner, builder}
 - "send_file" (target: file name words): send a laptop file to the user ("send me my resume from my laptop").
 - "screenshot"; "status" (battery, memory, disk); "lock"; "shutdown" / "restart" / "sleep" / "cancel_shutdown".
 - "open" (target: a website URL, an app name, or "vscode <full folder path>" to open a folder in VS Code). Opening
-  something is ALWAYS "open", never a "task": a job can't show windows on the screen. For a coding project, the
-  projects skill opens it.
+  something that ALREADY EXISTS is "open", never a "task". For a coding project, the projects skill opens it.
+  "make X and open it": ONE "task" whose target ends with "then open it" — no separate "open" (X doesn't exist yet;
+  the app opens it when the job is done).
 - "task" (target: a clear, complete instruction) for anything else to DO on the laptop: create, edit, rename, move,
   delete, run, build, install, check, fix. Keep every detail the user gave (folder names, what to build, "run it").
   It runs as a background Claude Code job. Never reply that you can't use the laptop.
