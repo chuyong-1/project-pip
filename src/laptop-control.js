@@ -18,7 +18,7 @@ import { rememberAnswer, recallAnswer } from "./decisions.js";
 import { teamAsk, planTeam, partTask, joinTask, teamLabel } from "./bots.js";
 import { keepAwake } from "./awake.js";
 import { findClaude } from "./claude-cli.js";
-import { chromeBlock } from "./chrome-ext.js";
+import { chromeBlock, chromeMode, asChromeMode } from "./chrome-ext.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
@@ -50,7 +50,7 @@ export function describeLaptop(action, target, { planner, builder, chrome, scree
   if (action === "dev") return `Work on my own code: “${String(d?.title || target).slice(0, 200)}” (${laptop.modelLabel(d?.model || builder)}, in a separate copy; it goes live by itself once my checks pass)`;
   if (action === "project") return `${target.charAt(0).toUpperCase()}${target.slice(1)} (${laptop.modelLabel(builder)}${project?.sessionId ? ", from its own session" : ""}${updates})`;
   const m = laptop.chooseModels(target, { planner, builder });
-  const web = `${chrome && laptop.isCodex(m.builder) ? ", using your Chrome (Mc Argon)" : ""}${screen && laptop.isCodex(m.builder) ? `, using your mouse and keyboard (screen control${Array.isArray(screen) && screen.length ? `, only in ${screen.join(", ")}` : ""})` : ""}`;
+  const web = `${chrome && laptop.isCodex(m.builder) ? (asChromeMode(chrome) === "act" ? ", using your Chrome (Mc Argon), allowed to click and type for this" : ", using your Chrome (Mc Argon), read-only") : ""}${screen && laptop.isCodex(m.builder) ? `, using your mouse and keyboard (screen control${Array.isArray(screen) && screen.length ? `, only in ${screen.join(", ")}` : ""})` : ""}`;
   const models = m.planner ? ` (plan: ${laptop.modelLabel(m.planner)} → build: ${laptop.modelLabel(m.builder)}${web})` : ` (${laptop.modelLabel(m.builder)}${web})`;
   return {
     shutdown: "Shut down the laptop (in 60 s)",
@@ -156,7 +156,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
   }
   // Project jobs and self-fixes bring their model already chosen; other jobs pick theirs here.
   const m = project ? { planner: null, builder } : d ? { planner: null, builder: d.model } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: Boolean(chrome) && laptop.isCodex(m.builder), screen: screenList(screen, m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: laptop.isCodex(m.builder) ? asChromeMode(chrome) : false, screen: screenList(screen, m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -284,7 +284,10 @@ export function continueJob(id, answer, { auto = false } = {}) {
   if (r.dev) return continueDev(r.dev, answer, { auto, chain });
   const task = continuationTask(waiting, answer);
   if (r.project) return startJob(`Carry on with ${r.project.name}: ${String(answer).slice(0, 200)}`, { builder: r.builder, project: { ...r.project, instruction: task }, chain });
-  return startJob(task, { planner: r.planner, builder: r.builder, chrome: r.chrome, screen: r.screen, chain });
+  // A read-only Chrome job may act from here on only if YOUR typed answer says so ("yes, submit it"); an answer
+  // from memory never unlocks it (src/chrome-ext.js).
+  const chrome = r.chrome && !auto && chromeMode(answer) === "act" ? "act" : asChromeMode(r.chrome);
+  return startJob(task, { planner: r.planner, builder: r.builder, chrome, screen: r.screen, chain });
 }
 
 // ---- Pip working on its own code (self-fixes; src/dev.js, CLAUDE.md 2e) ----

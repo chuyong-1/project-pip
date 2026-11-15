@@ -14,6 +14,7 @@ import { personaFor } from "./bots.js";
 import { currentTopic } from "./topics.js";
 import { stripQuoted } from "./private.js";
 import { words as realWords } from "./decisions.js";
+import { chromeMode } from "./chrome-ext.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
 function projectNames() {
@@ -524,7 +525,8 @@ export async function applyPlan(plan, actions, lastUserText = "") {
     // job uses the default (Codex Sol, see chooseModels in src/laptop.js). "codex" on its own means Sol.
     const named = (m) => (m && (new RegExp(`\\b${m}\\b`, "i").test(lastUserText) || (m === "sol" && /\bcodex\b/i.test(lastUserText))) ? m : null);
     // Chrome (your Mc Argon profile) only when YOUR message is about the web: decided by code from your own words.
-    const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText);
+    // And read-only ("read") unless your own words ask it to do something on a site ("act"; src/chrome-ext.js).
+    const chrome = job.action === "task" && WANTS_CHROME.test(lastUserText) ? chromeMode(lastUserText) : false;
     // Mouse and keyboard: your words only, and only in the apps your words named.
     const screen = job.action === "task" && wantsScreen(lastUserText) ? screenApps(lastUserText) : false;
     const screenshot = shotAfter && job.action === "task";

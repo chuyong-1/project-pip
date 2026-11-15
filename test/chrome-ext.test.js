@@ -49,4 +49,23 @@ C.chromeExtensionReady({ userData });
 assert.equal(fs.readdirSync(path.join(userData, "Default", "Extensions")).sort().join(","), before);
 
 fs.rmSync(userData, { recursive: true, force: true });
+
+// 7. Read-only until the owner says so: only their own doing-words make a Chrome job "act".
+const read = ["what are the current tabs open on my google chrome", "check gmail and tell me if rahul replied", "what did rahul send me on gmail",
+  "look up shaeesh bhowmik on linkedin", "is my amazon order shipped", "go to claude.ai and look at the scheduled tasks", ""];
+const act = ["go to gmail and reply to rahul saying ill be late", "reply to rahuls email", "fill the internship form on google forms",
+  "open linkedin and post my new project", "open chrome, you can click whatever you need", "go to leetcode and submit my solution", "it's fine, not read-only this time"];
+for (const s of read) assert.equal(C.chromeMode(s), "read", `read: ${s}`);
+for (const s of act) assert.equal(C.chromeMode(s), "act", `act: ${s}`);
+assert.equal(C.asChromeMode(true), "read", "an old job's plain 'true' is read-only");
+assert.equal(C.asChromeMode("act"), "act");
+assert.equal(C.asChromeMode(false), false);
+
+// 8. The seal: a read-only job has no raw DevTools access; an act job and plain jobs as before.
+const { codexSealArgs } = await import("../src/seals.js");
+const flag = (args, f) => args[args.indexOf(f) - 1];
+assert.equal(flag(codexSealArgs(true, { chrome: "read" }), "browser_use_full_cdp_access"), "--disable");
+assert.equal(flag(codexSealArgs(true, { chrome: "read" }), "browser_use"), "--enable", "it can still read pages");
+assert.equal(flag(codexSealArgs(true, { chrome: "act" }), "browser_use_full_cdp_access"), "--enable");
+assert.equal(flag(codexSealArgs(true, {}), "browser_use"), "--disable", "no Chrome at all for a plain job");
 console.log("chrome-ext: all checks passed");

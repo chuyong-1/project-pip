@@ -177,7 +177,9 @@ export const SCREEN_PLUGINS = ["computer-use@openai-bundled", "unified-computer-
 const pluginArgs = (chrome, screen = false) => [
   ...OFF_ALWAYS.filter((f) => !(screen && f === "computer_use")).flatMap((f) => ["--disable", f]),
   ...(screen ? ["--enable", "computer_use"] : []),
-  ...BROWSER_FEATURES.flatMap((f) => [chrome ? "--enable" : "--disable", f]),
+  // A read-only Chrome job (chrome === "read", src/chrome-ext.js) also loses raw DevTools access to Chrome, the one
+  // browser feature that can do anything on a page outside the plugin's own tools.
+  ...BROWSER_FEATURES.flatMap((f) => [chrome && !(chrome === "read" && f === "browser_use_full_cdp_access") ? "--enable" : "--disable", f]),
   "-c", `web_search="disabled"`,
   ...codexPlugins().flatMap((p) => ["-c", `plugins.${JSON.stringify(p)}.enabled=${(chrome && p === CHROME_PLUGIN) || (screen && SCREEN_PLUGINS.includes(p))}`]),
 ];
