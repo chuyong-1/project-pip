@@ -11,7 +11,7 @@ import { findClaude, warmCount } from "./claude-cli.js";
 import { deleteSessionTexts } from "./whatsapp-guard.js";
 import { ctx, myIds, core, useApi, status, changed, log, health, FRESH_CHAT, enqueue, track, untrack, working, commandReply } from "./ctx.js";
 import { tellMe, selfTest } from "./wa.js";
-import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes, teamCommand } from "./laptop-control.js";
+import { listJobs, stopJob, runLaptop, sendLaptopFileToMe, laptopAction, continueJob, projectAction, devAction, continueDev, shipDev, dropDev, fixMistakes, teamCommand, lineCommand } from "./laptop-control.js";
 import { describeProjects, findProject } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
@@ -357,7 +357,7 @@ Text me anything to do and I'll make tasks. Also:
 • "shut down my laptop", "/run organise my downloads" → I ask for your *yes* first
 • "make a pixel platformer in a folder called game on my desktop, use opus to plan and sonnet to code, then run it" → a background job (after your yes)
 • "/dev the /week list skips Sundays" → I fix or improve my own code in a separate copy, tell you what was wrong and how I fixed it, and go live by myself once my checks pass (*/dev* lists them)
-Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
+Laptop: */screenshot*  */status*  */lock*  */pc name*  */doc words* (search inside documents)  */get-pc name*  */open x*  */run task*  */jobs* (with progress)  */line* (jobs kept from before a restart)  */stop N*  */rerun N*  */shutdown*  */restart*  */sleep*  */cancel*
 Email (only when you ask): */mail* (anything new?) · "any update from Rahul?" · "any internship interviews?"
 Chats: */chat Ling* (latest messages, checked live)  *? words* (search; digs deeper if needed)
 Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (earlier chats)  */watch* (a screenshot every 30 min; */watch off*)  *what's on my screen?*  */daily 9:00 check whatsapp*  */smart auto off*  */web question* (look it up online)  */tasks*  */remove task N*  */clear tasks* (all of them, asks first)  */week* (next 7 days)  */drafts*  */memory*  */picks* (your "which one?" answers I reuse)  */quiet* (no "no reply yet" lines or 9 pm list)  */clean* (wipe the chat now)  */clear* (empty old chat, done tasks, old drafts, jobs and log; asks first)  *? words* (instant search)  */file name*  *send #N*  *discard #N*`;
@@ -467,6 +467,8 @@ const PROJECTS_HELP = `💻 *Projects from WhatsApp*
 function jobCommands(text, lower, { confirmSend }) {
   let m;
   if (lower === "/jobs" || lower === "/job") return listJobs();
+  // The job line kept from before a restart (src/job-line.js): "/line", "/line go", "/line drop".
+  if ((m = lower.match(/^\/line(?:\s+(\S+))?[\s.!]*$/))) return lineCommand(m[1] || "");
   if (lower === "/projects") return describeProjects();
   if (lower === "/projects help") return PROJECTS_HELP;
   // "#5 use the blue one": your answer to a job that stopped to ask you something. It continues with your answer.

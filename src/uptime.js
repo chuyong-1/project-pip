@@ -36,6 +36,15 @@ export function previousDowntime(now = Date.now(), { bootAt = now - os.uptime() 
   return { from, to: now, why };
 }
 
+// When the previous run was last known to be alive (its last heartbeat, or its exit note): null when there's no
+// telling. For the saved job line (src/job-line.js). Call once at start, BEFORE the first heartbeat of this run.
+export function lastSeenAlive() {
+  const beat = readJson(HEARTBEAT);
+  if (!beat?.at || beat.pid === process.pid) return null;
+  const exit = readJson(EXIT_NOTE);
+  return exit?.at && exit.at >= beat.at - EVERY_MS * 2 ? exit.at : beat.at;
+}
+
 export function startHeartbeat() {
   const beat = () => {
     try {

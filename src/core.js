@@ -13,12 +13,12 @@ import { registerSelfChat, soloGroup } from "./whatsapp-guard.js";
 import { groupTopic, inTopic } from "./topics.js";
 import { ctx, here, BOT_MARK, DIGEST_TIME, TOMORROW_TIME, core, useApi, status, changed, log, myIds, sentByBot, selfTests, health, normId, chatIdOf, enqueue, track, untrack, working } from "./ctx.js";
 import { tellMe, replyWhere, deliverKept, learnMyIds, selfTest, backfill, syncActiveChats, readChatMessages, checkWhatsAppParts } from "./wa.js";
-import { previousDowntime, startHeartbeat, describeDowntime } from "./uptime.js";
+import { previousDowntime, lastSeenAlive, startHeartbeat, describeDowntime } from "./uptime.js";
 import { afterStart as afterShip } from "./dev.js";
 import { mediaName, saveFile, downloadSent, sentLabel, failureReporter, addAttachment } from "./files.js";
 import { classify, isForwarded } from "./incoming.js";
 import { voiceOn, transcribe, voiceGate, deleteQuietly } from "./voice.js";
-import { runLaptop, interruptedJobs, agentCanType } from "./laptop-control.js";
+import { runLaptop, interruptedJobs, agentCanType, resumeLine } from "./laptop-control.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
@@ -256,6 +256,16 @@ export function start() {
     }, 2000);
   });
   const down = previousDowntime(startedAt);
+  // Jobs that were waiting in line when the last run ended (src/job-line.js): they carry on after a quick restart,
+  // else they wait on hold for your "/line go". Read before the first heartbeat, like the line above.
+  const aliveAt = lastSeenAlive();
+  setTimeout(() => {
+    try {
+      resumeLine(aliveAt);
+    } catch (e) {
+      log("Couldn't bring back the job line:", e?.message || e);
+    }
+  }, 3000).unref?.();
   startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
   // .env was an empty folder from 2026-11-09 to 11-13 (made by Codex's seal for a path that didn't exist), so every
   // setting in it was silently ignored. Say so if it ever happens again.

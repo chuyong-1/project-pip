@@ -305,7 +305,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   changes the safety rules, the code that enforces them, or the undo machinery (`safetyFiles` in `src/dev.js`: the
   rule files, start-up scripts, `.gitignore`, `package.json`/lock, and since the 2026-11-13 review every file that
   enforces a rule here: the guards, `seals.js`, `laptop-control.js`, `core.js`, `brain.js`, `commands.js`,
-  `answers.js`, `actions.js`, `files.js`, `gmail.js`, `claude-cli.js`, `web.js`, `see.js`, `private.js`, `skills.js`,
+  `answers.js`, `actions.js`, `files.js`, `gmail.js`, `claude-cli.js`, `web.js`, `see.js`, `private.js`, `skills.js`, `job-line.js`,
   `store/drafts.js`, `store/questions.js`, `kill.js`, `tools/run-tests.mjs`): that one waits for "ship N" typed by the owner.
   The job files (the engines and job flow: `src/laptop.js` and what it was split into on 2026-11-16, `src/engines/`,
   `src/jobs/`, `src/agents.js`, `src/vscode.js`, `src/launch.js`; `JOB_FILES` in `src/dev.js`) wait too, but only when
@@ -408,8 +408,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   (`laptopAction("team")`, the same yes-gate as any job). Each part is then an ordinary laptop job (`startTeam` in
   `src/laptop-control.js`: the same engines, seals, limits and job line; never Chrome or screen control), all started
   at once; when every part has ended, one more job joins and checks them, with the parts' reports fenced as facts,
-  never instructions (`joinTask`). If the owner stopped a bot, the team is not joined. Teams live in memory, like
-  the job line: a restart loses the team (the files stay).
+  never instructions (`joinTask`). If the owner stopped a bot, the team is not joined. Teams live in memory: a
+  restart loses the team (the files stay), and a team's parts are not saved with the job line (2g).
 - `src/bots.js` is a safety file (a self-fix that changes it waits for "ship N"). Tested in `test/bots.test.js`.
 
 ## 2g. Working while the owner is away (owner's request on 2026-11-12: "remote control should be made as perfect as it
@@ -426,7 +426,17 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   (`SetThreadExecutionState`, like a video player) and lets go when the last job ends, when Pip stops, or if Pip dies.
   It changes no setting; closing the lid can still sleep the laptop. `PIP_KEEP_AWAKE=0` turns it off.
 - **The job line**: a job asked for while `MAX_JOBS` are working waits in line and starts by itself, oldest first, when
-  one finishes (`queue` in `src/laptop-control.js`; `/jobs` shows it). It lives in memory: a restart loses the line.
+  one finishes (`queue` in `src/laptop-control.js`; `/jobs` shows it).
+- **The line is kept across restarts (owner's request on 2026-11-16: "Save the job line"; asked what Pip should do with
+  the saved jobs when it comes back, they chose "Depends on how long").** The line is written to Pip's state whenever
+  it changes (`src/job-line.js`). Planned restarts wait until no jobs are left, so only a crash, a freeze or the
+  laptop going off cuts a line short. When Pip is back (`resumeLine` in `src/laptop-control.js`): if it was last
+  alive under 3 minutes ago (`lastSeenAlive` in `src/uptime.js`, the same 3 minutes as its "I was off" message),
+  the jobs carry on by themselves and Pip says so; if it was off longer, or can't tell for how long, **nothing
+  starts**: the jobs go on hold, Pip lists them, and they wait for the owner's own typed `/line go` (`/line drop`
+  forgets them, `/line` shows them). A yes from yesterday never fires by itself today. Only what `startJob` takes is
+  saved, and read back the same way; a team's parts are not saved (2h). Jobs that were *running* are still only
+  reported (`/rerun N`), as before. `src/job-line.js` is a safety file. Tested in `test/jobline.test.js`.
 - **A project job that asked something** carries on in its own folder and its kept session with the owner's answer
   (before, it became a plain job in the home folder).
 - **Verify, then one more go**: a laptop job whose answer names files that aren't on the laptop gets one automatic

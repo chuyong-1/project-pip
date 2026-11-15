@@ -21,6 +21,7 @@ export const COMMANDS = [
   { cmd: "/mail", desc: "important new emails" },
   { cmd: "/apps", desc: "your internship applications" },
   { cmd: "/jobs", desc: "laptop jobs running now" },
+  { cmd: "/line", desc: "jobs kept from before a restart: /line go, /line drop", arg: true },
   { cmd: "/stop", desc: "stop a job: /stop 5", arg: true },
   { cmd: "/rerun", desc: "run a job again: /rerun 5", arg: true },
   { cmd: "/run", desc: "do something on the laptop (asks first)", arg: true },

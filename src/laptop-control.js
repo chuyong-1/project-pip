@@ -18,6 +18,7 @@ import { rememberAnswer, recallAnswer } from "./decisions.js";
 import { teamAsk, planTeam, partTask, joinTask, teamLabel } from "./bots.js";
 import { keepAwake } from "./awake.js";
 import { findClaude } from "./claude-cli.js";
+import * as line from "./job-line.js";
 import { chromeBlock, chromeMode, asChromeMode } from "./chrome-ext.js";
 import { wantsScreen, screenApps, WANTS_CHROME } from "./brain.js";
 import { __setWatchDeps } from "./watch.js";
@@ -67,8 +68,13 @@ export function describeLaptop(action, target, { planner, builder, chrome, scree
 
 export const jobs = new Map();
 // Jobs asked for while MAX_JOBS were already working: they wait here and start by themselves, oldest first, as soon
-// as one finishes (you may be away, so nothing should need asking again). Kept in memory: a restart tells you.
+// as one finishes (you may be away, so nothing should need asking again). Saved whenever it changes (src/job-line.js),
+// so a crash or the laptop going off doesn't lose it: resumeLine below decides what happens when Pip is back.
 export const queue = [];
+// The line saved by the run before this one: handled once by resumeLine, and kept on disk until then.
+let savedBefore = line.savedLine();
+const keepLine = () => line.saveLine([...savedBefore, ...queue]);
+export const __reloadLine = () => (savedBefore = line.savedLine()); // tests: as if Pip had just started
 export const interruptedJobs = store.markJobsInterrupted(); // core.js tells you about these once WhatsApp is ready
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
 // How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
@@ -152,6 +158,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
   if (jobs.size >= MAX_JOBS) {
     queue.push({ task, opts: { planner, builder, chrome, screen, project, screenshot, study, updateEvery, dev: d, chain, onEnd } });
     log(`Job queued (${queue.length} waiting): ${String(task).slice(0, 120)}`);
+    keepLine();
     jobsChanged();
     return `⏳ ${jobs.size} jobs are already working (the most at once), so this one is *#${queue.length} in line*. It starts by itself as soon as one finishes, and I'll tell you. */jobs* shows the line.`;
   }
@@ -238,6 +245,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       // A job was waiting in line: it starts now.
       if (queue.length && jobs.size < MAX_JOBS) {
         const next = queue.shift();
+        keepLine();
         announce(`▶️ A job that was waiting in line is starting now:\n${startJob(next.task, next.opts)}`, "queue");
       }
     }
@@ -434,14 +442,59 @@ export function agentCanType(now = Date.now()) {
   return now < lastTyper.until ? lastTyper.id : null;
 }
 
+// Pip is back and a line was saved (owner's choice, 2026-11-16: "Depends on how long"; src/job-line.js). aliveAt: when
+// the run before this one was last known alive (lastSeenAlive in src/uptime.js). Under 3 minutes ago: the jobs carry
+// on by themselves, as they would have. Longer, or unknown: they go on hold and wait for your typed "/line go".
+export function resumeLine(aliveAt, now = Date.now()) {
+  const items = savedBefore;
+  savedBefore = [];
+  if (!items.length) return null;
+  const n = items.length;
+  if (!line.carriesOn(aliveAt, now)) {
+    line.holdLine(items);
+    keepLine();
+    log(`Job line: ${n} saved job(s) put on hold (I was off for a while, or can't tell for how long)`);
+    const text = `⏸️ *${n === 1 ? "A job was" : `${n} jobs were`} waiting in line when I went off.* I was away for a while, so I haven't started ${n === 1 ? "it" : "them"}:\n${line.lineList(items)}\n*/line go* starts ${n === 1 ? "it" : "them"} now · */line drop* forgets ${n === 1 ? "it" : "them"}`;
+    announce(text, "queue");
+    return text;
+  }
+  log(`Job line: ${n} saved job(s) carry on after a quick restart`);
+  const started = items.map((q) => startJob(q.task, q.opts).split("\n")[0]);
+  keepLine();
+  const text = `▶️ *I restarted, and ${n === 1 ? "the job that was" : `the ${n} jobs that were`} waiting in line ${n === 1 ? "carries" : "carry"} on:*\n${items.map((q, i) => `${i + 1}) ${String(q.task).replace(/\s+/g, " ").slice(0, 100)}\n   ${started[i]}`).join("\n")}`;
+  announce(text, "queue");
+  return text;
+}
+
+// "/line": the jobs on hold. "/line go" starts them (your typed go-ahead: each already had your yes when you asked
+// for it); "/line drop" forgets them. Commands never run for forwarded messages.
+export function lineCommand(arg = "") {
+  const a = String(arg).trim().toLowerCase();
+  const held = line.heldLine();
+  if (!a) {
+    const waiting = queue.length ? `⏳ *Waiting in line* (they start by themselves)\n${line.lineList(queue)}` : "";
+    const hold = held.length ? `⏸️ *On hold since I was off*\n${line.lineList(held)}\n*/line go* starts ${held.length === 1 ? "it" : "them"} · */line drop* forgets ${held.length === 1 ? "it" : "them"}` : "";
+    return [waiting, hold].filter(Boolean).join("\n") || "No jobs are waiting in line or on hold.";
+  }
+  if (!/^(?:go|start|drop|clear)$/.test(a)) return "Use */line* to see the jobs on hold, */line go* to start them, or */line drop* to forget them.";
+  if (!held.length) return "No jobs are on hold.";
+  line.takeHeld();
+  if (a === "drop" || a === "clear") return `🗑️ Dropped ${held.length === 1 ? "the job" : `the ${held.length} jobs`} on hold. Nothing was started.`;
+  const started = held.map((q) => startJob(q.task, q.opts).split("\n")[0]);
+  keepLine();
+  return `▶️ Started from the hold:\n${held.map((q, i) => `${i + 1}) ${String(q.task).replace(/\s+/g, " ").slice(0, 100)}\n   ${started[i]}`).join("\n")}`;
+}
+
 export const jobsActive = () => jobs.size > 0 || queue.length > 0 || store.recentJobs().some((j) => j.state === "waiting for your answer");
 
 export function listJobs() {
-  const line = queue.length ? `\n⏳ *Waiting in line* (they start by themselves)\n${queue.map((q, i) => `${i + 1}) ${String(q.task).slice(0, 100)}`).join("\n")}` : "";
+  const waitingLine = queue.length ? `\n⏳ *Waiting in line* (they start by themselves)\n${queue.map((q, i) => `${i + 1}) ${String(q.task).slice(0, 100)}`).join("\n")}` : "";
   const asking = store.recentJobs().filter((j) => j.state === "waiting for your answer");
   const ask = asking.length ? `\n❓ *Waiting for your answer*\n${asking.map((j) => `#${j.id} · ${String(j.task || "").slice(0, 90)}\n   Reply *#${j.id} your answer*, or */stop ${j.id}*`).join("\n")}` : "";
-  if (!jobs.size) return queue.length || ask ? `${line}${ask}`.trim() : "No jobs running.";
-  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}${line}${ask}`;
+  const onHold = line.heldLine().length;
+  const hold = onHold ? `\n⏸️ *On hold since I was off:* ${onHold} job${onHold === 1 ? "" : "s"} (*/line* shows ${onHold === 1 ? "it" : "them"})` : "";
+  if (!jobs.size) return queue.length || ask || hold ? `${waitingLine}${ask}${hold}`.trim() : "No jobs running.";
+  return `🛠️ *Running jobs*\n${[...jobs.values()].map((j) => `#${j.id} · ${j.state}\n   ${j.progress?.line?.() || `${Math.round((Date.now() - j.started) / 60000)} min`}\n   ${j.task.slice(0, 120)}`).join("\n")}${waitingLine}${ask}${hold}`;
 }
 
 export function stopJob(id) {
