@@ -1,7 +1,7 @@
 ---
 name: laptop
 description: The user's own Windows laptop — find or send files on it, screenshots, status, lock/shutdown, opening apps or websites, and background Claude Code jobs that build, run, organise or fix things.
-triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|screen|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|websites|browser|chrome|google|googling|online|internet|web|look up|search online|search the web|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|run|file|files|program|terminal|mouse|keyboard|visit|url|link|site|claude|chatgpt|codex|banao|kholo|chalao|band karo|hatao)\b|\b[a-z0-9-]+\.(?:com|ai|org|io|net|dev|app)\b
+triggers: \b(?:laptop|pc|computer|desktop|folder|folders|screenshot|[as]cr\w{0,4}sh\w{0,4}t|screen ?shot|screen|gpu|cpu|ram|processor|graphics(?: card)?|specs?|storage|hard ?(?:disk|drive)|artifact|chart|graph|diagram|slides?|presentation|infographic|poster|battery|status|lock|shut ?down|restart|reboot|sleep|open|launch|build|code|coding|install|vs ?code|vscode|app|apps|website|websites|browser|chrome|google|googling|online|internet|web|look up|search online|search the web|spotify|youtube|game|python|script|document|documents|downloads|pdf|docx|pptx|resume|cv|job|jobs|rename|move|copy|delete|organise|organize|run|file|files|program|terminal|mouse|keyboard|visit|url|link|site|claude|chatgpt|codex|banao|kholo|chalao|band karo|hatao)\b|\b[a-z0-9-]+\.(?:com|ai|org|io|net|dev|app)\b
 fields: laptop
 data: laptop_jobs
 ---

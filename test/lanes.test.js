@@ -41,6 +41,12 @@ assert.ok(!pickLanes("give her a smirk reply", { lastLanes: ["gmail"] }).include
 assert.ok(!pickLanes("take a screenshot of my laptop screen now please and send it here to me today", { lastLanes: ["gmail"] }).includes("gmail"), "long messages stand on their own");
 assert.ok(pickLanes("yes", { pendingLane: "laptop" }).includes("laptop"), "an answer goes to the question's area");
 assert.ok(pickLanes("ping sam about it", { chatNamed: true }).includes("whatsapp"), "naming a chat brings WhatsApp");
+// Real misses (nightly reviews, fixed 2026-11-15): each cost a second Claude call because the laptop skill wasn't loaded.
+for (const t of ["Take a screnshot", "Take a acreenshot", "Take a acrenshot", "What is the screnshot", // screenshot typos
+  "what is my graphics card and cpu", "give me my laptop specs", "how much ram do i have",
+  "Artifact of what we askrd What we got What we can make from them", "make a priority chart of our tasks"]) {
+  assert.ok(pickLanes(t).includes("laptop"), `"${t}" should load laptop (got ${pickLanes(t)})`);
+}
 
 // 3. A Gmail prompt carries no WhatsApp drafts, laptop jobs, tasks or WhatsApp conversation.
 store.addDraft({ chatId: "1@c.us", toName: "Ling", text: "SECRET-DRAFT-TEXT" });
