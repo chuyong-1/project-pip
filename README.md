@@ -420,7 +420,7 @@ Copy `.env.example` to `.env` (all optional).
 
 | Path | What |
 |---|---|
-| `src/tui.js` · `src/mascot.js` | The terminal app · Pip's pixel art and moods |
+| `src/tui.js` · `src/views/` · `src/mascot.js` | The terminal app (state, keys, layout) · what each tab shows, and the text helpers · Pip's pixel art and moods |
 | `src/core.js` · `src/wa.js` · `src/whatsapp-guard.js` | WhatsApp, reminders · WhatsApp helpers · the hard rules, enforced |
 | `src/commands.js` · `src/fastpath.js` | Your commands and the one front door · instant answers |
 | `src/brain.js` · `src/skills.js` · `skills/` | Claude's plan · picking skills · the skills themselves |

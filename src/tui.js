@@ -1,25 +1,44 @@
 // Terminal app: Pip the mascot on top, your assistant below. Built with Ink (React for terminals).
-import fs from "fs";
 import React, { useEffect, useRef, useState } from "react";
 import { render, Box, Text, useApp, useInput, useStdout } from "ink";
 import * as store from "./store.js";
 import * as index from "./messages.js";
-import { core, status, ask, fetchFile, start, stop, FILES_DIR, FRESH_CHAT } from "./core.js";
+import { core, status, ask, fetchFile, start, stop, FRESH_CHAT } from "./core.js";
 import { lines as logLines } from "./console-capture.js";
 import * as pip from "./mascot.js";
 import * as usage from "./usage.js";
 import { noteExit } from "./uptime.js";
 import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
-import * as graph from "./graph.js";
 import { commandMenu, suggestCommand } from "./command-list.js";
 import { chatTimeline, pickCopy, toClipboard } from "./clipboard.js";
-import * as dev from "./dev.js";
 import { botsOnline, teamsNow } from "./laptop-control.js";
 import { botOfTopic, allBots } from "./bots.js";
 import { count as recallCount } from "./recall.js";
 
+// The views (what each tab shows) and the text helpers live in src/views/ since 2026-11-16; this file is the app
+// itself: its state, the keys, and how the screen is put together. Everything is re-exported for callers and tests.
+import { TEAL, L, plain, wrap, strWidth, charWidth, sweep, gauge } from "./views/text.js";
+import { promptParts, Line, cellsToRow, bubbleBox } from "./views/render.js";
+import { chatLines } from "./views/chat.js";
+import { taskLines, taskOrder } from "./views/tasks.js";
+import { draftLines, draftOrder } from "./views/drafts.js";
+import { todayLines, inboxLines } from "./views/today.js";
+import { graphLines, safeGraph } from "./views/graph.js";
+import { appLines } from "./views/apps.js";
+import { devLines, safeDev } from "./views/devtab.js";
+import { resultLines, fileLines, qrLines } from "./views/search.js";
+export * from "./views/text.js";
+export * from "./views/render.js";
+export * from "./views/chat.js";
+export * from "./views/tasks.js";
+export * from "./views/drafts.js";
+export * from "./views/today.js";
+export * from "./views/graph.js";
+export * from "./views/apps.js";
+export * from "./views/devtab.js";
+export * from "./views/search.js";
+
 const h = React.createElement;
-const TEAL = "#2bb5a0";
 // The Tab row keeps only the everyday tabs (owner's choice, 2026-11-12: "there are way too many tabs… keep only those
 // important": Today, Chat, Tasks, Drafts, Dev). The others still exist and open with a command (/inbox, /apps, /know,
 // "? words", /file, /log); Esc goes back to Chat, and Tab from one of them goes on to Chat. Today shows new WhatsApp chats.
@@ -28,549 +47,12 @@ const LABEL = { inbox: "Inbox", today: "Today", chat: "Chat", tasks: "Tasks", dr
 // Tabs where ↑↓ pick a row and Enter acts on it (when the input is empty).
 const PICKABLE = new Set(["inbox", "tasks", "drafts"]);
 const CONFIRM_MS = Number(process.env.PIP_CONFIRM_MINUTES || 15) * 60_000; // an unanswered y/n gives up after this
-const PRI = { high: "#ef4444", normal: "#f59e0b", low: "#22c55e" };
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 const TIPS = [
   "remind me to call mom at 6pm", "tell Sam I'm running late", "#study make flashcards for OS unit 3", "/week",
   "applied to Zomato for SDE intern", "did Ling reply?", "check whatsapp", "/scene night", "/pet", "/help",
   "send me the lease pdf", "any internship interviews?", "/clear", "/apps",
 ];
-
-// A colour sweep across a word, teal → violet, one colour per letter.
-const SWEEP = [[43, 181, 160], [96, 165, 250], [167, 139, 250]];
-export function sweep(text) {
-  const chars = [...text];
-  return chars.map((ch, i) => {
-    const t = chars.length > 1 ? (i / (chars.length - 1)) * (SWEEP.length - 1) : 0;
-    const a = SWEEP[Math.floor(t)];
-    const b = SWEEP[Math.min(SWEEP.length - 1, Math.floor(t) + 1)];
-    const mix = (k) => Math.round(a[k] + (b[k] - a[k]) * (t - Math.floor(t)));
-    return [ch, `#${[0, 1, 2].map((k) => mix(k).toString(16).padStart(2, "0")).join("")}`];
-  });
-}
-// A small gauge: gauge(40) → "▰▰▱▱▱".
-export const gauge = (pct, cells = 5) => {
-  const on = Math.max(0, Math.min(cells, Math.round((Math.max(0, Math.min(100, pct)) / 100) * cells)));
-  return "▰".repeat(on) + "▱".repeat(cells - on);
-};
-
-// ---- text helpers ----
-
-// Columns a character takes in the terminal. Only real emoji (and CJK) are double width: symbols like ✻ ♥ ♪ │ are
-// single width, as the terminal draws them. A text symbol turned into an emoji by U+FE0F (e.g. ⚠️) becomes 2.
-const WIDE_EMOJI = /\p{Emoji_Presentation}/u;
-function charWidth(ch) {
-  const cp = ch.codePointAt(0);
-  if (cp === 0x200d || (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x1f3fb && cp <= 0x1f3ff)) return 0;
-  if (cp === 0xfe0f) return 1; // emoji style: the symbol before it is drawn 2 wide
-  if (cp < 0x1100) return 1;
-  if (WIDE_EMOJI.test(ch) || (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff00 && cp <= 0xff60)) return 2;
-  return 1;
-}
-const strWidth = (s) => [...s].reduce((n, c) => n + charWidth(c), 0);
-
-function wrap(text, width) {
-  const out = [];
-  for (const para of String(text).split("\n")) {
-    let line = "";
-    let w = 0;
-    for (const word of para.split(/(\s+)/)) {
-      const ww = strWidth(word);
-      if (w + ww > width && line.trim()) {
-        out.push(line.trimEnd());
-        line = "";
-        w = 0;
-        if (!word.trim()) continue;
-      }
-      if (ww > width) {
-        for (const c of word) {
-          if (w + charWidth(c) > width) {
-            out.push(line);
-            line = "";
-            w = 0;
-          }
-          line += c;
-          w += charWidth(c);
-        }
-      } else {
-        line += word;
-        w += ww;
-      }
-    }
-    out.push(line.trimEnd());
-  }
-  return out;
-}
-
-// WhatsApp formatting → plain terminal text.
-const plain = (s) => String(s || "").replace(/\*([^*\n]+)\*/g, "$1").replace(/(^|\s)_([^_\n]+)_/g, "$1$2");
-
-// A line is { text, color?, dim?, bold?, bg? }
-const L = (text, style = {}) => ({ text, ...style });
-
-function block(text, width, style, prefix = "  ") {
-  return wrap(plain(text), Math.max(10, width - strWidth(prefix))).map((t) => L(prefix + t, style));
-}
-
-// ---- views ----
-
-const hhmm = (ts) => new Date(ts).toTimeString().slice(0, 5);
-
-// The prompt line: cursor where you are typing (at the START when empty, before the grey hint),
-// scrolled sideways so the cursor always stays visible in long text.
-function promptParts({ text, pos }, placeholder, room) {
-  if (!text) return [h(Text, { key: "c", inverse: true }, " "), h(Text, { key: "p", dimColor: true }, placeholder)];
-  const chars = [...text];
-  let start = 0;
-  let before = chars.slice(0, pos);
-  while (strWidth(before.slice(start).join("")) > room - 12 && start < before.length) start++;
-  const shownBefore = (start ? "…" : "") + before.slice(start).join("");
-  const at = chars[pos] ?? " ";
-  let after = chars.slice(pos + 1).join("");
-  const left = room - strWidth(shownBefore) - strWidth(at);
-  if (strWidth(after) > left) after = [...after].slice(0, Math.max(0, left - 1)).join("") + "…";
-  return [h(Text, { key: "b" }, shownBefore), h(Text, { key: "c", inverse: true }, at), h(Text, { key: "a" }, after)];
-}
-
-// One timeline: AI conversation + command replies, in time order, then messages still waiting for an answer.
-function chatLines(data, width, local = [], inflight = []) {
-  const out = [];
-  const timeline = [
-    ...data.history.map((h) => ({ ...h, ts: h.ts || store.parseLocal(h.at)?.getTime() || 0, kind: "ai" })),
-    ...local.map((l) => ({ ...l, kind: "cmd" })),
-  ].sort((a, b) => a.ts - b.ts);
-  if (!timeline.length && !inflight.length) {
-    out.push(L("Say hi! Type below, or text your “Message yourself” chat on WhatsApp.", { dim: true }));
-    out.push(L("Try: remind me to call mom at 6pm · tell Sam I'm running late · /pet", { dim: true }));
-  }
-  const where = (s) => (s === "whatsapp" ? "WhatsApp" : "here");
-  for (const e of timeline) {
-    out.push(L(`› you  ${hhmm(e.ts)} · ${where(e.source)}`, { color: "#60a5fa", bold: true }));
-    out.push(...block(e.you, width, {}));
-    if (e.kind === "ai") out.push(e.who === "haiku" ? L("✦ Claude Haiku", { color: "#c4b5fd", bold: true }) : L("✻ Pip", { color: TEAL, bold: true }));
-    out.push(...block(e.reply ?? e.assistant, width, { color: "#d1d5db" }));
-    out.push(L(""));
-  }
-  // Waiting for an answer (hide one that has just been saved to the history, to avoid a double for a split second).
-  const answered = new Set(data.history.filter((h) => h.ts).map((h) => h.you));
-  const dots = ".".repeat((Date.now() / 400) % 4 | 0);
-  for (const m of inflight) {
-    if (answered.has(m.text) && data.history.some((h) => h.you === m.text && h.ts >= m.ts)) continue;
-    out.push(L(`› you  ${hhmm(m.ts)} · ${where(m.source)}`, { color: "#60a5fa", bold: true }));
-    out.push(...block(m.text, width, {}));
-    out.push(m.state === "thinking" ? L(`✻ Pip is thinking${dots}`, { color: TEAL }) : L("⏳ queued, Pip will get to it next", { dim: true }));
-    out.push(L(""));
-  }
-  return out;
-}
-
-// Days from today to that date (0 = today, 1 = tomorrow, -1 = yesterday).
-const dayOffset = (d, now = new Date()) =>
-  Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000);
-
-// "2026-11-11 15:00" → "tomorrow 15:00", "today 23:59", "Sat 15 Nov 09:00": easier to read than the raw date.
-export function friendly(s, now = new Date()) {
-  const d = store.parseLocal(s);
-  if (!d) return s || "";
-  const time = String(s).length > 10 ? ` ${String(s).slice(11, 16)}` : "";
-  const off = dayOffset(d, now);
-  if (off === 0) return `today${time}`;
-  if (off === 1) return `tomorrow${time}`;
-  if (off === -1) return `yesterday${time}`;
-  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}${time}`;
-}
-
-// Which group a task goes in on the Tasks view.
-export function taskGroup(t, now = new Date()) {
-  const d = store.parseLocal(t.due);
-  if (!d) return "No date";
-  const off = dayOffset(d, now);
-  if (off < 0 || (String(t.due).length > 10 && d < now)) return "Overdue";
-  if (off === 0) return "Today";
-  if (off === 1) return "Tomorrow";
-  if (off < 7) return "This week";
-  return "Later";
-}
-const GROUPS = ["Overdue", "Today", "Tomorrow", "This week", "Later", "No date"];
-const GROUP_COLOR = { Overdue: "#ef4444", Today: "#f59e0b", Tomorrow: TEAL };
-
-// Open tasks in the order the Tasks tab shows them (by group, then by time): what ↑↓ move through.
-export function taskOrder(tasks, now = new Date()) {
-  const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
-  const open = tasks.filter((t) => !t.done).sort((a, b) => key(a) - key(b) || a.id - b.id);
-  return GROUPS.flatMap((g) => open.filter((t) => taskGroup(t, now) === g));
-}
-
-function taskLines(data, width, selId = null) {
-  const now = new Date();
-  const open = data.tasks.filter((t) => !t.done);
-  const key = (t) => store.parseLocal(t.due)?.getTime() ?? Infinity;
-  open.sort((a, b) => key(a) - key(b) || a.id - b.id);
-  const out = [L(`${open.length} open · ${data.tasks.length - open.length} done   (↑↓ pick · Enter = done · /undo · /remove task N · /clear tasks · or just tell Pip)`, { dim: true })];
-  // Today's progress: tasks due today, and how many are done (a little bar to fill up).
-  const today = store.formatLocal(now, false);
-  const dueToday = data.tasks.filter((t) => String(t.due || "").startsWith(today));
-  if (dueToday.length) {
-    const doneToday = dueToday.filter((t) => t.done).length;
-    const bar = "▰".repeat(doneToday) + "▱".repeat(dueToday.length - doneToday);
-    const cheer = doneToday === dueToday.length ? "  all done for today! 🎉" : doneToday ? "  keep going 💪" : "";
-    out.push({ parts: [{ text: "Today ", bold: true }, { text: bar.slice(0, 20), color: TEAL }, { text: `  ${doneToday} of ${dueToday.length} done${cheer}`, dim: !cheer }] });
-  }
-  if (!open.length) out.push(L(""), L("Nothing to do. Nice!", { color: TEAL }));
-  for (const g of GROUPS) {
-    const list = open.filter((t) => taskGroup(t, now) === g);
-    if (!list.length) continue;
-    out.push(L(""), L(`${g} (${list.length})`, { bold: true, color: GROUP_COLOR[g], dim: !GROUP_COLOR[g] }));
-    for (const t of list) {
-      const due = t.due ? `  ${friendly(t.due, now)}` : "";
-      // The reminder's time only, when it's on the same day as the task.
-      const sameDay = t.remind_at && t.due && t.remind_at.slice(0, 10) === t.due.slice(0, 10);
-      const remind = `${t.remind_at ? `  ⏰ ${sameDay ? t.remind_at.slice(11, 16) : friendly(t.remind_at, now)}` : ""}${t.repeat ? `  ↻ ${t.repeat}` : ""}`;
-      const sel = t.id === selId;
-      out.push({ sel, parts: [
-        { text: sel ? "▶ " : "● ", color: sel ? TEAL : PRI[t.priority] || PRI.normal, bold: sel },
-        { text: `#${t.id} `, dim: true },
-        { text: t.title, bold: true, color: sel ? TEAL : undefined },
-        { text: due, color: GROUP_COLOR[g], dim: !GROUP_COLOR[g] },
-        { text: remind, dim: true },
-        { text: sel ? "   ↵ done" : "", color: TEAL },
-      ] });
-      if (t.notes) out.push(...block(t.notes, width, { dim: true }, "     "));
-    }
-  }
-  const done = data.tasks.filter((t) => t.done).slice(-5).reverse();
-  if (done.length) {
-    out.push(L(""), L("Recently done", { dim: true, bold: true }));
-    for (const t of done) out.push(L(`  ✓ #${t.id} ${t.title}`, { dim: true }));
-  }
-  return out;
-}
-
-// Drafts waiting for your yes, newest first: what ↑↓ move through on the Drafts tab.
-export const draftOrder = (drafts) => drafts.filter((d) => d.status === "pending").reverse();
-
-function draftLines(data, width, selId = null) {
-  const pending = draftOrder(data.drafts);
-  const out = [L("Nothing is sent to anyone until you say so and press y.  (↑↓ pick · Enter = send, asks y/n · /discard N)", { color: TEAL }), L("")];
-  if (!pending.length) out.push(L("No drafts. Try: tell Sam I'll be 10 minutes late", { dim: true }));
-  for (const d of pending) {
-    const sel = d.id === selId;
-    out.push({ sel, parts: [{ text: sel ? "▶ " : "", color: TEAL, bold: true }, { text: `#${d.id} `, dim: true }, { text: `→ ${d.toName}`, bold: true, color: sel ? TEAL : undefined }, { text: `  written ${friendly(d.created)}`, dim: true }, { text: sel ? "   ↵ send (asks y/n)" : "", color: TEAL }] });
-    out.push(...block(`“${d.text}”`, width, {}, "   "));
-    out.push(L(`   /send ${d.id}   /discard ${d.id}`, { dim: true }), L(""));
-  }
-  const old = data.drafts.filter((d) => d.status !== "pending").slice(-6).reverse();
-  if (old.length) {
-    out.push(L("History", { dim: true, bold: true }));
-    for (const d of old) {
-      const color = d.status === "sent" ? TEAL : d.status === "failed" ? "#ef4444" : undefined;
-      // ✓✓ when WhatsApp says it reached their phone (src/delivery.js), ✓ when it's only sent so far.
-      const tick = d.status === "sent" ? (d.delivered ? ` ✓✓ delivered ${friendly(d.delivered)}` : " ✓") : "";
-      out.push({ parts: [{ text: `  ${d.status}`, color, dim: !color }, { text: tick, color: TEAL }, { text: `  #${d.id} → ${d.toName}: ${d.text}`, dim: true }] });
-    }
-  }
-  return out;
-}
-
-// "in 25 min", "in 3 h", "in 2 days" (for the next reminder).
-function inTime(d, now = new Date()) {
-  const min = Math.round((d - now) / 60000);
-  if (min < 1) return "now";
-  if (min < 90) return `in ${min} min`;
-  if (min < 36 * 60) return `in ${Math.round(min / 60)} h`;
-  return `in ${Math.round(min / 1440)} days`;
-}
-const clipTo = (s, n) => {
-  const t = String(s || "").replace(/\s+/g, " ").trim();
-  return [...t].length > n ? [...t].slice(0, n - 1).join("") + "…" : t;
-};
-
-// The Today tab: everything that needs you, on one screen. Built only from what's already on this PC (tasks, drafts,
-// applications, the question Pip is waiting on, jobs, and which chats have new messages). No AI.
-export function todayLines(data, width, now = new Date(), jobs = []) {
-  const out = [L(now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), { bold: true, color: TEAL })];
-  let things = 0;
-  const section = (title, color) => out.push(L(""), L(title, { bold: true, color, dim: !color }));
-  const open = taskOrder(data.tasks, now);
-  const taskRow = (t, color) => ({ parts: [
-    { text: "  ● ", color: PRI[t.priority] || PRI.normal },
-    { text: `#${t.id} `, dim: true },
-    { text: t.title, bold: true },
-    { text: t.due ? `  ${friendly(t.due, now)}` : "", color, dim: !color },
-    { text: t.remind_at && !t.reminded ? `  ⏰ ${t.remind_at.slice(11, 16)}` : "", dim: true },
-  ] });
-
-  if (data.waiting) {
-    things++;
-    section("❓ Pip is waiting for your answer", "#fbbf24");
-    out.push(...block(plain(data.waiting.question).replace(/\s*\(waiting for yes\/no\)\s*$/, ""), width, {}, "  "));
-  }
-  if (jobs.length) {
-    things++;
-    section(`🛠️ Working on the laptop (${jobs.length})`, "#fbbf24");
-    for (const j of jobs) out.push(L(`  #${j.id} ${j.progress || j.state}`, {}));
-  }
-  const overdue = open.filter((t) => taskGroup(t, now) === "Overdue");
-  if (overdue.length) {
-    things++;
-    section(`Overdue (${overdue.length})`, GROUP_COLOR.Overdue);
-    overdue.slice(0, 4).forEach((t) => out.push(taskRow(t, GROUP_COLOR.Overdue)));
-    if (overdue.length > 4) out.push(L(`  …and ${overdue.length - 4} more on the Tasks tab`, { dim: true }));
-  }
-  const today = open.filter((t) => taskGroup(t, now) === "Today");
-  if (today.length) {
-    things++;
-    section(`Today (${today.length})`, GROUP_COLOR.Today);
-    today.slice(0, 6).forEach((t) => out.push(taskRow(t, GROUP_COLOR.Today)));
-    if (today.length > 6) out.push(L(`  …and ${today.length - 6} more on the Tasks tab`, { dim: true }));
-  }
-  const next = open
-    .filter((t) => t.remind_at && !t.reminded && store.parseLocal(t.remind_at) > now)
-    .sort((a, b) => store.parseLocal(a.remind_at) - store.parseLocal(b.remind_at))[0];
-  if (next) {
-    out.push(L(""), { parts: [{ text: "⏰ Next reminder: ", bold: true }, { text: next.title }, { text: `  ${inTime(store.parseLocal(next.remind_at), now)} (${friendly(next.remind_at, now)})`, dim: true }] });
-  }
-  const drafts = draftOrder(data.drafts);
-  if (drafts.length) {
-    things++;
-    section(`📝 Drafts waiting for your yes (${drafts.length})`, "#fbbf24");
-    for (const d of drafts.slice(0, 3)) out.push({ parts: [{ text: `  #${d.id} `, dim: true }, { text: `→ ${d.toName}: `, bold: true }, { text: `“${clipTo(d.text, Math.max(20, width - 24 - strWidth(d.toName)))}”` }] });
-  }
-  const inbox = data.inbox || [];
-  if (inbox.length) {
-    things++;
-    section(`💬 New on WhatsApp (${inbox.length} chat${inbox.length === 1 ? "" : "s"})`, "#60a5fa");
-    out.push(L(`  ${clipTo(inbox.slice(0, 5).map((x) => `${x.chat.name} (${x.count})`).join(" · "), width - 4)}`, {}));
-    out.push(L("  /inbox to read them", { dim: true }));
-  }
-  const soon = (data.apps || [])
-    .filter((a) => ["interview", "test"].includes(a.status) && a.when && store.parseLocal(a.when) > now)
-    .sort((a, b) => store.parseLocal(a.when) - store.parseLocal(b.when));
-  if (soon.length) {
-    things++;
-    section("💼 Coming up", "#f59e0b");
-    for (const a of soon.slice(0, 3)) out.push({ parts: [{ text: `  ${a.status === "interview" ? "🎤" : "📝"} ` }, { text: a.company, bold: true }, { text: ` ${a.status}`, dim: true }, { text: `  ${friendly(a.when, now)}`, color: "#f59e0b" }] });
-  }
-  const tomorrow = open.filter((t) => taskGroup(t, now) === "Tomorrow");
-  if (tomorrow.length) {
-    section(`Tomorrow (${tomorrow.length})`, GROUP_COLOR.Tomorrow);
-    out.push(L(`  ${clipTo(tomorrow.map((t) => t.title).join(" · "), width - 4)}`, { dim: true }));
-  }
-  if (data.outbox) out.push(L(""), L(`📮 ${data.outbox} message${data.outbox === 1 ? "" : "s"} from Pip waiting for WhatsApp to come back`, { color: "#f59e0b" }));
-  if (!things) out.push(L(""), L("All clear: nothing due, nothing waiting for you. 🎉", { color: TEAL }));
-  return out;
-}
-
-// The Inbox tab: chats where other people wrote in the last day, newest first, with the latest line of each. Read
-// from the search index on this PC: nothing is marked as read on WhatsApp, and none of it goes to the AI.
-export function inboxLines(items, width, selId = null, connected = true) {
-  const out = [L("New from other people, last 24 hours. Reading here never marks them as read.", { dim: true })];
-  if (!connected) out.push(L("WhatsApp isn't connected right now, so this is what I saw earlier.", { color: "#f59e0b" }));
-  if (!items.length) return [...out, L(""), L("Nothing new. 🎉", { color: TEAL })];
-  for (const x of items) {
-    const sel = x.chat.id === selId;
-    const last = x.last;
-    const body = last.hasMedia ? `📎 ${last.filename || last.type}${last.body ? ` — ${last.body}` : ""}` : last.body;
-    const who = x.chat.isGroup ? `${last.from}: ` : "";
-    out.push(L(""), { sel, parts: [
-      { text: sel ? "▶ " : "  ", color: TEAL, bold: true },
-      { text: x.chat.name, bold: true, color: sel ? TEAL : "#60a5fa" },
-      { text: `  ${x.count} new · ${hhmm(last.ts * 1000)}`, dim: true },
-      { text: sel ? "   ↵ open" : "", color: TEAL },
-    ] });
-    out.push(L(`    ${clipTo(who + body, Math.max(20, width - 6))}`, { color: "#d1d5db" }));
-  }
-  return out;
-}
-
-// The knowledge graph (src/graph.js): what Pip knows and how things connect. With nothing picked, the most connected
-// things as little trees; type a name in this tab (or /know name) to explore one.
-const KIND_COLOR = { person: "#60a5fa", company: "#f59e0b", course: "#a78bfa", project: "#2dd4bf", place: "#f472b6", task: "#22c55e", date: "#9ca3af", note: "#fbbf24", thing: "#e5e7eb", event: "#fb923c", you: TEAL };
-function graphTree(nb, out, { max = 10, kids = 3 } = {}) {
-  const k = nb.node.kind;
-  out.push({ parts: [{ text: `${graph.ICON[k] || "•"} ` }, { text: nb.node.label, bold: true, color: KIND_COLOR[k] }, { text: k !== "thing" ? `  ${k}` : "", dim: true }] });
-  const branches = nb.tree.slice(0, max);
-  if (!branches.length) out.push(L("   └─ nothing linked yet", { dim: true }));
-  branches.forEach((b, i) => {
-    const last = i === branches.length - 1;
-    const item = (prefix, x) => ({ parts: [
-      { text: prefix, color: "#4b5563" },
-      { text: `${x.out ? "" : "← "}${x.rel} ${x.out ? "→ " : ""}`, dim: true },
-      { text: `${graph.ICON[x.other?.kind] || "•"} ${x.other?.label || "?"}`, color: KIND_COLOR[x.other?.kind] },
-      { text: x.learned ? `  #${x.learned}` : "", dim: true },
-    ] });
-    out.push(item(`   ${last ? "└" : "├"}─ `, b));
-    b.children.slice(0, kids).forEach((c, j) => out.push(item(`   ${last ? " " : "│"}    ${j === Math.min(kids, b.children.length) - 1 ? "└" : "├"}─ `, c)));
-  });
-}
-function safeGraph() {
-  try {
-    return graph.buildGraph();
-  } catch {
-    return null;
-  }
-}
-function graphLines(data, focus) {
-  const g = data.graph;
-  if (!g) return [L("Building the picture…", { dim: true })];
-  const out = [];
-  if (focus) {
-    const nb = graph.neighborhood(focus, g);
-    out.push(L(`Exploring “${focus}” · type another name · Esc for the overview · /unlearn N removes a learned link`, { dim: true }), L(""));
-    if (!nb) return [...out, L(`I don't know anything about “${focus}” yet.`, { dim: true })];
-    graphTree(nb, out, { max: 14, kids: 4 });
-    return out;
-  }
-  const o = graph.overview(g);
-  const counts = Object.entries(o.count).map(([k, v]) => ({ text: `${graph.ICON[k] || "•"} ${graph.kindCount(k, v)}  `, color: KIND_COLOR[k] }));
-  out.push({ parts: counts.length ? counts : [{ text: "Nothing yet. Tell Pip about your life and it'll start connecting things.", dim: true }] });
-  out.push(L(`${o.edges} links · ${o.learned} learned from what you said · type a name to explore it`, { dim: true }));
-  for (const hub of o.hubs.slice(0, 6)) {
-    out.push(L(""));
-    graphTree(graph.neighborhood(hub.label, g), out, { max: 4, kids: 1 });
-  }
-  const learned = graph.listLearned().slice(-6).reverse();
-  if (learned.length) {
-    out.push(L(""), L("Learned from what you said (newest first)", { dim: true, bold: true }));
-    for (const l of learned) out.push(L(`  #${l.id} ${l.from} —${l.relation}→ ${l.to}`, { dim: true }));
-  }
-  return out;
-}
-
-// Your internship / job applications (src/apps.js), by status.
-const APP_ORDER = ["offer", "interview", "test", "applied", "rejected"];
-const APP_STYLE = { offer: ["🎉", "#22c55e"], interview: ["🎤", "#f59e0b"], test: ["📝", "#f59e0b"], applied: ["📨", "#9ca3af"], rejected: ["✖", "#6b7280"] };
-function appLines(data) {
-  const apps = data.apps || [];
-  const out = [L("“applied to Zomato for SDE intern” · “interview at Zomato on 20 Nov 10am” · /apps check (email)", { dim: true })];
-  if (!apps.length) return [...out, L(""), L("No applications logged yet.", { dim: true })];
-  for (const s of APP_ORDER) {
-    const list = apps.filter((a) => a.status === s);
-    if (!list.length) continue;
-    const [icon, color] = APP_STYLE[s];
-    out.push(L(""), L(`${icon} ${s[0].toUpperCase()}${s.slice(1)} (${list.length})`, { bold: true, color }));
-    for (const a of list) {
-      out.push({ parts: [
-        { text: `  #${a.id} `, dim: true },
-        { text: a.company, bold: s !== "rejected", dim: s === "rejected" },
-        { text: a.role ? ` · ${a.role}` : "", dim: true },
-        { text: a.when && ["interview", "test"].includes(s) ? `  ${friendly(a.when)}` : "", color },
-        { text: `  applied ${friendly(a.applied)}`, dim: true },
-      ] });
-    }
-  }
-  return out;
-}
-
-// The Dev tab: Pip's self-fixes (src/dev.js). Live progress of a running one, then each fix with what was wrong,
-// how it was fixed, its checks and what you can do next. Built from data/dev.json and the running jobs.
-const DEV_COLOR = { "ready to ship": "#22c55e", "waiting for your answer": "#fbbf24", "tests failed": "#ef4444", failed: "#ef4444", "rolled back": "#f59e0b", working: TEAL, shipping: TEAL };
-export function devLines(data, width, jobs = []) {
-  const d = data.dev || { items: [], lessons: 0 };
-  const out = [
-    L("/dev <what to fix or add> · ship N (make it live) · drop N · /dev #N <answer or change>", { dim: true }),
-    L(`📘 ${d.lessons} lesson${d.lessons === 1 ? "" : "s"} learned so far (docs/SELF-FIX.md): each fix reads them first and adds its own.`, { dim: true }),
-  ];
-  const running = jobs.filter((j) => j.dev);
-  for (const j of running) {
-    out.push(L(""), L(`🛠️ Self-fix #${j.dev} · job #${j.id} · working now`, { bold: true, color: TEAL }));
-    out.push(...block(j.progress || j.state, width, { color: "#e5e7eb" }));
-  }
-  // Hidden by /clear dev (src/clear.js): finished fixes you tidied away (/dev all still lists them).
-  const items = [...(d.items || [])].reverse().filter((x) => !x.hidden && !(x.state === "working" && running.some((j) => j.dev === x.id)));
-  if (!items.length && !running.length) return [...out, L(""), L("No self-fixes yet. Try: /dev the /week list skips Sundays", { dim: true })];
-  for (const x of items.slice(0, 12)) {
-    const color = DEV_COLOR[x.state];
-    out.push(L(""), { parts: [
-      { text: `${dev.stateIcon(x.state)} #${x.id} `, bold: true, color },
-      { text: x.state, color, bold: true },
-      { text: x.updated ? `  ${hhmm(x.updated)}` : "", dim: true },
-      { text: x.files?.length ? `  · ${x.files.length} file${x.files.length === 1 ? "" : "s"}` : "", dim: true },
-    ] });
-    out.push(...block(`“${x.title || x.request}”`, width, {}));
-    if (x.question && x.state === "waiting for your answer") out.push(...block(`❓ ${x.question}  → /dev #${x.id} your answer`, width, { color: "#fbbf24" }));
-    if (x.issue) out.push(...block(`What was wrong: ${x.issue}`, width, { color: "#d1d5db" }));
-    if (x.fix) out.push(...block(`How it was fixed: ${x.fix}`, width, { color: "#d1d5db" }));
-    if (x.tests) out.push(L(`  Checks: ${x.tests}`, { dim: true }));
-    if (x.state === "ready to ship") out.push(L(`  → ship ${x.id} to make it live · drop ${x.id} to throw it away`, { color: "#22c55e" }));
-  }
-  return out;
-}
-function safeDev() {
-  try {
-    return { items: dev.loadDev().items, lessons: dev.lessonCount() };
-  } catch {
-    return { items: [], lessons: 0 };
-  }
-}
-
-function resultLines(results, empty, width, files) {
-  if (!results) return [L(empty, { dim: true })];
-  if (!results.items.length) return [L(`Nothing found for “${results.query}”.`, { dim: true })];
-  const took = results.ms !== undefined ? ` in ${results.ms < 1 ? results.ms.toFixed(2) : Math.round(results.ms)} ms` : "";
-  const out = [L(`${results.items.length} result(s) for “${results.query}”${took}${files ? "   (/get N to fetch a file)" : ""}`, { dim: true }), L("")];
-  results.items.forEach((m, i) => {
-    out.push(...wrap(index.describe(m), width - 6).map((t, j) => (j ? L(`     ${t}`) : { parts: [{ text: `${String(i + 1).padStart(3)}. `, color: TEAL }, { text: t, color: m.hasMedia ? "#fbbf24" : undefined }] })));
-  });
-  return out;
-}
-
-function fileLines(data, results, width) {
-  const out = resultLines(results, "Type part of a file name to find it in your chats. Then /get N.", width, true);
-  let saved = [];
-  try {
-    saved = fs.readdirSync(FILES_DIR).sort().reverse().slice(0, 10);
-  } catch {}
-  if (saved.length) {
-    out.push(L(""), L(`Saved files (${FILES_DIR})`, { dim: true, bold: true }));
-    for (const f of saved) out.push(L(`  📎 ${f.replace(/^\d+_/, "")}`, { dim: true }));
-  }
-  return out;
-}
-
-function qrLines() {
-  return [
-    L("Link WhatsApp: on your phone open WhatsApp → Settings → Linked devices → Link a device, and scan:", { color: TEAL, bold: true }),
-    L(""),
-    ...status.qr.split("\n").map((t) => L(t)),
-  ];
-}
-
-// ---- rendering helpers ----
-
-function Line({ line, width }) {
-  if (line.parts) {
-    return h(Text, { wrap: "truncate" }, ...line.parts.map((p, i) =>
-      h(Text, { key: i, color: p.color, dimColor: p.dim, bold: p.bold }, p.text)));
-  }
-  return h(Text, { wrap: "truncate", color: line.color, dimColor: line.dim, bold: line.bold }, line.text || " ");
-}
-
-function cellsToRow(cells, key) {
-  // merge runs of equal style to keep the element count small
-  const runs = [];
-  for (const c of cells) {
-    const last = runs[runs.length - 1];
-    if (last && last.fg === c.fg && last.bg === c.bg) last.text += c.ch;
-    else runs.push({ text: c.ch, fg: c.fg, bg: c.bg });
-  }
-  return h(Text, { key, wrap: "truncate" }, ...runs.map((r, i) => h(Text, { key: i, color: r.fg, backgroundColor: r.bg }, r.text)));
-}
-
-// Speech bubble at most `maxWidth` columns wide; long text wraps onto up to 3 lines instead of being cut off.
-function bubbleBox(text, maxWidth) {
-  const inner = Math.max(4, maxWidth - 4);
-  let rows = wrap(text, inner);
-  if (rows.length > 3) {
-    rows = rows.slice(0, 3);
-    let last = rows[2];
-    while (last && strWidth(last) > inner - 1) last = [...last].slice(0, -1).join("");
-    rows[2] = last + "…";
-  }
-  const w = Math.max(...rows.map(strWidth));
-  return [`╭${"─".repeat(w + 2)}╮`, ...rows.map((r) => `│ ${r}${" ".repeat(w - strWidth(r))} │`), `╰${"─".repeat(w + 2)}╯`];
-}
 
 // ---- the app ----
 
@@ -882,7 +364,7 @@ export function App() {
 
     // Commands handled by the engine, and everything else → Claude. (The newer ones — /week, /apps, /picks, /unpick,
     // /quiet, /mail — used to be turned away here as "Unknown command"; they only worked from WhatsApp.)
-    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|stop|rerun)\b/i.test(text);
+    const laptopCmd = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|line|stop|rerun)\b/i.test(text);
     const engineCmd = laptopCmd || /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|clean|know|unlearn|recall|bots?|council|team|smart|think|mistakes|answers|forget-answer|dev|ship|drop)\b/i.test(text);
     const chatCmd = /^\/(ask|haiku|pip|smart|think)\b/i.test(text); // plain Haiku chat, switching modes, thinking harder
     if (!text.startsWith("/") || engineCmd) {
