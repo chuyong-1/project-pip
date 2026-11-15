@@ -21,21 +21,29 @@ export function findClaude() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
-// Environment for every Claude Code call: your subscription login (never an API key) and no prompt cache.
-// Claude Code writes each prompt to a 1-hour cache that costs double, but every Pip message is different and they're
-// spread out, so the cache was almost never read back: switching it off halved the cost per message (measured
-// 2026-11-09: $0.0011 → $0.0005 at list prices). Set PIP_PROMPT_CACHE=1 to turn it back on.
+// Environment for every Claude Code call: your subscription login (never an API key) and a 5-minute prompt cache.
+// History: Claude Code's default 1-hour cache costs double to write and was almost never read back (Pip's messages
+// are spread out), so it was switched off on 2026-11-09 ($0.0011 → $0.0005 per message at list prices). The 5-minute
+// cache is cheaper to write (1.25×) and the start of every system prompt (core rules, ~3,200 tokens) is the same for
+// every skill set, so any message within 5 minutes of the last one reads it back at 0.1×. Measured on 2026-11-15
+// (owner: "why not use caching for faster responses?", tools/cache-bench.mjs, 2 runs each way, 8 Haiku messages):
+// about 0.25 s faster per message in a burst (2.87 s → 2.59 s on average) and ~45% less input in a burst; 58% of real
+// messages come within 5 minutes of the one before, so on average a bit cheaper, never double.
+// PIP_PROMPT_CACHE=0 turns it off; =1 uses Claude Code's own default (1 hour).
 function cliEnv() {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; // make sure the CLI uses your subscription login
-  if (process.env.PIP_PROMPT_CACHE !== "1") env.DISABLE_PROMPT_CACHING = "1";
+  const cache = process.env.PIP_PROMPT_CACHE;
+  if (cache === "0") env.DISABLE_PROMPT_CACHING = "1";
+  else if (cache !== "1") env.CLAUDE_CODE_PROMPT_CACHE_TTL = "5m";
   return env;
 }
 
 // How each Claude call went (for /why): pre-started or fresh, time, tokens. Read and cleared with takeCalls().
 const calls = [];
 const noteCall = (via, t0, usage = {}) =>
-  calls.push({ via, ms: Date.now() - t0, in: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0), out: usage.output_tokens || 0 });
+  calls.push({ via, ms: Date.now() - t0, in: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0), out: usage.output_tokens || 0,
+    ...(usage.cache_read_input_tokens ? { cacheRead: usage.cache_read_input_tokens } : {}), ...(usage.cache_creation_input_tokens ? { cacheWrite: usage.cache_creation_input_tokens } : {}) });
 export const takeCalls = () => calls.splice(0, calls.length);
 
 function runCli(system, prompt, extraArgs, model = MODEL) {

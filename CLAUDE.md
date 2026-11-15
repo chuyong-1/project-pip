@@ -443,6 +443,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   on the same Haiku, with every skill loaded and a push to either do it or ask one sharp question with options. The
   second answer is used only if it acts or stops giving up; a real rule ("needs your yes") just gets restated. `/why`
   shows `retried`. Tested in `test/nevergiveup.test.js`.
+- **A 5-minute prompt cache (owner's request on 2026-11-15: "why not use caching for faster responses?", then "Yes, try
+  and measure"):** Pip's Claude calls use Claude Code's prompt cache with a 5-minute lifetime (`cliEnv` in
+  `src/claude-cli.js`; the 1-hour one stays off, it doubled the cost). Measured with `tools/cache-bench.mjs`: about
+  0.25 s faster per message in a burst and less input on average. Same model, same prompt; `PIP_PROMPT_CACHE=0` turns
+  it off. `/why` shows each call's `cacheRead` / `cacheWrite`.
 - **Out of Claude usage in a chat** (`src/chat-limit.js`): the reply says when it's back (from Claude's own message),
   what still works without Claude, and Pip messages the owner once it's back with what they asked meanwhile, without
   running any of it. The chat is never switched to another company's AI (see 2f).
