@@ -177,5 +177,23 @@ console.log("All hard-rule tests passed.");
   const { continueJob, stopJob } = await import("../src/laptop-control.js");
   assert.match(continueJob(424242, "blue"), /isn't waiting/);
   assert.match(stopJob(424242), /No running job/);
+
+  // "#N use the claude app" / "#N use chrome" (2026-11-15, job #23): the typed answer can name the way in, but only
+  // through the normal yes-gate — the reply is the yes QUESTION, no job starts, and the old job stays waiting.
+  process.env.PIP_CHROME_EXT_CHECK = "0"; // this machine's real Chrome must not decide the test
+  const store2 = await import("../src/store.js");
+  store2.recordJob({ id: 4242, task: "look at my scheduler", state: "waiting for your answer", question: "Can you send a screenshot?",
+    resume: { task: "look at my scheduler", done: "no browser controls", planner: null, builder: "sol", chrome: false, screen: false, chain: 0, where: "laptop" } });
+  const viaApp = await continueJob(4242, "use the claude app");
+  assert.match(viaApp, /mouse and keyboard/i, "the yes question says mouse and keyboard");
+  assert.match(viaApp, /only in claude/i, "and names the app");
+  assert.equal(store2.recentJobs().find((j) => j.id === 4242).state, "waiting for your answer", "the old job keeps waiting until the yes");
+  let ranApp = false;
+  const no = await continueJob(4242, "use the claude app", { confirmSend: async () => ((ranApp = true), false) });
+  assert.ok(ranApp && /didn't do that/.test(no), "a no cancels it; nothing started");
+  const viaChrome = await continueJob(4242, "try it in chrome");
+  assert.match(viaChrome, /read-only/i, "a chrome answer gets a read-only Chrome yes question");
+  assert.equal(store2.recentJobs().find((j) => j.id === 4242).state, "waiting for your answer");
+  delete process.env.PIP_CHROME_EXT_CHECK;
   console.log("Chrome and Codex tool-limit tests passed.");
 }

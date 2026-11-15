@@ -1471,7 +1471,12 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
   const allCodex = b.engine !== "claude" && (!planner || isCodex(planner) || toldSwitch);
   const bill = allCodex ? "on your ChatGPT plan" : `cost ≈ ${money(cost)}${isCodex(builder) || isCodex(planner) ? " + ChatGPT plan" : ""}`;
   if (job.question) {
-    return `❓ *Job #${job.id} needs you*${who} · ${progress.minutes()} min:\n${clipText(summary, 1500)}\n\n*${job.question}*\nReply *#${job.id} your answer* to continue, or */stop ${job.id}*.\n_${bill}_`;
+    // The job had no browser and no screen but its words say it needed the web (job #23, 2026-11-15: "no browser
+    // controls or internet access"): say both ways out, so the owner isn't left guessing.
+    const ways = !job.chrome && !job.screen && /no internet|internet access|no browser|browser controls|couldn[’']?t (?:reach|open|access|load)|offline|no network/i.test(`${summary} ${job.question}`)
+      ? `\n🌐 This job has no browser and no screen control. Answer *#${job.id} use chrome* (your Chrome, after your yes) or *#${job.id} use the claude app* (your mouse and keyboard in that app, after your yes).`
+      : "";
+    return `❓ *Job #${job.id} needs you*${who} · ${progress.minutes()} min:\n${clipText(summary, 1500)}\n\n*${job.question}*${ways}\nReply *#${job.id} your answer* to continue, or */stop ${job.id}*.\n_${bill}_`;
   }
   // The job's own words count: if it says something failed, the heading says so too.
   const head = !check.ok ? `🛠️ Job #${job.id} finished${who}, but something's missing` : reportsProblem(summary) ? `⚠️ Job #${job.id} finished${who}, but it hit a problem` : `🛠️ Job #${job.id} done${who}`;

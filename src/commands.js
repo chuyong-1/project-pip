@@ -470,7 +470,7 @@ function jobCommands(text, lower, { confirmSend }) {
   if (lower === "/projects") return describeProjects();
   if (lower === "/projects help") return PROJECTS_HELP;
   // "#5 use the blue one": your answer to a job that stopped to ask you something. It continues with your answer.
-  if ((m = text.trim().match(/^#(\d+)\s+([\s\S]{1,1000})$/))) return continueJob(Number(m[1]), m[2].trim());
+  if ((m = text.trim().match(/^#(\d+)\s+([\s\S]{1,1000})$/))) return continueJob(Number(m[1]), m[2].trim(), { confirmSend });
   // /rerun N: start an earlier job again with the same instructions (asks for your yes like any job).
   // "/rerun N chrome": the same, in your Chrome (you typed "chrome": your words decide, CLAUDE.md 2b).
   if ((m = lower.match(/^\/rerun\s+#?(\d+)(\s+(?:in\s+|with\s+)?chrome)?[\s.!]*$/))) {

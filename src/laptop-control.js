@@ -19,6 +19,7 @@ import { teamAsk, planTeam, partTask, joinTask, teamLabel } from "./bots.js";
 import { keepAwake } from "./awake.js";
 import { findClaude } from "./claude-cli.js";
 import { chromeBlock, chromeMode, asChromeMode } from "./chrome-ext.js";
+import { wantsScreen, screenApps, WANTS_CHROME } from "./brain.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
@@ -269,9 +270,22 @@ Carry on from where it stopped; don't redo finished steps.`;
 // that knows what was already done.
 // auto: the answer came from memory (src/decisions.js), not from you: it isn't learned again, and counts towards the
 // limit of answers from memory in a row. Your own answers are remembered for the next time a job asks the same.
-export function continueJob(id, answer, { auto = false } = {}) {
+export function continueJob(id, answer, { auto = false, confirmSend = null } = {}) {
   const waiting = store.recentJobs().find((j) => Number(j.id) === Number(id) && j.state === "waiting for your answer" && j.resume);
   if (!waiting) return `⚠️ Job #${id} isn't waiting for an answer.`;
+  // "#N use the claude app" / "#N use chrome" (owner, 2026-11-15: job #23 ran sealed because their first message named
+  // no site or app, then the answer couldn't add access): the owner's OWN typed answer can name the way in, and the
+  // continuation goes through laptopAction's normal yes-gate — the question names the app or says read-only Chrome —
+  // never straight to startJob. Decided by code (wantsScreen/screenApps/WANTS_CHROME in brain.js, chromeMode in
+  // chrome-ext.js); never from a remembered answer (auto), never for project or self-fix continuations. The waiting
+  // job stays waiting until the yes, so "no" loses nothing (/stop N still drops it).
+  if (!auto && !waiting.resume.dev && !waiting.resume.project) {
+    const screen = !waiting.resume.screen && wantsScreen(answer) ? screenApps(answer) : false;
+    const chrome = !screen && !waiting.resume.chrome && WANTS_CHROME.test(answer) ? chromeMode(answer) : false;
+    if (screen || chrome) {
+      return laptopAction("task", continuationTask(waiting, answer), { confirmSend, planner: waiting.resume.planner, builder: waiting.resume.builder, ...(screen ? { screen } : {}), ...(chrome ? { chrome } : {}) });
+    }
+  }
   // A Chrome job can't carry on without the extension: it keeps waiting, so "#N answer" works once it's installed.
   if (waiting.resume.chrome && !waiting.resume.dev && !waiting.resume.project) {
     const blocked = chromeBlock();

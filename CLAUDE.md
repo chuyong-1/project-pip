@@ -152,6 +152,14 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     Task Manager, terminals/PowerShell/cmd (Pip's own window), the Codex app), never "always" (each job asks again).
     Only MCP questions reach Pip (`granular`: `mcp_elicitations` only); every other approval stays refused. The yes
     question names the app ("screen control, only in claude").
+    **An answer can name the way in (owner, 2026-11-15: job #23 ran sealed — "hey can you understand what my schedular
+    does?" named no site or app — and the pasted question left no way to add access; "whhy cant codex just use my
+    claude app"):** when a waiting job's typed answer names a desktop app ("#N use the claude app") or Chrome
+    ("#N use chrome"), the continuation goes through `laptopAction`'s normal yes-gate as a screen or (read-only)
+    Chrome job (`continueJob` in `src/laptop-control.js`, by code: `wantsScreen`/`screenApps`/`WANTS_CHROME`/
+    `chromeMode`); the waiting job stays waiting until the yes. Never from a remembered answer, never for project or
+    self-fix continuations. A question from a job with neither Chrome nor screen whose words say it needed the web
+    now names both answers (`src/laptop.js`). Tested in `test/rules.test.js`.
   - Never use `danger-full-access` or
     `--dangerously-bypass-approvals-and-sandbox`.
   - **Claude Code** (`claude -p`) in its `auto` permission mode (its own safety checks stay on). Do not switch it to
