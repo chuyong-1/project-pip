@@ -12,6 +12,7 @@ import { noteExit } from "./uptime.js";
 import { sceneGrid, overlay, periodAt, skyColor, PERIODS } from "./scene.js";
 import * as graph from "./graph.js";
 import { commandMenu, suggestCommand } from "./command-list.js";
+import { chatTimeline, pickCopy, toClipboard } from "./clipboard.js";
 import * as dev from "./dev.js";
 import { botsOnline, teamsNow } from "./laptop-control.js";
 import { botOfTopic, allBots } from "./bots.js";
@@ -813,9 +814,17 @@ export function App() {
       reload();
       return note(`↩️ #${t.id} ${t.title} is open again.`);
     }
+    // /copy: a reply's clean text onto the Windows clipboard (src/clipboard.js). Only this PC; nothing is sent anywhere.
+    if ((m = lower.match(/^\/copy(?:\s+(.+))?$/))) {
+      const pick = pickCopy(m[1], chatTimeline(dataRef.current.history, local, store.parseLocal));
+      if (pick.error) return note(pick.error);
+      const ok = await toClipboard(pick.text);
+      if (!ok) return note("⚠️ Couldn't reach the clipboard. Shift+drag still selects text on the screen.");
+      return say(`Copied ${pick.what} 📋 (Ctrl+V to paste)`, 2500);
+    }
     if (lower === "/help") {
       setView("chat");
-      return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /pet · /quit");
+      return note("/new · /resume · #topic · /topics · /clear · /week · /apps · /jobs · Tab: views · ? words · /memory · /picks · /quiet · /send N · /done N · /copy · /pet · /quit");
     }
     const viewCmd = lower.match(/^\/(chat|tasks|drafts|search|files|log|graph|today|inbox|apps|dev)$/);
     if (viewCmd) {

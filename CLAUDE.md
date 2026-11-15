@@ -576,6 +576,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   the full screen Windows Terminal turned the wheel into ↑/↓ (the typed history), so Pip asks the terminal for mouse
   events (SGR mode, `runTui` in `src/tui.js`): the wheel scrolls 3 lines, clicks are ignored, Shift+drag still selects
   text. `PIP_MOUSE=0` turns it off.
+- **Copying text (owner's request on 2026-11-15: "have a provision where i can copy text from pip"):** `/copy` puts
+  Pip's last reply on the Windows clipboard as clean text (`/copy 2` the one before, `/copy me` what the owner typed
+  last, `/copy all` the chat on screen). Only this PC's clipboard, through PowerShell's `Set-Clipboard` with the text on
+  stdin; nothing is sent anywhere or to Claude (`src/clipboard.js`, tested in `test/clipboard.test.js`).
 - Tasks, drafts, the message index and saved files stay in `data/`.
 - A damaged data file is never overwritten with an empty one (`src/store/json.js`, review 2026-11-13): it's kept as
   `<file>.damaged-<time>`, the newest backup that parses is put back, and the owner is told once.

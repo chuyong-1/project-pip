@@ -10,6 +10,7 @@ export const COMMANDS = [
   { cmd: "/del", desc: "delete a task: /del 3", arg: true },
   { cmd: "/remove", desc: "remove a task: /remove task 1", arg: true },
   { cmd: "/undo", desc: "bring back the task you just finished here" },
+  { cmd: "/copy", desc: "copy Pip's last reply · /copy 2 · /copy me · /copy all" },
   { cmd: "/drafts", desc: "messages waiting for your yes" },
   { cmd: "/send", desc: "send a draft (asks y/n): /send 2", arg: true },
   { cmd: "/discard", desc: "throw a draft away: /discard 2", arg: true },
