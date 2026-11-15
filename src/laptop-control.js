@@ -18,6 +18,7 @@ import { rememberAnswer, recallAnswer } from "./decisions.js";
 import { teamAsk, planTeam, partTask, joinTask, teamLabel } from "./bots.js";
 import { keepAwake } from "./awake.js";
 import { findClaude } from "./claude-cli.js";
+import { chromeBlock } from "./chrome-ext.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 
@@ -142,6 +143,11 @@ export function announce(text, label) {
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
 // chain: how many times in a row this job carried on with an answer from memory (src/decisions.js), so it can't loop.
 export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0, onEnd = null } = {}) {
+  // A Chrome job without the ChatGPT extension in Mc Argon can't see a tab (src/chrome-ext.js): say so, start nothing.
+  if (chrome && !project && !d && laptop.isCodex(laptop.chooseModels(task, { planner, builder }).builder)) {
+    const blocked = chromeBlock();
+    if (blocked) return blocked;
+  }
   if (jobs.size >= MAX_JOBS) {
     queue.push({ task, opts: { planner, builder, chrome, screen, project, screenshot, study, updateEvery, dev: d, chain, onEnd } });
     log(`Job queued (${queue.length} waiting): ${String(task).slice(0, 120)}`);
@@ -266,6 +272,11 @@ Carry on from where it stopped; don't redo finished steps.`;
 export function continueJob(id, answer, { auto = false } = {}) {
   const waiting = store.recentJobs().find((j) => Number(j.id) === Number(id) && j.state === "waiting for your answer" && j.resume);
   if (!waiting) return `⚠️ Job #${id} isn't waiting for an answer.`;
+  // A Chrome job can't carry on without the extension: it keeps waiting, so "#N answer" works once it's installed.
+  if (waiting.resume.chrome && !waiting.resume.dev && !waiting.resume.project) {
+    const blocked = chromeBlock();
+    if (blocked) return `${blocked.replace("I didn't start it", `Job #${id} is still waiting`)} (*#${id} your answer* again, or */stop ${id}*.)`;
+  }
   store.recordJob({ ...waiting, state: auto ? "continued with your earlier answer" : "continued", resume: undefined });
   const r = waiting.resume;
   if (!auto) rememberAnswer(waiting.question, answer, r.where || (r.dev ? "pip" : r.project?.cwd || "laptop"));
@@ -551,6 +562,11 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   }
   const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
+  // Don't ask for a yes to a Chrome job that can't work (startJob checks again, for continuations and the line).
+  if (action === "task" && chrome && !project && !d && laptop.isCodex(laptop.chooseModels(target, { planner, builder }).builder)) {
+    const blocked = chromeBlock();
+    if (blocked) return blocked;
+  }
   const label = studyLabel || describeLaptop(action, target, opts);
   if (confirmSend) {
     status.thinking = false;
