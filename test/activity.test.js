@@ -199,7 +199,9 @@ assert.equal(lp.answerServerRequest({ id: 8, method: "mcpServer/elicitation/requ
 assert.deepEqual(lp.answerServerRequest({ id: 9, method: "item/commandExecution/requestApproval", params: {} }, ["claude"]), { result: { decision: "decline" } }, "commands: no");
 assert.ok(lp.answerServerRequest({ id: 10, method: "item/tool/call", params: {} }, ["claude"]).error, "anything else: refused");
 assert.deepEqual(seen.slice(0, 3), [["Claude", true], ["Microsoft Teams", false], ["WhatsApp", false]]);
-const lsrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
+// The laptop-job code: src/laptop.js and the files it was split into on 2026-11-16 (engines, agents, jobs…).
+const lsrc = ["laptop.js", "agents.js", "vscode.js", "launch.js", ...["engines", "jobs"].flatMap((d) => fs.readdirSync(new URL(`../src/${d}/`, import.meta.url)).map((f) => `${d}/${f}`))]
+  .map((f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
 assert.match(lsrc, /if \(job\?\.screen && !resume\) return codexAppRun/, "screen jobs go through the app-server");
 // The approval policy lives in src/seals.js now (review 2026-11-13); the app-server run uses it.
 assert.deepEqual(lp.CODEX_APP_APPROVAL, { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false } });

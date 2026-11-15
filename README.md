@@ -424,7 +424,9 @@ Copy `.env.example` to `.env` (all optional).
 | `src/core.js` · `src/wa.js` · `src/whatsapp-guard.js` | WhatsApp, reminders · WhatsApp helpers · the hard rules, enforced |
 | `src/commands.js` · `src/fastpath.js` | Your commands and the one front door · instant answers |
 | `src/brain.js` · `src/skills.js` · `skills/` | Claude's plan · picking skills · the skills themselves |
-| `src/laptop.js` · `src/laptop-control.js` · `src/projects.js` | Laptop jobs and their seals · the safe list and yes gate · projects |
+| `src/laptop.js` · `src/laptop-control.js` · `src/projects.js` | Safe laptop actions (and everything below, re-exported) · the job line and yes gate · projects |
+| `src/engines/` · `src/agents.js` · `src/jobs/` · `src/seals.js` | One file per agent (Claude, Codex, Gemini) · which model, and agents standing in for each other · plain jobs, project jobs, self-fixes · the seals |
+| `src/vscode.js` · `src/launch.js` | Opening folders in VS Code · starting a job's result on your screen |
 | `src/gmail.js` · `src/gmail-guard.mjs` | Read-only Gmail and its search guard |
 | `src/uptime.js` · `keepalive.ps1` · `src/watchdog.js` | Staying on · restarting when stuck |
 | `src/learning.js` | Traces, `/why`, kept mistakes |

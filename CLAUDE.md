@@ -145,7 +145,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     back to an agent that can't use them.
   - **Which apps a screen job may use (2026-11-13: job #14 failed with "Computer Use was not approved to use Claude":
     computer use asks "Allow Codex to use <app>?" before each app, and `codex exec` can't answer).** Screen jobs run
-    through `codex app-server` (`codexAppRun` in `src/laptop.js`, same seal args: `codexAppArgs`), which hands that question to Pip,
+    through `codex app-server` (`codexAppRun` in `src/engines/codex.js`, same seal args: `codexAppArgs`), which hands that question to Pip,
     and Pip answers by code (`answerServerRequest` / `screenAppDecision` in `src/seals.js`): yes only for an app the owner's own words
     named (`screenApps` in `brain.js`; "use my mouse" with no app named = any app but the never-list), never for
     `NEVER_APPS` (WhatsApp, banking/payment/wallets, password managers, Settings, Windows Security, Control Panel,
@@ -159,7 +159,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     Chrome job (`continueJob` in `src/laptop-control.js`, by code: `wantsScreen`/`screenApps`/`WANTS_CHROME`/
     `chromeMode`); the waiting job stays waiting until the yes. Never from a remembered answer, never for project or
     self-fix continuations. A question from a job with neither Chrome nor screen whose words say it needed the web
-    now names both answers (`src/laptop.js`). Tested in `test/rules.test.js`.
+    now names both answers (`src/jobs/run.js`). Tested in `test/rules.test.js`.
   - Never use `danger-full-access` or
     `--dangerously-bypass-approvals-and-sandbox`.
   - **Claude Code** (`claude -p`) in its `auto` permission mode (its own safety checks stay on). Do not switch it to
@@ -275,7 +275,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   should be able to see the live changes"):** "open X in VS Code" opens the project's whole folder (`topFolder` in
   `src/projects.js`: the highest folder above it that is a project or git repo, never the user folder or
   Downloads/Desktop/Documents themselves). Continue/new jobs open that folder in VS Code when they start and show each
-  file they change there (`liveVscode` in `src/laptop.js`: only files inside the folder, one jump every 4 s, 12 files
+  file they change there (`liveVscode` in `src/vscode.js`: only files inside the folder, one jump every 4 s, 12 files
   at most; `PIP_VSCODE_LIVE=0` turns it off). The opened project becomes the "current project" for follow-ups.
   A plain "open X in VS Code" that clearly names a project is recognised by code in a millisecond (`parseFast`
   "open_vscode", 2026-11-15; before, 29 s of AI planning) — the yes-gate still applies like any app open.
@@ -290,7 +290,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - Only from the owner's own typed words: `/dev <what to fix or add>` (self-chat or terminal), or a request to change
   Pip itself that the projects skill turns into "continue" on Pip's own project. Starting one needs the owner's yes
   like any laptop job. `/dev #N <answer or change>` carries self-fix N on in its own copy (no yes: only the copy
-  changes). Code in `src/dev.js` (git and bookkeeping) and `runDevJob` in `src/laptop.js`.
+  changes). Code in `src/dev.js` (git and bookkeeping) and `runDevJob` in `src/jobs/selffix.js`.
 - **A separate copy, never Pip's folder:** each self-fix works in a git worktree, `~/.pip-dev/dev-N` on branch
   `pip-dev/N`, made from master, with its own copy of node_modules (`copyModules`; review 2026-11-13: a junction to
   Pip's node_modules let a job change the code the running Pip loads, which no diff, review or undo saw). Claude Code's rules for it (`DEV_SETTINGS`)
@@ -307,8 +307,10 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   enforces a rule here: the guards, `seals.js`, `laptop-control.js`, `core.js`, `brain.js`, `commands.js`,
   `answers.js`, `actions.js`, `files.js`, `gmail.js`, `claude-cli.js`, `web.js`, `see.js`, `private.js`, `skills.js`,
   `store/drafts.js`, `store/questions.js`, `kill.js`, `tools/run-tests.mjs`): that one waits for "ship N" typed by the owner.
-  `src/laptop.js` (the engines and job flow) waits too, but only when its diff touches a line that starts an engine,
-  passes its flags, applies a seal or decides whether a fix ships (`heldFiles` / `RISKY_LAPTOP_LINE` in `src/dev.js`);
+  The job files (the engines and job flow: `src/laptop.js` and what it was split into on 2026-11-16, `src/engines/`,
+  `src/jobs/`, `src/agents.js`, `src/vscode.js`, `src/launch.js`; `JOB_FILES` in `src/dev.js`) wait too, but only when
+  their diff touches a line that starts an engine, passes its flags, applies a seal or decides whether a fix ships
+  (`heldFiles` / `RISKY_LAPTOP_LINE` in `src/dev.js`);
   the seals themselves live in `src/seals.js` (pure: no imports from the rest of Pip). A fix whose checks failed never
   ships by itself. `PIP_DEV_AUTOSHIP=0` brings back asking every time.
 - **Shipping** (by itself, or "ship N" typed by the owner; commands never run for forwarded messages) refuses when the
@@ -348,7 +350,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 ## "if the limit runs out wait for the limit to come back and continue"; "use only good models on gemini")
 
 - Every laptop job step (jobs, planning, project jobs, self-fixes, reviews) runs through `runAgents` in
-  `src/laptop.js`: its first choice (Claude, Codex or Gemini, from the model) and then the others, in order
+  `src/agents.js`: its first choice (Claude, Codex or Gemini, from the model) and then the others, in order
   (`orderFor`). An agent that hits its usage limit is skipped until the time its message gives (`resetTime`, else 30
   minutes); the owner is told once per switch. When every agent is out, the job **waits** until one is back and
   carries on by itself (it re-checks every 15 s, at most 12 hours; `/stop N` still stops it). Only usage limits switch

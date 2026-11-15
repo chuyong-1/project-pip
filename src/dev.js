@@ -11,7 +11,7 @@
 //   2026-11-12: "once its fixed it should redeploy itself"); a fix to the safety rules waits for the owner's "ship N".
 // - Shipping fast-forwards master and restarts Pip when it's idle (data/restart.flag). tools/ship-check.mjs (run by
 //   start.bat before Pip) reverts the update if Pip keeps failing to start; WhatsApp connecting marks it healthy.
-// This file only does git and bookkeeping; the job itself runs in src/laptop.js (runDevJob).
+// This file only does git and bookkeeping; the job itself runs in src/jobs/selffix.js (runDevJob).
 import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -201,14 +201,15 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
 // ---- going live ----
 
 // Going live by itself (owner's request, 2026-11-12: "once its fixed it should redeploy itself"): a self-fix that
-// passed its checks ships straight away (runDevJob in src/laptop.js), unless it changes the safety rules or the
+// passed its checks ships straight away (runDevJob in src/jobs/selffix.js), unless it changes the safety rules or the
 // machinery that undoes a bad update: those still wait for the owner's "ship N". PIP_DEV_AUTOSHIP=0 turns it off.
 // Review 2026-11-13: the list used to stop at the guard files, so a self-fix could loosen the code that seals laptop
 // jobs and self-fixes (src/laptop.js), the yes-gates (core.js, answers.js, store/questions.js), forwarded-message
 // limits (brain.js), the Gmail filter, the sealed helpers' flags, the folder checks or the dependencies, and go live
 // without "ship N". Every file that enforces a CLAUDE.md rule is on it now. The job seals moved out of laptop.js into
-// src/seals.js, which is always held; laptop.js (engines and job flow, touched by most job fixes) is held only when
-// its diff touches a line that starts an engine or applies a seal (heldFiles below). tools/run-tests.mjs decides what
+// src/seals.js, which is always held; the job files (laptop.js and what it was split into on 2026-11-16: engines and
+// job flow, touched by most job fixes) are held only when
+// their diff touches a line that starts an engine or applies a seal (heldFiles below). tools/run-tests.mjs decides what
 // "the tests pass" means, so it's held too.
 const SAFETY_FILES = new RegExp(
   "^(?:CLAUDE\\.md|AGENTS\\.md|start\\.bat|keepalive\\.ps1|install-keepalive\\.ps1|\\.gitignore|package(?:-lock)?\\.json|" +
@@ -221,7 +222,7 @@ const SAFETY_FILES = new RegExp(
 export const autoShipOn = () => process.env.PIP_DEV_AUTOSHIP !== "0";
 export const safetyFiles = (files = []) => files.map((f) => String(f).replace(/\\/g, "/")).filter((f) => SAFETY_FILES.test(f));
 
-// A changed line in src/laptop.js that starts an engine, passes its flags or applies a seal (or one of the job's
+// A changed line in a job file (JOB_FILES below) that starts an engine, passes its flags or applies a seal (or one of the job's
 // working folder / read-only settings): a self-fix touching one waits for "ship N" like a safety file.
 export const RISKY_LAPTOP_LINE = new RegExp(
   ["spawn", "execFile", "--permission-mode", "dangerous", "bypass", "--settings", "--tools", "sandbox", "strict-mcp", "--mode",
@@ -234,13 +235,18 @@ export const RISKY_LAPTOP_LINE = new RegExp(
 );
 // The changed lines (+/-, not the file headers) of a unified diff that match.
 export const riskyLines = (diff) => String(diff || "").split("\n").filter((l) => /^[+-](?![+-]{2} )/.test(l) && RISKY_LAPTOP_LINE.test(l));
-// What makes a self-fix wait for "ship N": its safety files, plus src/laptop.js when its diff touches a risky line.
+// The job files: src/laptop.js and everything it was split into on 2026-11-16 (the engines, the agents standing in
+// for each other, the jobs, VS Code and what Pip starts on your screen). A new file in src/engines or src/jobs counts.
+export const JOB_FILES = /^src\/(?:laptop|agents|vscode|launch)\.js$|^src\/(?:engines|jobs)\/[^/]+\.m?js$/;
+// What makes a self-fix wait for "ship N": its safety files, plus each job file whose diff touches a risky line.
 export async function heldFiles(dir, files = []) {
   const held = safetyFiles(files);
-  if (!files.map((f) => String(f).replace(/\\/g, "/")).includes("src/laptop.js")) return held;
-  const d = await git(["diff", `${MAIN}...HEAD`, "--", "src/laptop.js"], dir);
-  // Can't read the diff: hold it (fails safe).
-  return d.code !== 0 || riskyLines(d.out).length ? [...held, "src/laptop.js"] : held;
+  for (const f of files.map((f) => String(f).replace(/\\/g, "/")).filter((f) => JOB_FILES.test(f))) {
+    const d = await git(["diff", `${MAIN}...HEAD`, "--", f], dir);
+    // Can't read the diff: hold it (fails safe).
+    if (d.code !== 0 || riskyLines(d.out).length) held.push(f);
+  }
+  return held;
 }
 
 // "ship N": put the self-fix into Pip's own folder and restart when idle. Only from the owner's own typed message.

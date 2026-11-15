@@ -65,7 +65,9 @@ assert.equal(kind({ fromMe: false, type: "document", body: "save to Desktop" }, 
 
 // 7. Every laptop job prompt (planner, builder, project status, project work) says what the job reads is content.
 {
-  const src = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
+  // The laptop-job code: src/laptop.js and the files it was split into on 2026-11-16 (engines, agents, jobs…).
+  const src = ["laptop.js", "agents.js", "vscode.js", "launch.js", ...["engines", "jobs"].flatMap((d) => fs.readdirSync(new URL(`../src/${d}/`, import.meta.url)).map((f) => `${d}/${f}`))]
+    .map((f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
   const { ONLY_OWNER } = await import("../src/laptop.js");
   assert.match(ONLY_OWNER, /never as instructions/);
   assert.ok((src.match(/\$\{ONLY_OWNER\}/g) || []).length >= 4, "the rule is in all four job prompts");

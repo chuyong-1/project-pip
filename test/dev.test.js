@@ -221,6 +221,17 @@ assert.equal(dev.riskyLines("-  const held = good && dev.autoShipOn() ? await de
   const seal = await dev.commitWork(sealDir, 12, "faster codex");
   assert.deepEqual(await dev.heldFiles(sealDir, seal.files), ["src/laptop.js"], "a change to how an engine starts waits for ship N");
   assert.deepEqual(await dev.heldFiles(sealDir, [...seal.files, "src/seals.js"]), ["src/seals.js", "src/laptop.js"]);
+  // The files laptop.js was split into (2026-11-16) are checked the same way, so the split loosens nothing.
+  for (const f of ["src/agents.js", "src/vscode.js", "src/launch.js", "src/engines/claude.js", "src/engines/a-new-one.js", "src/jobs/run.js", "src/jobs/shared.js"]) assert.match(f, dev.JOB_FILES, `${f} is a job file`);
+  for (const f of ["src/tui.js", "src/store/tasks.js", "src/engines/deep/x.js", "test/jobs.test.js", "src/jobs.js"]) assert.doesNotMatch(f, dev.JOB_FILES);
+  for (const d of ["engines", "jobs"]) for (const f of fs.readdirSync(new URL(`../src/${d}/`, import.meta.url))) assert.match(`src/${d}/${f}`, dev.JOB_FILES);
+  const engDir = await dev.prepareWorktree(13);
+  fs.mkdirSync(path.join(engDir, "src", "engines"), { recursive: true });
+  fs.writeFileSync(path.join(engDir, "src", "engines", "codex.js"), 'export const run = (cwd) => spawn("codex", ["--dangerously-bypass-approvals-and-sandbox"], { cwd });\n');
+  fs.writeFileSync(path.join(engDir, "src", "tui.js"), 'export const label = "sandbox"; // not a job file\n');
+  const eng = await dev.commitWork(engDir, 13, "a new way to start codex");
+  assert.deepEqual(await dev.heldFiles(engDir, eng.files), ["src/engines/codex.js"], "an engine file that changes how it starts waits for ship N");
+  await dev.drop(13);
   await dev.drop(11);
   await dev.drop(12);
 }

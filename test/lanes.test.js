@@ -84,7 +84,9 @@ assert.ok(!forAi(mail).includes("SECRET-EMAIL-BODY"));
 
 // 7. Laptop jobs: no connectors (Gmail) and no access to Pip's data or WhatsApp login.
 // (Every Claude job gets JOB_SETTINGS unless it passes stricter ones: self-fixes add to it, see test/dev.test.js.)
-const laptopSrc = fs.readFileSync(new URL("../src/laptop.js", import.meta.url), "utf8");
+// The laptop-job code: src/laptop.js and the files it was split into on 2026-11-16 (engines, agents, jobs…).
+const laptopSrc = ["laptop.js", "agents.js", "vscode.js", "launch.js", ...["engines", "jobs"].flatMap((d) => fs.readdirSync(new URL(`../src/${d}/`, import.meta.url)).map((f) => `${d}/${f}`))]
+  .map((f) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
 // The flags live in src/seals.js (claudeArgs, review 2026-11-13); claudeRun uses them.
 assert.match(laptopSrc, /const args = claudeArgs\(\{ model, readOnly, budgetUsd, resume, persist, settings \}\)/);
 {
@@ -96,7 +98,7 @@ assert.match(laptopSrc, /const args = claudeArgs\(\{ model, readOnly, budgetUsd,
   assert.deepEqual(plan.slice(-2), ["--tools", "Read,Glob,Grep"], "planning only looks");
   assert.equal(plan[plan.indexOf("--settings") + 1], DEV_SETTINGS);
   assert.ok(![...work, ...plan].some((a) => /bypass|dangerously/i.test(a)));
-  // Nothing in laptop.js starts Claude Code with its own flags.
+  // Nothing in the job files starts Claude Code with its own flags.
   assert.doesNotMatch(laptopSrc, /"--permission-mode"|"--strict-mcp-config"|dangerously|bypassPermissions/);
 }
 // The seals file is pure: nothing from the rest of Pip, so it can be read (and held for "ship N") on its own.

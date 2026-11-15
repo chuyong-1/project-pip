@@ -1,8 +1,8 @@
 // The seals on Pip's laptop jobs, project jobs and self-fixes, in one small file (review 2026-11-13): who gives a job
 // instructions, what each engine may read and change, the flags each engine is started with, which apps a screen job
 // may use, and what Pip may open or run for you afterwards. CLAUDE.md 2b, 2e, 2f.
-// Kept apart from src/laptop.js (the engines and job flow) so it can be read in one go, and so a self-fix that touches
-// it always waits for your "ship N" (safetyFiles in src/dev.js); laptop.js itself only waits when its diff touches the
+// Kept apart from the engines and job flow (src/engines, src/agents.js, src/jobs) so it can be read in one go, and so a
+// self-fix that touches it always waits for your "ship N" (safetyFiles in src/dev.js); those only wait when their diff touches the
 // lines that call these (heldFiles in src/dev.js). Pure: only fs, os and path, nothing from the rest of Pip.
 import fs from "fs";
 import os from "os";

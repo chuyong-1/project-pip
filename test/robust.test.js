@@ -64,7 +64,7 @@ calls.length = 0;
 killTree({ pid: 4321, kill: () => calls.push(["kill"]) }, { spawnFn: fakeSpawn, platform: "linux" });
 assert.deepEqual(calls, [["kill"]]);
 const src = (f) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", f), "utf8");
-for (const f of ["laptop.js", "claude-cli.js", "web.js", "see.js", "gmail.js", "docsearch.js"]) assert.doesNotMatch(src(f), /\bchild\.kill\(\)/, `${f} stops whole process trees`);
+for (const f of ["laptop.js", "agents.js", "launch.js", "vscode.js", "engines/claude.js", "engines/codex.js", "engines/gemini.js", "jobs/run.js", "jobs/project.js", "jobs/selffix.js", "claude-cli.js", "web.js", "see.js", "gmail.js", "docsearch.js"]) assert.doesNotMatch(src(f), /\bchild\.kill\(\)/, `${f} stops whole process trees`);
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log("All robustness tests passed.");
