@@ -8,6 +8,19 @@ import { record } from "../usage.js";
 import { describeCommand, firstSentence } from "../job-progress.js";
 import { HOME, codexExecArgs, codexAppArgs, CODEX_APP_APPROVAL, answerServerRequest } from "../seals.js";
 import { CODEX_MODELS } from "./models.js";
+import { tripwire, callFromItem, tripText } from "../tripwire.js";
+
+// The tripwire (src/tripwire.js, CLAUDE.md 2b): every browser step of a Chrome or screen job, checked by code as it
+// starts (its code) and as it ends (its result). The first step that trips it stops the whole job.
+const tripped = (job, item, phase) => {
+  if (!job || job.tripped) return null;
+  const why = tripwire(job, callFromItem(item), phase);
+  if (why) {
+    job.tripped = why;
+    console.log(`Job #${job.id ?? "?"}: tripwire: a browser step ${why}. Stopping the job.`);
+  }
+  return why;
+};
 
 export function findCodex() {
   if (process.env.CODEX_PATH && fs.existsSync(process.env.CODEX_PATH)) return process.env.CODEX_PATH;
@@ -54,6 +67,9 @@ export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd
           continue;
         }
         const it = ev.item || {};
+        if ((ev.type === "item.started" || ev.type === "item.completed") && tripped(job, it, ev.type === "item.started" ? "start" : "end")) {
+          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+        }
         if (ev.type === "item.completed" && it.type === "agent_message") {
           text = String(it.text || "");
           onEvent?.({ step: firstSentence(text) });
@@ -78,6 +94,7 @@ export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd
       clearTimeout(timer);
       job?.children.delete(child);
       if (job?.cancelled) return reject(new Error("stopped by you"));
+      if (job?.tripped) return reject(new Error(tripText(job.tripped)));
       // Codex runs on your ChatGPT plan, not your Claude plan: logged for /usage, counted as $0 of the Claude estimate.
       record({ cost: 0, usage: { input_tokens: tokens }, kind: `codex-${model}` });
       if (!text && (failure || code)) {
@@ -157,6 +174,10 @@ function codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = H
         }
         const p = m.params || {};
         const it = p.item || {};
+        if ((m.method === "item/started" || m.method === "item/completed") && tripped(job, it, m.method === "item/started" ? "start" : "end")) {
+          finish(() => reject(new Error(tripText(job.tripped))));
+          continue;
+        }
         if (m.method === "item/completed" && it.type === "agentMessage") {
           text = String(it.text || "");
           onEvent?.({ step: firstSentence(text) });

@@ -216,7 +216,7 @@ const SAFETY_FILES = new RegExp(
     "tools/ship-check\\.mjs|tools/run-tests\\.mjs|src/(?:" +
     ["whatsapp-guard\\.js", "incoming\\.js", "gmail-guard\\.mjs", "job-guard\\.mjs", "dev\\.js", "seals\\.js", "laptop-control\\.js",
       "core\\.js", "brain\\.js", "commands\\.js", "answers\\.js", "actions\\.js", "files\\.js", "gmail\\.js", "claude-cli\\.js",
-      "web\\.js", "see\\.js", "private\\.js", "recall\\.js", "bots\\.js", "job-line\\.js", "skills\\.js", "kill\\.js", "store/drafts\\.js", "store/questions\\.js"].join("|") +
+      "web\\.js", "see\\.js", "private\\.js", "recall\\.js", "bots\\.js", "job-line\\.js", "tripwire\\.js", "skills\\.js", "kill\\.js", "store/drafts\\.js", "store/questions\\.js"].join("|") +
     "))$",
 );
 export const autoShipOn = () => process.env.PIP_DEV_AUTOSHIP !== "0";
