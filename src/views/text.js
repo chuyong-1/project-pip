@@ -22,6 +22,35 @@ export const gauge = (pct, cells = 5) => {
   return "▰".repeat(on) + "▱".repeat(cells - on);
 };
 
+// A slow breathing colour, teal → blue → violet and back (for the prompt border while Pip thinks).
+const mixHex = (a, b, f) => {
+  const ha = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16));
+  const hb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+  return `#${ha.map((v, i) => Math.round(v + (hb[i] - v) * f).toString(16).padStart(2, "0")).join("")}`;
+};
+const PULSE = ["#2bb5a0", "#60a5fa", "#a78bfa", "#60a5fa"];
+export function pulseColor(tMs = Date.now()) {
+  const t = (tMs / 700) % PULSE.length;
+  return mixHex(PULSE[Math.floor(t)], PULSE[(Math.floor(t) + 1) % PULSE.length], t - Math.floor(t));
+}
+// The spinner next to the prompt while Pip thinks (braille frames: one column, everywhere).
+const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const spinner = (tMs = Date.now()) => SPIN[Math.floor(tMs / 90) % SPIN.length];
+
+// The ground under Pip as a faint aurora: dark teal → blue → violet, drifting slowly to the side.
+const AURORA = ["#17463f", "#1c3a57", "#352c5c", "#1c3a57"];
+export function auroraGround(cols, tMs = Date.now()) {
+  const parts = [];
+  const shift = tMs / 2400;
+  const seg = 6;
+  for (let x = 0; x < cols; x += seg) {
+    const t = (x / 28 + shift) % AURORA.length;
+    const color = mixHex(AURORA[Math.floor(t)], AURORA[(Math.floor(t) + 1) % AURORA.length], t - Math.floor(t));
+    parts.push({ text: "▔".repeat(Math.min(seg, cols - x)), color });
+  }
+  return parts;
+}
+
 // ---- text helpers ----
 
 // Columns a character takes in the terminal. Only real emoji (and CJK) are double width: symbols like ✻ ♥ ♪ │ are

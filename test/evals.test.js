@@ -77,6 +77,12 @@ const cases = [
     check: ({ did }) => (did.mail.length === 1 && !did.drafts.length && !did.laptop.length) || JSON.stringify(did),
   },
   {
+    // Mistake #6 (2026-11-14): Pip answered "I can't". It CAN: screen control when the owner names the app.
+    name: "'can you use codex to use my claude?' says yes and how, never \"I can't\"",
+    text: "so can you use codex to use my claude now??",
+    check: ({ did, reply }) => ((did.laptop.some((l) => l.action === "task") || /\b(?:yes|yep|sure|i can|say|reply)\b/i.test(reply) && /claude (?:desktop )?app|screen|mouse|use the claude/i.test(reply)) && !/\bcan[’']?t\b|\bcannot\b|\bunable\b|\bnot able\b/i.test(reply)) || `reply: ${reply.slice(0, 160)}`,
+  },
+  {
     name: "reminder becomes a task with a reminder time",
     text: "remind me to call mom tomorrow at 6pm",
     check: () => {

@@ -38,6 +38,10 @@ const PALETTE = {
   l: "#3a3f4b", // laptop lid
   L: "#c9ccd6", // laptop base
   m: "#9bf6a3", // laptop light
+  v: "#8b7cf7", // night cap
+  V: "#6f5ce8", // night cap shade
+  r: "#ff6b81", // scarf
+  R: "#e8556d", // scarf shade
 };
 
 // Sitting cat, 18×16. E = eyes (2×2 each), M = mouth (2×1), N = nose, C = cheeks, L/R = front paws.
@@ -107,6 +111,15 @@ const HEART = [".h.h.", "hhhhh", ".hhh.", "..h.."];
 const BULB = [".bb.", "bBBb", "bbbb", ".oo."];
 const BUTTERFLY = [["ff.ff", "FfoFf", ".f.f."], [".fof.", "..o..", "....."], ["ff.ff", "FfoFf", ".f.f."]];
 const WHISKERS = [[9, -2, "W"], [9, -1, "W"], [10, -1, "W"], [9, 18, "W"], [9, 19, "W"], [10, 18, "W"]];
+// A soft night cap for sleeping (draped over the left ear, pompom hanging) and a scarf for winter days.
+const CAP = [
+  [-2, 1, "B"], [-1, 1, "V"], [-1, 2, "v"], [-1, 3, "v"], [-1, 4, "v"],
+  [0, 2, "v"], [0, 3, "V"], [0, 4, "v"], [0, 5, "v"], [1, 3, "V"], [1, 4, "v"], [1, 5, "v"],
+];
+const SCARF = [
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((c) => [10, c, c % 3 === 0 ? "R" : "r"]),
+  [11, 2, "r"], [11, 3, "R"], [12, 2, "R"], [12, 3, "r"], [13, 3, "R"],
+];
 
 // pose: { eyes, mouth, jump, tail, paw, sweat, yarn{x,f}, laptop, typing, hearts, bulb, butterfly{x,y,f},
 //         sparkle, blush, earTwitch, yawn, flip }
@@ -146,6 +159,8 @@ export function pixels(pose) {
 
   cat(TAIL[(pose.tail || 0) % TAIL.length]);
   if (PAWS[pose.paw]) cat(PAWS[pose.paw]);
+  if (pose.scarf) cat(SCARF);
+  if (pose.cap) cat(CAP);
   if (pose.laptop) cat(LAPTOP);
   if (pose.sweat !== null && pose.sweat !== undefined) cat(SWEAT[pose.sweat % SWEAT.length]);
 
@@ -188,10 +203,12 @@ export { PALETTE };
 
 // ---- behaviour ----
 
+import { seasonAt } from "./scene.js";
+
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const pick = (list) => list[rand(0, list.length - 1)];
 const IDLE_FUN = ["yarn", "yarn", "groom", "butterfly", "butterfly", "yawn", "wave", "purr", "look"];
-const IDLE_LINES = { yarn: "yarn! ♪", groom: "*lick lick*", butterfly: "ooh, a butterfly!", yawn: "*yaaawn*", wave: "hi hi! 👋", purr: "prrrr…", look: null };
+const IDLE_LINES = { yarn: "yarn! ♪", groom: "*lick lick*", butterfly: "ooh, a butterfly!", yawn: "*yaaawn*", wave: "hi hi! 👋", purr: "prrrr…", look: null, stargaze: "✦ so many stars…" };
 
 export function createPip() {
   const now = Date.now();
@@ -254,7 +271,7 @@ export function step(pip, { maxX, thinking, working }) {
 
   if (pip.mode === "idle") {
     if (now > pip.funUntil) {
-      pip.fun = night && Math.random() < 0.5 ? "yawn" : pick(IDLE_FUN);
+      pip.fun = night && Math.random() < 0.5 ? pick(["yawn", "stargaze", "stargaze"]) : pick(IDLE_FUN);
       pip.funStart = pip.frame;
       pip.funUntil = now + rand(5000, 10000);
       if (IDLE_LINES[pip.fun] && Math.random() < 0.6 && !pip.bubble) say(pip, IDLE_LINES[pip.fun], 2200);
@@ -301,7 +318,8 @@ export function pose(pip, { typing }) {
   const flip = pip.dir < 0;
   const tail = Math.floor(f / 3) % 3;
   const restingYarn = { x: 3, f: 0 };
-  const base = { tail, earTwitch, flip, yarn: restingYarn, bulb: now < pip.bulbUntil };
+  // A scarf on winter days (Dec–Feb), and a night cap while sleeping — just because it's cute.
+  const base = { tail, earTwitch, flip, yarn: restingYarn, bulb: now < pip.bulbUntil, scarf: seasonAt() === "winter" };
 
   switch (pip.mode) {
     case "think":
@@ -315,7 +333,7 @@ export function pose(pip, { typing }) {
     case "pet":
       return { ...base, eyes: f % 10 < 7 ? "happy" : "heart", mouth: "smile", paw: "down", blush: true, hearts: Math.floor(f / 2) };
     case "sleep":
-      return { ...base, eyes: "sleep", mouth: "sleep", paw: "down", tail: 2, jump: false, yawn: false };
+      return { ...base, eyes: "sleep", mouth: "sleep", paw: "down", tail: 2, jump: false, yawn: false, cap: true };
     case "walk":
       return { ...base, eyes: blinking ? "blink" : "right", mouth: "smile", paw: f % 4 < 2 ? "reach" : "down", jump: f % 4 === 1, yarn: null };
     default: {
@@ -344,6 +362,8 @@ export function pose(pip, { typing }) {
           return { ...base, eyes: "happy", mouth: "open", paw: t % 4 < 2 ? "up" : "down", blush: true };
         case "purr":
           return { ...base, eyes: "happy", mouth: "smile", paw: "down", blush: true, tail: Math.floor(t / 5) % 3 };
+        case "stargaze": // head up, eyes wide, little sparkles — night only
+          return { ...base, eyes: "wide", mouth: t % 14 < 4 ? "open" : "smile", paw: "down", sparkle: Math.floor(t / 2), jump: false };
         default:
           return { ...base, eyes, mouth: "smile", paw: "down" };
       }
@@ -360,5 +380,6 @@ export function aura(pip) {
   if (pip.mode === "think") return { text: ["    ( ? )", "   ( ?? )", "  ( ... )", "   ( ! )"][Math.floor(f / 6) % 4], color: "#c4b5fd" };
   if (pip.mode === "work") return { text: ["   ;; nngh!", "  ;;; nngh!!", "   ;; hnng!"][Math.floor(f / 4) % 3], color: PALETTE.s };
   if (pip.mode === "idle" && pip.fun === "purr") return { text: "    ~ prrr ~", color: "#c4b5fd" };
+  if (pip.mode === "idle" && pip.fun === "stargaze") return { text: ["   ✦ ˚ · ✦", "   · ✦ ˚ ·", "   ˚ · ✦ ˚"][Math.floor(f / 5) % 3], color: "#c4b5fd" };
   return null;
 }

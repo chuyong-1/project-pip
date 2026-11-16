@@ -127,6 +127,17 @@ export async function draftCommand(text, { confirmSend } = {}) {
     changed();
     return ok ? `🗑️ Discarded draft #${m[1]}.` : `⚠️ No draft #${m[1]}.`;
   }
+  // "clear drafts" / "discard all (the) drafts" / "discard all" (mistake #2, 2026-11-13: Pip answered "I can't"):
+  // every draft still waiting for your yes is discarded. Nothing is sent; your messages and chats are untouched.
+  // The slash form "/clear drafts" keeps its old meaning (sweep finished drafts only, src/clear.js).
+  if (/^(?:discard|clear|delete|remove|throw away)\s+(?:all\s+)?(?:the\s+|my\s+)?drafts?$|^discard\s+all$/.test(lower)) {
+    const pending = store.loadDrafts().drafts.filter((d) => d.status === "pending");
+    for (const d of pending) store.finishDraft(d.id, "discarded");
+    changed();
+    return pending.length
+      ? `🗑️ Discarded ${pending.length === 1 ? "the waiting draft" : `all ${pending.length} waiting drafts`} (${pending.map((d) => `#${d.id} to ${d.toName}`).join(", ")}). Nothing was sent.`
+      : "There are no drafts waiting — nothing to discard.";
+  }
   return null;
 }
 

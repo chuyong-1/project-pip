@@ -40,4 +40,30 @@ const pip = [["#ffffff", null], [null, "#ff0000"]];
 assert.deepEqual(overlay(scene, pip, 1, 0), [["#000000", "#ffffff", "#000000"], ["#000000", "#000000", "#ff0000"]]);
 assert.deepEqual(overlay(scene, pip, 2, 1)[1], ["#000000", "#000000", "#ffffff"], "clipped at the edge");
 
+// The cuter-and-futuristic touches (2026-11-17): every mascot pose still renders (night cap, scarf, stargazing
+// included), and the aurora ground / pulse / spinner helpers give sane values at any time.
+const m = await import("../src/mascot.js");
+{
+  const pip = m.createPip();
+  for (const mode of ["idle", "walk", "think", "work", "happy", "alert", "pet", "sleep"]) {
+    pip.mode = mode;
+    for (const fun of ["yarn", "groom", "butterfly", "yawn", "wave", "purr", "look", "stargaze"]) {
+      pip.fun = fun;
+      const g = m.pixels({ ...m.pose(pip, { typing: 0 }), scarf: true, cap: mode === "sleep" });
+      assert.equal(g.length, m.H, `${mode}/${fun}`);
+      assert.ok(g.every((row) => row.length === m.W && row.every((c) => c === null || /^#[0-9a-f]{6}$/.test(c))), `${mode}/${fun} colours`);
+    }
+  }
+}
+const { auroraGround, pulseColor, spinner } = await import("../src/views/text.js");
+for (const t of [0, 1234, 10 ** 12, Date.now()]) {
+  assert.match(pulseColor(t), /^#[0-9a-f]{6}$/);
+  assert.equal(typeof spinner(t), "string");
+  for (const cols of [30, 79, 160]) {
+    const parts = auroraGround(cols, t);
+    assert.equal(parts.reduce((n, p) => n + p.text.length, 0), cols, `ground fills ${cols} cols`);
+    assert.ok(parts.every((p) => /^#[0-9a-f]{6}$/.test(p.color)));
+  }
+}
+
 console.log("scene tests passed");

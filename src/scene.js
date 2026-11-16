@@ -118,6 +118,22 @@ export function sceneGrid(width, height, t = 0, { period = periodAt(), season = 
     if (hash(x, 7) % 23 === 0 && period !== "night") put(height - 2, x, ["#ffd34d", "#ff8fa6", "#ffffff"][hash(x, 3) % 3]);
   }
 
+  // A little mouse friend scurries across the grass now and then (right to left, with a hop every few steps),
+  // deterministic like everything else here (same frame → same picture).
+  {
+    const p = t % 560;
+    if (p < width + 10) {
+      const mx = width + 4 - p;
+      const hop = (t >> 1) % 4 === 0 ? 1 : 0;
+      const my = height - 3 - hop;
+      put(my, mx, "#9aa0ad"); // nose (it runs leftward)
+      put(my, mx + 1, "#b9bdc9"); // body
+      put(my, mx + 2, "#b9bdc9");
+      put(my - 1, mx + 2, "#ff9fb2"); // ear
+      put(my + (hop ? 1 : 0), mx + 3, "#8b8f9c"); // tail
+    }
+  }
+
   // Fireflies (evening and night, not in winter), blinking just above the grass.
   if ((period === "evening" || period === "night") && season !== "winter") {
     for (let i = 0; i < Math.max(3, Math.round(width / 18)); i++) {

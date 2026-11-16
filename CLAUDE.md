@@ -15,6 +15,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   and forwarded content can never trigger a send.
   A yes sends exactly the text the owner was shown: if the draft changed after Pip asked, nothing is sent and the new
   text is shown (`approveDraft(id, shown)`, review 2026-11-13).
+- Discarding drafts sends nothing, so it needs no yes: `discard #N`, and (owner's mistake #2, fixed 2026-11-15 on
+  "Fix the 9 mistakes") "clear drafts" / "discard all" discards every draft still waiting (`draftCommand` in
+  `src/answers.js`, tested in `test/discard.test.js`). `/clear drafts` keeps its old meaning (sweep finished ones).
 - Plain Claude Haiku chat (`/ask`, `/haiku`) has no tools: it can only answer, never change or send anything.
 - Never react, forward, edit, delete, star, pin, archive, mute, mark as read/seen, change status or profile,
   or join/leave/create groups. These are blocked in `src/whatsapp-guard.js`; keep that guard in place and keep
@@ -566,6 +569,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   yes) that finds why it happened, fixes the cause and adds the case to `test/evals.test.js`. The job gets only the
   owner's words, what Pip did and its redacted answer, fenced as notes (`mistakeRequest` in `src/learning.js`). A
   mistake counts as fixed once that self-fix is live. 👎 replies offer it; the morning message says how many are open.
+  A mistake fixed directly (the owner asked Claude Code, 2026-11-15: "Fix the 9 mistakes") carries `fixed` on its
+  entry — a few words naming the fix — and `/mistakes` shows it as fixed (`mistakeStatus` in `src/learning.js`).
 - **Nightly self-review (owner's choice on 2026-11-12: "Nightly self-review"):** just before the morning message, Pip
   goes through its answers since the last review, by code (no AI; `src/review.js` `findMisses`/`nightlyReview`), and
   saves at most 5 likely misses as mistakes (`auto: true`): an answer that failed or found nothing, "I can't…",
@@ -608,6 +613,11 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   status bar, only when the window has 26+ rows and 70+ columns: who is on the team (● there, ◐ out of usage for now,
   ○ not set up), the bot the owner is talking to, teams at work and how many past chats Pip can recall. The name has a
   colour sweep and plan usage a small gauge. It only shows state; it is not a tab.
+- **Cuter and more futuristic (owner's request on 2026-11-17: "improve the ui of pip and make it more cuter and
+  futurusstic"):** while Pip thinks, the prompt border breathes teal → violet and the prompt mark is a spinner
+  (`pulseColor`/`spinner` in `src/views/text.js`); the ground is a slow aurora (`auroraGround`); the status bar ends
+  with the clock. In the scene a mouse friend scurries across the grass now and then; Pip wears a night cap when
+  asleep, a scarf on winter days, and stargazes at night. All drawn from the clock and frame counter, no AI, no network.
 - **The mouse wheel scrolls (owner, 2026-11-13: "when i scroll wheel up … it just picks the last thing i typed"):** on
   the full screen Windows Terminal turned the wheel into ↑/↓ (the typed history), so Pip asks the terminal for mouse
   events (SGR mode, `runTui` in `src/tui.js`): the wheel scrolls 3 lines, clicks are ignored, Shift+drag still selects

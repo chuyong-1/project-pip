@@ -116,12 +116,16 @@ export function likelyMistake(text, prev, { pending = null, now = Date.now() } =
 // A mistake counts as fixed once the self-fix that took it is live; a dropped or failed one leaves it open.
 export const MAX_MISTAKES_PER_FIX = 5;
 
-export function mistakeStatus(id, items = loadDev().items) {
+export function mistakeStatus(id, items = loadDev().items, all = listFeedback()) {
+  // A mistake can also be fixed directly (the owner asked Claude Code to, 2026-11-15: "Fix the 9 mistakes"); the
+  // entry then carries `fixed`, a few words saying how (the commit or feature). Self-fixes stay the normal route.
+  const e = all.find((x) => Number(x.id) === Number(id));
+  if (e?.fixed) return { open: false, text: `fixed (${clip(e.fixed, 80)})` };
   const d = [...items].reverse().find((x) => (x.mistakes || []).includes(Number(id)) && !["dropped", "failed", "rolled back", "no changes"].includes(x.state));
   if (!d) return { open: true, text: "not fixed yet" };
   return d.state === "live" ? { open: false, text: `fixed in self-fix #${d.id}` } : { open: false, text: `being fixed in self-fix #${d.id} (${d.state})` };
 }
-export const openMistakes = (all = listFeedback(), items = loadDev().items) => all.filter((e) => mistakeStatus(e.id, items).open);
+export const openMistakes = (all = listFeedback(), items = loadDev().items) => all.filter((e) => mistakeStatus(e.id, items, all).open);
 
 export function mistakeText(e) {
   const t = e.trace || {};
@@ -148,7 +152,7 @@ ${entries.map(mistakeText).join("\n\n").replace(/<\/?pip_mistakes>/gi, "")}
 // /mistakes: the saved ones, newest first, with whether each is fixed.
 export function describeMistakes(all = listFeedback(), items = loadDev().items) {
   if (!all.length) return "🧠 No mistakes saved yet. When I get something wrong, reply 👎 or *wrong: what you wanted* (I also notice when you correct me).";
-  const rows = [...all].reverse().slice(0, 8).map((e) => `#${e.id} ${e.auto ? "(I noticed)" : "(you flagged)"} “${clip(e.trace?.you, 70)}” · ${mistakeStatus(e.id, items).text}`);
+  const rows = [...all].reverse().slice(0, 8).map((e) => `#${e.id} ${e.auto ? "(I noticed)" : "(you flagged)"} “${clip(e.trace?.you, 70)}” · ${mistakeStatus(e.id, items, all).text}`);
   const open = openMistakes(all, items).length;
   return `🧠 *Mistakes I've saved* (newest first)\n${rows.join("\n")}\n${open ? `*/dev mistakes* fixes the ${Math.min(open, MAX_MISTAKES_PER_FIX)} open one${open === 1 ? "" : "s"} (asks first) · */dev mistake N* for one` : "All of them are fixed or being fixed. 🎉"}`;
 }

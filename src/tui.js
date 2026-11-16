@@ -17,7 +17,7 @@ import { count as recallCount } from "./recall.js";
 
 // The views (what each tab shows) and the text helpers live in src/views/ since 2026-11-16; this file is the app
 // itself: its state, the keys, and how the screen is put together. Everything is re-exported for callers and tests.
-import { TEAL, L, plain, wrap, strWidth, charWidth, sweep, gauge } from "./views/text.js";
+import { TEAL, L, plain, wrap, strWidth, charWidth, sweep, gauge, pulseColor, spinner, auroraGround, hhmm } from "./views/text.js";
 import { promptParts, Line, cellsToRow, bubbleBox } from "./views/render.js";
 import { chatLines } from "./views/chat.js";
 import { taskLines, taskOrder } from "./views/tasks.js";
@@ -623,7 +623,9 @@ export function App() {
       h(Text, { color: "#9ca3af", bold: true }, " =^.^= Pip"),
       h(Text, { color: "#e5e7eb" }, bubble ? `  “${bubble}”` : "")));
   }
-  stage.push(h(Text, { key: "ground", color: "#374151" }, "▔".repeat(cols)));
+  // The ground glows like a faint aurora, drifting slowly (and a touch brighter while Pip thinks).
+  stage.push(h(Text, { key: "ground", wrap: "truncate" },
+    ...auroraGround(cols, Date.now()).map((p, i) => h(Text, { key: i, color: p.color, bold: Boolean(status.thinking) }, p.text))));
 
   const speaking = botOfTopic(data.topic);
   // The bots row (2026-11-14): who's on the team right now (● there, ◐ out of usage for now, ○ not set up), the bot
@@ -674,6 +676,8 @@ export function App() {
     h(Text, { dimColor: true }, " │ "),
     h(Text, { color: planPct >= 80 ? "#ef4444" : planPct >= 50 ? "#f59e0b" : TEAL }, gauge(planPct)),
     h(Text, { color: planPct >= 50 ? "#f59e0b" : undefined, dimColor: planPct < 50 }, ` plan ~${planPct}% (est.)`),
+    h(Text, { dimColor: true }, " │ "),
+    h(Text, { color: "#9ca3af" }, hhmm(Date.now())),
   );
 
   // Running jobs: one live line each, with the progress bar ("🛠️ #5 ▓▓▓▓░░░░░░ ~40% · writing snake.html · 3 min").
@@ -760,8 +764,10 @@ export function App() {
           ? h(Text, { wrap: "truncate" }, h(Text, { bold: true }, "Press y or n · "), h(Text, { color: "#fbbf24", bold: true }, `🖥️ ${confirm.draft.title}?`))
           : h(Text, { wrap: "truncate" }, h(Text, { bold: true }, "Press y or n · "), h(Text, { color: "#fbbf24", bold: true }, `Send draft #${confirm.draft.id} to ${confirm.draft.toName}? `),
             h(Text, {}, `“${confirm.draft.text}”`)))
-    : h(Box, { borderStyle: "round", borderColor: status.thinking ? "#f59e0b" : "#4b5563", paddingX: 1 },
-        h(Text, { wrap: "truncate" }, h(Text, { color: haikuMode ? "#c4b5fd" : TEAL, bold: true }, haikuMode ? "✦ " : "› "),
+    : h(Box, { borderStyle: "round", borderColor: status.thinking ? pulseColor() : "#4b5563", paddingX: 1 },
+        h(Text, { wrap: "truncate" },
+          // While Pip thinks, the border breathes teal → violet and the prompt mark becomes a spinner.
+          h(Text, { color: status.thinking ? pulseColor() : haikuMode ? "#c4b5fd" : TEAL, bold: true }, status.thinking ? `${spinner()} ` : haikuMode ? "✦ " : "› "),
           ...promptParts(edit, placeholder, Math.max(10, cols - 8))));
 
   const footer = h(Text, { dimColor: true, wrap: "truncate" },
