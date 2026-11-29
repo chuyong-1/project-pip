@@ -321,7 +321,8 @@ export async function backfill(attempt = 1) {
           if (!raws.length) raws = await fetchWithLibrary(chat.id, BACKFILL);
           let added = 0;
           for (const raw of raws) added += index.add(raw, chat) ? 1 : 0;
-          if (i < 3) log(`Indexing "${chat.name}": ${raws.length} loaded, ${added} new. Sample: ${JSON.stringify(raws[0] || {}).slice(0, 200)}`);
+          // Counts only: a "Sample:" of the first message used to put other people's words in the log (2026-11-30).
+          if (i < 3) log(`Indexing "${chat.name}": ${raws.length} loaded, ${added} new.`);
         } catch (e) {
           if (fails++ < 5) log(`Couldn't index ${chat.name}: ${e?.message || e}`);
         }

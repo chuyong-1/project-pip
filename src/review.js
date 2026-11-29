@@ -12,7 +12,7 @@
 //  - the same read-only question on 3+ different days this week ("check whatsapp", "did Ling reply?", "status") →
 //    "/daily 9:00 check whatsapp" (src/daily.js), in the morning message.
 import * as store from "./store.js";
-import { listTraces, listFeedback, addFeedback } from "./learning.js";
+import { listTraces, listFeedback, addFeedback, JOB_NEWS } from "./learning.js";
 
 const DAY = 24 * 3_600_000;
 const FAILED = /⚠️|couldn[’']?t|no file on the laptop|not found|didn[’']?t find|nothing found|no (?:chat|document|project) (?:called|matching|like)/i;
@@ -32,7 +32,7 @@ export function findMisses(traces, { since = 0, noted = new Set() } = {}) {
     let rank = 9;
     if ((t.did || []).some((d) => /went wrong/.test(d))) [why, rank] = ["something went wrong before an answer", 0];
     else if (t.via === "claude" && CANT.test(answer)) [why, rank] = ["I said I couldn't do it", 1];
-    else if (FAILED.test(answer)) [why, rank] = ["it failed or found nothing", 2];
+    else if (FAILED.test(answer) && !JOB_NEWS.test(answer)) [why, rank] = ["it failed or found nothing", 2];
     else if ((t.addedAreas || []).length) [why, rank] = [`needed a second AI call (the ${t.addedAreas.join(" and ")} skill wasn't picked first)`, 3];
     else if (t.via === "claude" && t.ms > SLOW_MS) [why, rank] = [`slow (${Math.round(t.ms / 1000)} s)`, 4];
     if (why) out.push({ trace: t, why, rank });

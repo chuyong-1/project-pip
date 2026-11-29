@@ -97,6 +97,9 @@ export const listTraces = () => readLines(TRACES); // the last answers' notes, o
 // changes nothing about the reply. Never while Pip was waiting for your answer: "no" to "Send draft #3?" is an answer.
 const CORRECTION = /^(?:no+\b|nope\b|nah\b|nahi\b|not (?:that|this|the)\b|wrong one\b|i (?:said|meant|wanted|asked(?: for)?)\b|it should(?:'?ve| have)? be(?:en)?\b|it'?s (?:a|an|in|on|from|called)\b|that'?s not\b|you (?:didn'?t|did not|missed|forgot|got)\b|try again\b|still (?:not|no|wrong|nothing)\b|again\??$|use \S+(?: instead)?\s*$|instead\b|are you sure\b|it'?s there\b|it exists\b|check again\b)/i;
 const FAILED = /⚠️|couldn[’']?t|can[’']?t|cannot|no file|not found|didn[’']?t find|nothing found|no (?:chat|document|project) (?:called|matching|like)|isn[’']?t connected/i;
+// An answer that passes on how a job or self-fix went ("Job #25 … couldn't read the page") is news, not Pip's mistake:
+// "hey give me a status" was kept as one on 2026-11-17 because the job's own report said "couldn't".
+export const JOB_NEWS = /\b(?:job|self-fix)\s*#\d+/i;
 export const LIKELY_WITHIN_MS = 3 * 60_000;
 export function likelyMistake(text, prev, { pending = null, now = Date.now() } = {}) {
   const t = String(text || "").trim();
@@ -105,7 +108,7 @@ export function likelyMistake(text, prev, { pending = null, now = Date.now() } =
   // mistake, and fixing it with a self-fix only wastes money (found 2026-11-12: "ship 3", "/dev mistake 7").
   if (prev.via === "command") return null;
   if (CORRECTION.test(t)) return "you corrected it";
-  if (FAILED.test(prev.answer || "") && t.split(/\s+/).length <= 12) return "it failed and you tried again";
+  if (FAILED.test(prev.answer || "") && !JOB_NEWS.test(prev.answer || "") && t.split(/\s+/).length <= 12) return "it failed and you tried again";
   return null;
 }
 

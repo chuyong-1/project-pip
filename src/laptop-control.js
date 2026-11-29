@@ -407,6 +407,10 @@ export async function projectAction(p, { confirmSend, said = null } = {}) {
   }
   // The project you're on now: "open pixelscrive in vscode", then "add a login page" carries on with pixelscrive.
   store.saveState({ ...store.loadState(), lastProject: { name: best.name, cwd: best.cwd, at: Date.now(), opened: p.action === "open" } });
+  // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
+  // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
+  // Before the status check below: "open os in vs code" used to run a status check instead (2026-11-17).
+  if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
   const s = best.sessions[0];
   const project = { mode: p.action === "continue" ? "continue" : "status", name: best.name, cwd: best.cwd, engine: s.engine, sessionId: s.id, size: s.size, instruction: p.instruction || "", updateEvery: p.action === "continue" ? p.updateEvery || null : null };
   const builder = laptop.projectModel(project, p.model);
@@ -415,9 +419,6 @@ export async function projectAction(p, { confirmSend, said = null } = {}) {
     if (!/Job #\d+ started/.test(started)) return started; // e.g. too many jobs running
     return `🔎 Checking *${projects.projectLabel(best)}* with ${laptop.modelLabel(builder)}. I'll message you where it stands.`;
   }
-  // Open the project in VS Code on your screen (Pip does it itself, after your yes like any app).
-  // The whole folder it lives in (pixelscrive\Ocr → pixelscrive), not just the session's subfolder.
-  if (p.action === "open") return laptopAction("open", `vscode ${projects.topFolder(best.cwd, list)}`, { confirmSend });
   // My own code: a self-fix (in a separate copy, checked, and live by itself once the checks pass).
   // Your exact words go along with the AI's summary of them (2026-11-12: a summary dropped "on dev", and self-fix #2
   // built a chat wipe instead of cleaning the Dev tab).

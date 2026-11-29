@@ -278,7 +278,9 @@ export function start() {
 
   ctx.wa = new Client({
     authStrategy: new LocalAuth({ dataPath: path.join(here, "..", ".wwebjs_auth") }),
-    puppeteer: { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] },
+    // --disable-quic: from 2026-11-24 to 11-27 WhatsApp failed to start 141 times with net::ERR_QUIC_PROTOCOL_ERROR
+    // (Chrome's QUIC/HTTP3 to web.whatsapp.com breaking on this network). Plain HTTPS over TCP works the same.
+    puppeteer: { headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-quic"] },
   });
 
   ctx.wa.on("qr", (qr) => {
