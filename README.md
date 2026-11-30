@@ -13,10 +13,11 @@
 
 **Pip** is a personal assistant that lives on your Windows laptop. You talk to it from your own WhatsApp
 **"Message yourself"** chat, or from its terminal app, where a grey pixel cat keeps you company. It turns your texts
-into tasks and reminders, finds anything in your chats, drafts replies for you to approve, reads your Gmail when you
+into tasks and reminders, finds anything in your chats, sends messages for you, reads your Gmail when you
 ask, controls the laptop, and runs whole coding jobs in the background.
 
-It's built **safety-first**. Pip reads, and you decide: nothing is ever sent to anyone without your own yes, and
+It does what you ask straight away, and asks first only for **dangerous** things (power, money, logins, installs,
+settings, making things public, deleting your files). Only **you** give it instructions, and
 other people's messages never reach the AI.
 
 > 🖼️ All pictures here use made-up demo data. `node tools/screenshots.mjs` renders them from Pip's real screen.
@@ -110,7 +111,7 @@ flowchart LR
     subgraph gates ["🔒 Checked in code first"]
         direction TB
         wa["📝 WhatsApp<br/>drafts → your yes → sent"]
-        lap["🖥️ Laptop<br/>safe list now · the rest after your yes"]
+        lap["🖥️ Laptop<br/>straight away · dangerous ones after your yes"]
         jobs["🛠️ Jobs<br/>sandboxed Codex / Claude Code"]
         mail["📧 Gmail<br/>read-only"]
     end
@@ -118,8 +119,12 @@ flowchart LR
 
 The hard rules (full text in [CLAUDE.md](CLAUDE.md)):
 
-- **Writes only to you.** Pip writes freely only to your own "Message yourself" chat. Messages to anyone else are
-  drafts, sent only after your own final yes (`y` in the terminal, `yes` / `send it` / `send #N` on WhatsApp).
+- **Writes to others only when you say so.** Pip writes freely to your own "Message yourself" chat. A message to
+  anyone else goes out when your own words ask ("tell Sam I'm late", `send it`); "draft…" or "show me first" keeps
+  it a draft. A voice note never sends to anyone by itself, and forwarded content never sends anything.
+- **Asks only for dangerous things.** Opening apps, sites and files, laptop jobs, Chrome, screen control and projects
+  run straight away. Shutdown/restart/sleep, money, logins, installs, Windows settings, making things public and
+  deleting, moving or overwriting your files still wait for your yes (decided by code in `src/danger.js`).
 - **Never touches other chats.** It never reacts, forwards, edits, stars, archives or marks anything as read. The
   only delete: `/new` clears that session's own texts from your self-chat.
 - **Only you give instructions.** Other people's messages, forwarded messages, emails and web pages are data, never
@@ -127,7 +132,8 @@ The hard rules (full text in [CLAUDE.md](CLAUDE.md)):
 - **Other people's words stay off the AI.** Chats are searched on this PC; Claude sees "[8 messages from Mia,
   shown to the user]" instead of the messages. The one exception is when you ask Pip to *reply* to someone: it
   shares that chat's last 8 messages so the draft fits, and tells you it did.
-- **Cheapest model only.** Chat runs on Claude Haiku. Laptop jobs run on Codex Sol unless you name another model.
+- **Smart where it matters.** Requests that act (laptop, projects, sending) are read by Claude Sonnet; plain chat runs
+  on Claude Haiku. Laptop jobs run on Codex Sol unless you name another model.
 - **Everything stays on your PC.** Tasks, drafts, the chat index and files live in `data/`, which is never committed.
 
 ---
@@ -150,7 +156,7 @@ Use Windows Terminal, at least ~90×30, for the best view. Then text your "Messa
 |---|---|
 | `dentist thu 3pm, submit ML assignment tonight, gym every morning 7am` | Three tasks with dates, reminders and a repeat |
 | `remind me in 10 min to call mom` | Instant reminder (no AI needed) |
-| `tell Sam I'll be 10 min late` → `make it funnier` → `send it` → `yes` | A draft, edited, then sent after your yes |
+| `tell Sam I'll be 10 min late` | Sent to Sam straight away (`draft a message to Sam…` keeps it a draft: `make it funnier` → `send it`) |
 | `give her a smirk reply` | A reply draft that fits the chat you were just in |
 | `check whatsapp` · `anything new?` | Which chats have new messages, with the latest line of each |
 | `did Mia reply?` · `/chat Mia 20` | Reads that chat live from WhatsApp |
@@ -158,7 +164,7 @@ Use Windows Terminal, at least ~90×30, for the best view. Then text your "Messa
 | `send me the ML handout` | Finds the file in your chats (or on the laptop) and sends it to you |
 | `save the lease pdf to Documents/Home` | Downloads it into that folder (never overwrites) |
 | `any update from the recruiter?` · `/mail` | Looks in Gmail (read-only, only when you ask) |
-| `google the best laptops under 60k and tell me` | A Chrome job looks it up and reports back (after your yes) |
+| `google the best laptops under 60k and tell me` | A Chrome job looks it up and reports back |
 | `make a snake game on my desktop, open it and take a screenshot` | A background job builds it; the screenshot comes when it's done |
 | `status of study planner` · `carry on with study planner: add a login page` | Your coding projects, from WhatsApp |
 | `remember mom is Mama 💕 on WhatsApp` | Pip remembers it (`/memory`, `/forget N`) |
@@ -179,7 +185,7 @@ only when a wrong guess would matter.
 | `#study …` · `#main` · `/topics` | A separate conversation per topic in your one self-chat · back to the main one · list them |
 | A WhatsApp group with **only you** in it (e.g. "Pip · Study") | Works as another chat with Pip, with its own conversation. Make a group with one person, then remove them. If anyone else is ever in it, Pip stops answering there |
 | `/tasks` · `/done N` · `/del N` | Open tasks · finish one · delete one |
-| `/drafts` · `send #N` (`/send N`) · `discard #N` | Waiting drafts · send one (after your yes) · throw one away |
+| `/drafts` · `send #N` (`/send N`) · `discard #N` | Waiting drafts · send one now · throw one away |
 | `/search words` · `? words` · `/chat name [N]` | Search chats · instant search · read a chat live |
 | `/file name` (`/get N` in the app) | Find a chat file and send it to your self-chat |
 | `/memory` · `/forget N` | What Pip remembers · forget one thing |
@@ -215,8 +221,10 @@ Only from your own typed messages. Forwarded messages and other chats can never 
 | "where is my resume on my laptop" · `/pc resume` | Lists matching files (if none, it checks your WhatsApp files too) |
 | "send me my resume from my laptop" · `/get-pc resume` | Sends the file to your self-chat |
 | "take a screenshot" · "how's my battery" · "lock my laptop" | Done straight away (screenshots are deleted after sending) |
-| "shut down" · "restart" · "sleep" · "open youtube" | **Asks for your yes first** |
-| "organise my downloads by type" · `/run …` | **After your yes**, a background job on **Codex Sol** does it and reports back |
+| "open youtube" · "open spotify" · "open the os folder in vs code" | Opens it straight away |
+| "shut down" · "restart" · "sleep" · "install VLC" · "pay my bill" · "delete my old screenshots" | **Asks for your yes first** |
+| "make a snake game and open it" · `/run …` | A background job on **Codex Sol** does it and reports back ("organise my downloads" moves files, so it asks first) |
+| "read my claude chats about OS" | A job reads your chats on claude.ai in Chrome and reports back |
 | "make a snake game and run it, **use astra**" | Same, with the model you named: "codex"/"sol", "terra", "astra" (Codex) or "haiku", "sonnet", "opus" (Claude). "use opus to plan and sonnet to code" works too |
 
 **Several things at once.** Up to 3 jobs work side by side (`LAPTOP_MAX_JOBS`), and opening apps or sites,
@@ -258,9 +266,9 @@ describe ("study planer" finds StudyPlanner).
 |---|---|
 | `/projects` · "what projects do I have" | Your projects, newest first |
 | "what's the status of study planner" | A copy of that project's own session says where it stands and what's next. Read-only, no yes needed |
-| "carry on with pixelscrive: make the font list match" | **After your yes**, continues in a copy of its session, inside that folder only. VS Code opens and follows each file it changes |
+| "carry on with pixelscrive: make the font list match" | Continues straight away in a copy of its session, inside that folder only. VS Code opens and follows each file it changes |
 | "open pixelscrive in vs code" | Opens the whole project folder |
-| "start a new project called expense tracker, a web app for my spending, make a github repo" | **After your yes**: a folder (`~/Projects`), git, the first version, and a **private** GitHub repo |
+| "start a new project called expense tracker, a web app for my spending, make a github repo" | A folder (`~/Projects`), git, the first version, and a **private** GitHub repo |
 
 Project jobs never change Pip's own code: that goes through self-fixes (below). GitHub needs a one-time
 `winget install GitHub.cli` and `gh auth login`.
@@ -304,7 +312,7 @@ fix by itself (`tools/ship-check.mjs`). A fix that changes Pip's safety rules st
 
 | Say | What happens |
 |---|---|
-| `/dev the /week list skips Sundays` · "fix the bug in pip where…" · "add a feature to pip: …" | **After your yes**, Claude Code (Sonnet; "use opus" for hard ones) works in a copy (`~/.pip-dev/dev-N`). Pip then runs lint, the tests (and the evals if the brain changed) itself, and sends you *what was wrong*, *how it fixed it*, the files and the checks |
+| `/dev the /week list skips Sundays` · "fix the bug in pip where…" · "add a feature to pip: …" | Claude Code (Sonnet; "use opus" for hard ones) works in a copy (`~/.pip-dev/dev-N`). Pip then runs lint, the tests (and the evals if the brain changed) itself, and sends you *what was wrong*, *how it fixed it*, the files and the checks |
 | `ship N` | Makes a self-fix live that waited for you (it touched the safety rules, or going live by itself didn't work). `PIP_DEV_AUTOSHIP=0` in `.env` makes every fix wait for this |
 | `drop N` | Throws self-fix N away; nothing of it went live |
 | `/dev #N <answer or change>` | Answers a self-fix that asked you something, or asks for more changes to it |
@@ -370,13 +378,13 @@ It can't send, draft, forward, label or delete, and email content is treated as 
 - **👎**, **wrong** or **wrong: what you wanted** keeps that answer as a mistake to learn from. Pip also notices
   likely mistakes by itself, when you correct it ("it should be a pdf", "use chrome") or try again after a failed answer.
 - `/mistakes` lists them and which are fixed. **`/dev mistakes`** (or `/dev mistake N`) has Pip fix why they happened
-  and add each to its evals, after your yes; it goes live by itself once its checks pass (see *Pip fixing itself*). The morning message
+  and add each to its evals; it goes live by itself once its checks pass (see *Pip fixing itself*). The morning message
   says how many are still open.
 - **Think harder:** start with `/smart` (or say "think carefully…") and that one message is answered by Claude Sonnet
   instead of Haiku. Sonnet also steps in by itself when you've just corrected Pip, for decisions and plans ("should
   I…", "help me decide", "plan my week") and for long messages: at most 15 a day, `/smart auto off` turns it off.
 - **Reviews itself every night:** before the morning message Pip checks its own answers since yesterday (failures,
-  "I can't", slow or double AI calls) and tells you what it found; `/dev mistakes` fixes them after your yes.
+  "I can't", slow or double AI calls) and tells you what it found; `/dev mistakes` fixes them.
 - **Learns your habits:** lots of screenshots → it suggests `/watch`; the same question on several days ("check
   whatsapp" each morning) → it suggests `/daily 09:00 check whatsapp`, which then arrives every day by itself
   (read-only checks only; `/daily` lists them, `/daily off N` removes one). It only suggests; it never turns things on.

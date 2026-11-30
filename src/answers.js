@@ -43,7 +43,7 @@ export async function answerPick(text, { confirmSend } = {}) {
   let out;
   if (p.kind === "chat") {
     const chat = index.knownChats().find((c) => c.id === chosen.id) || { id: chosen.id, name: chosen.name };
-    out = p.then?.do === "draft" ? actions.draftTo(chat, p.then.text, saved) : await actions.readChatOf(chat, p.then?.count, saved);
+    out = p.then?.do === "draft" ? await actions.draftTo(chat, p.then.text, saved, { send: Boolean(p.then.send) }) : await actions.readChatOf(chat, p.then?.count, saved);
   } else {
     out = `${await projectAction({ ...p.then, query: chosen.name, cwd: chosen.cwd }, { confirmSend })}\n${saved}`;
   }
@@ -102,26 +102,23 @@ export async function answerWaiting(text, { confirmSend } = {}) {
 }
 
 // "send it" / "send #N" / "discard #N", typed by you. Null when it isn't one of these.
-export async function draftCommand(text, { confirmSend } = {}) {
+// voice: a spoken "send it" doesn't send (speech can be misheard, rule 2b-3): it has to be typed.
+export async function draftCommand(text, { voice = false } = {}) {
   const lower = text.trim().toLowerCase();
   let m;
+  if (voice && (SEND_IT.test(lower) || /^\/?send\s+(?:draft\s+)?#?\d+$/.test(lower))) {
+    return "🎙️ I heard you say send, but sending a message to someone has to be *typed*, since voice can be misheard. Type *send it* (or *send #N*).";
+  }
   if (SEND_IT.test(lower)) {
     const pending = store.loadDrafts().drafts.filter((d) => d.status === "pending");
     if (!pending.length) return "There's no draft waiting to be sent.";
     if (pending.length > 1) {
       return `Which one? ${pending.map((d) => `*send #${d.id}* (to ${d.toName}: “${d.text.slice(0, 40)}${d.text.length > 40 ? "…" : ""}”)`).join(" or ")}`;
     }
-    const id = pending[0].id;
-    const d = store.getDraft(id);
-    if (confirmSend && !(await confirmSend(d))) return `Okay, draft #${id} was not sent.`;
-    return (await sendDraftNow(id, { shown: confirmSend ? d.text : null })).text;
+    // "send it" typed by you is your yes (owner's choice on 2026-11-30: "Send without asking"): no second question.
+    return (await sendDraftNow(pending[0].id)).text;
   }
-  if ((m = lower.match(/^\/?send\s+(?:draft\s+)?#?(\d+)$/))) {
-    const id = Number(m[1]);
-    const d = store.getDraft(id);
-    if (confirmSend && !(await confirmSend(d))) return `Okay, draft #${id} was not sent.`;
-    return (await sendDraftNow(id, { shown: confirmSend && d ? d.text : null })).text;
-  }
+  if ((m = lower.match(/^\/?send\s+(?:draft\s+)?#?(\d+)$/))) return (await sendDraftNow(Number(m[1]))).text;
   if ((m = lower.match(/^\/?discard\s+(?:draft\s+)?#?(\d+)$/))) {
     const ok = store.finishDraft(Number(m[1]), "discarded");
     changed();

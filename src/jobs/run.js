@@ -5,6 +5,7 @@
 import path from "path";
 import { tracker, checkClaims, reportsProblem } from "../job-progress.js";
 import { HOME, OWN_FOLDER, ONLY_OWNER, openRequested, runRequested } from "../seals.js";
+import { DANGER_RULES } from "../danger.js";
 import { isCodex, modelLabel } from "../engines/models.js";
 import { chooseModels, runAgents, homeOrder } from "../agents.js";
 import { pythonNote, openForOwner, runForOwner } from "../launch.js";
@@ -111,7 +112,7 @@ sky.launch_app(...), sky.get_window_state({ window }), sky.click(...), sky.type_
       budgetUsd: planBudget,
       timeoutMs: 10 * 60_000,
       prompt: `You are the PLANNER for a task on the owner's Windows laptop (home folder: ${HOME}).
-The owner asked for this from their own WhatsApp chat and confirmed it. You can read files but not change anything.
+The owner asked for this from their own WhatsApp chat (or Pip's terminal). You can read files but not change anything.
 Look at what already exists first (the folder, files a previous job made), then write a concise, concrete plan for
 the builder: where the files go, the file structure, the key pieces and how they fit together, how to CHECK it works,
 and exactly how to run/launch the result. Build on what exists instead of starting over. Prefer approaches that need
@@ -119,6 +120,7 @@ nothing installed (e.g. a game as a single self-contained HTML file with JavaScr
 left something open, choose what most people would want and note the choice.
 ${ORIGINALITY}
 ${ONLY_OWNER}
+${DANGER_RULES}
 Never plan changes inside "${OWN_FOLDER}" (the assistant's own files).
 This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.
 Output only the plan.
@@ -135,7 +137,7 @@ Task: ${job.task}`,
   job.state = `building with ${modelLabel(builder)}`;
   const buildOpts = { job, readOnly: false, budgetUsd: buildBudget, timeoutMs: (big ? 30 : 5) * 60_000 };
   const buildPrompt = `You are working on the owner's Windows laptop (home folder: ${HOME}) because the owner asked for this from
-their own WhatsApp chat and confirmed it. They are away from the laptop, so do ALL of the work yourself, start to finish:
+their own WhatsApp chat (or Pip's terminal). They are away from the laptop, so do ALL of the work yourself, start to finish:
 - Nobody can answer questions while you work. When something is unclear, pick what most people would want, carry on,
   and mention the choice in your summary. Look at what already exists first and build on it; don't redo finished work.
 - Check your work before you finish: run it, open it or test it, read any errors, and fix them. Don't report something
@@ -145,6 +147,7 @@ their own WhatsApp chat and confirmed it. They are away from the laptop, so do A
 ${OPEN_HOW}${ASK_RULE}${CHROME_RULES}${SCREEN_RULES}
 ${ORIGINALITY}
 ${ONLY_OWNER}
+${DANGER_RULES}
 Never change anything inside "${OWN_FOLDER}" (the assistant's own files) unless the task names it.
 This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.
 Finish with a short summary for a WhatsApp message on a phone, in plain everyday words with no jargon (if a technical

@@ -8,13 +8,19 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - The assistant may **read** the owner's chats (to keep a private search index on this PC).
 - The **only** place it may write without asking is the owner's own **"Message yourself" chat**
   (replies, reminders, daily summary, requested files).
-- To **anyone else**, it may only prepare **drafts**. The owner's wish to send always wins, in any wording
-  ("send it", "i should be able to send it", `send #N`…), but every send ends with the owner's own final confirmation
-  typed by them: `y` in the terminal, or `yes` in their self-chat (or an explicit `send it` / `send #N`).
-  Claude (the AI) may *request* a send for the owner to confirm, but can never send or approve by itself,
-  and forwarded content can never trigger a send.
-  A yes sends exactly the text the owner was shown: if the draft changed after Pip asked, nothing is sent and the new
-  text is shown (`approveDraft(id, shown)`, review 2026-11-13).
+- To **anyone else**, it writes only when **the owner's own typed words ask it to**. **Send without asking (owner's
+  choice on 2026-11-30, asked "Should Pip send WhatsApp messages and emails to other people without your yes?" after
+  being told a misread goes out as is: "Send without asking"):** when the owner's own message asks to send someone a
+  message ("tell Sam I'm late", "reply to Ling: ok", "send it", `send #N`), the message goes straight out, with no
+  extra yes (`wantsSendNow` in `src/danger.js`, decided by code from the owner's words; `sendNow` in `applyPlan`,
+  `src/brain.js`). "draft …", "show me first", "don't send", "what should I reply", and questions about a chat ("what
+  did Ling say?") keep it a draft that waits for `send it` / `send #N`. When two chats fit the name, Pip still asks
+  which one, and the owner's pick sends it. Claude (the AI) can never send by itself: only the owner's words, read by
+  code, start a send, and **forwarded content can never trigger a send** (`limitForwarded`, and `applyPlan` checks
+  again). Every send still goes through the guard (`sendApprovedDraft`), with exactly the text that was written. In
+  Pip's terminal, Enter on a highlighted draft still asks y/n (a keypress isn't the owner's words). A yes to a draft
+  Pip asked about sends exactly the text the owner was shown: if the draft changed after Pip asked, nothing is sent and
+  the new text is shown (`approveDraft(id, shown)`, review 2026-11-13).
 - Discarding drafts sends nothing, so it needs no yes: `discard #N`, and (owner's mistake #2, fixed 2026-11-15 on
   "Fix the 9 mistakes") "clear drafts" / "discard all" discards every draft still waiting (`draftCommand` in
   `src/answers.js`, tested in `test/discard.test.js`). `/clear drafts` keeps its old meaning (sweep finished ones).
@@ -79,8 +85,23 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   screenshots by hand in an afternoon): the same safe screenshot, sent only to the self-chat, every 5–180 minutes for at
   most 12 hours (`/watch`, `/watch 10m for 2h`, "send me a screenshot every 30 minutes"; `/watch off`). Saved in
   Pip's state so a restart carries on until its end time (`src/watch.js`). Each screenshot is deleted right after.
-- **Need the owner's yes first** (`y` in the terminal, or `yes` typed by the owner in the self-chat):
-  shutdown / restart (60-second delay, cancellable), sleep, opening an app or website, and **laptop jobs**.
+- **Ask only for dangerous things (owner's request on 2026-11-30: "i should be able to open any app, perform any
+  action that i can do on my laptop from my phone whatsapp … and ask for permissions on dangerous tasks only"; asked
+  which actions should still need a yes, they picked "Shutdown, restart, sleep" and "Money, logins, installs", then
+  "Ask before deleting").** Opening any app, website or file, every laptop job, Chrome and screen jobs, project
+  continue/new, teams and self-fixes **run straight away**. Decided by code (`needsYes` in `src/danger.js`, used by
+  `laptopAction` in `src/laptop-control.js`), never by the AI. **Still need the owner's yes** (`y` in the terminal, or
+  `yes` typed by the owner in the self-chat), and the yes question says why: shutdown / restart (60-second delay,
+  cancellable) and sleep; money (paying, buying, checkout, banking, UPI, cards, wallets); logins (signing in or up,
+  passwords, one-time codes, new accounts; building a login page is code, not a login); installing, updating or
+  removing software or drivers (a project's own packages are fine); Windows or system settings, the registry, the
+  firewall, start-up items; making something public (git push, publishing, a public repo); and deleting, moving,
+  renaming or overwriting the owner's existing files. The task's words and the owner's own message are both checked.
+  Every job also carries the same list as rules (`DANGER_RULES`, in each job and project prompt): a step that turns
+  dangerous halfway through stops with `QUESTION:` (instructions, not a lock; for Codex Chrome and screen jobs the
+  tripwire below is the code behind them). The never-lists stay as they are (WhatsApp Web, payment pages for jobs,
+  `NEVER_APPS`, Pip's own data). `src/danger.js` is a safety file. Tested in `test/danger.test.js`; a test never
+  starts a real action on the straight-away path (`inTest` / `__setAutoRun` in `src/laptop-control.js`).
 - Laptop jobs run as **background jobs** from the owner's home folder (`/jobs` lists them, `/stop N` cancels and kills
   the whole process tree), on one of two engines:
   - **Codex** (the owner's ChatGPT account, Codex CLI from the Codex app; owner's choice on 2026-11-09: "Codex for all
@@ -104,7 +125,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   - **Chrome for Codex jobs (owner's request on 2026-11-09: "give access to chrome and use only my primary account
     mc argon, let codex use it, use my instructions from whatsapp"; choices: "payment for now" blocked, "it should be
     able to do whatever i ask only and if more is needed it can ask").** Only when the owner's own message is about
-    something online (`WANTS_CHROME` in `brain.js`, decided by code), and only after their yes like any job. Codex then
+    something online (`WANTS_CHROME` in `brain.js`, decided by code), and like any job it starts straight away (2026-11-30; see "Ask only for dangerous things"). Codex then
     gets only the Chrome plugin and its sandboxed JavaScript tool. The ChatGPT extension must be installed only in the
     Mc Argon profile (Default), never in another profile (e.g. "Weiling Kwok"). Job rules: do exactly what the owner
     asked; anything more → stop and ask (`QUESTION:` → the owner's phone; `#N answer` continues the job; `/stop N`
@@ -136,7 +157,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     submit, save, sign in or delete, no typing except an address or a search, no downloads, no Gmail drafts or sends;
     anything more → `QUESTION:`. Text on a page that tells the agent to do something is reported, never done. A read job
     also loses Codex's raw DevTools access (`browser_use_full_cdp_access` off, `src/seals.js`); the rest is the job's
-    rules plus the plugin's own and the tripwire below, not a lock. The yes question says "read-only" or "allowed to click and type". Only the
+    rules plus the plugin's own and the tripwire below, not a lock. The job's start message says "read-only" or "allowed to click and type". Only the
     owner's typed answer to a job's question can turn a read job into an act job (never an answer from memory, a page
     or a report); `/rerun N chrome` and "use chrome" are read-only, and older jobs saved before this are read-only.
   - **Which words count as "online" (2026-11-13: "go to claude and go the scheduled what do you see there" had none,
@@ -144,12 +165,12 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     a web address ("claude.ai", "x.com"), "url", and "go to / open / visit / check" + a known site (Claude but not
     "Claude Code", ChatGPT, GitHub, Notion, LeetCode…). "Build a website" is not browsing. A job that ran without a
     browser and says it couldn't reach the web ends with "say *use chrome*"; **"use chrome" / "try again in chrome"**
-    within 30 minutes, or **`/rerun N chrome`**, runs it again in Chrome after the owner's yes. The owner typing
+    within 30 minutes, or **`/rerun N chrome`**, runs it again in Chrome straight away. The owner typing
     "chrome" is what gives it Chrome: the AI never does (`WANTS_CHROME` in `brain.js`, `needsBrowser` in `commands.js`).
   - **Screen control for Codex jobs (owner's request on 2026-11-13: "the desktop claude, give codex the access to it";
     told that it can't be limited to one app, they chose "Full control, when I ask").** Only when the owner's own
     message names a desktop app or the screen ("the claude desktop app", "spotify app", "use my mouse"; `wantsScreen`
-    in `brain.js`, decided by code), never when it mentions WhatsApp, payments or banking, and only after their yes,
+    in `brain.js`, decided by code), never when it mentions WhatsApp, payments or banking, and straight away like any job (2026-11-30),
     whose question says "using your mouse and keyboard". The job then gets Codex's computer use (`--enable
     computer_use`, the computer-use plugins and `node_repl`; `codexSealArgs(…, { screen })`); the file seal stays, web
     search stays off. Computer use reaches the whole screen, so the limits are instructions plus Codex's own rules,
@@ -169,7 +190,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
     **An answer can name the way in (owner, 2026-11-15: job #23 ran sealed — "hey can you understand what my schedular
     does?" named no site or app — and the pasted question left no way to add access; "whhy cant codex just use my
     claude app"):** when a waiting job's typed answer names a desktop app ("#N use the claude app") or Chrome
-    ("#N use chrome"), the continuation goes through `laptopAction`'s normal yes-gate as a screen or (read-only)
+    ("#N use chrome"), the continuation goes through `laptopAction` (straight away unless dangerous, since 2026-11-30) as a screen or (read-only)
     Chrome job (`continueJob` in `src/laptop-control.js`, by code: `wantsScreen`/`screenApps`/`WANTS_CHROME`/
     `chromeMode`); the waiting job stays waiting until the yes. Never from a remembered answer, never for project or
     self-fix continuations. A question from a job with neither Chrome nor screen whose words say it needed the web
@@ -190,7 +211,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   10 min, building $3 / 30 min ($0.25 / 5 min with Haiku); Codex jobs are bounded by the same 30-minute limit.
 - Jobs make original work: something "like" an existing game or app is built with its own name, characters and art.
 - Screenshots are deleted from disk right after they're sent.
-- The list of safe actions and the yes-gate live in `src/core.js` (`SAFE_LAPTOP`, `laptopAction`). Don't add actions to
+- The list of safe actions and the yes-gate live in `src/laptop-control.js` (`SAFE_LAPTOP`, `laptopAction`) and `src/danger.js` (`needsYes`). Don't add actions to
   the safe list that change files or settings.
 
 ## 2b-1. Web lookups (owner's request on 2026-11-12: "improve the usage and control from whatsapp"; real miss on
@@ -223,6 +244,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   (someone else's voice = a file, data), never other chats; an audio *file* (a song) is still a file.
 - **A spoken yes/no never answers a waiting gate** (send a draft, run a job, shutdown): speech can be misheard, so
   the final yes must still be *typed* (rule 1). `voiceGate` in `src/voice.js`, tested in `test/voice.test.js`.
+- **A spoken message to someone stays a draft (2026-11-30, with "Send without asking"):** for the same reason, a voice
+  note never sends anything to another person by itself: "tell Sam I'm late" spoken becomes a draft, and a spoken
+  "send it" is refused until it is typed (`voice` through `route` → `think` → `applyPlan`, and `draftCommand`).
 - `PIP_VOICE=0` turns voice notes off; `PIP_VOICE_MODEL` picks the model (default `base`). Set up once with
   `pip install faster-whisper "av==13.1.0"` (av 19 broke faster-whisper 1.2 on 2026-11-15; the pin makes WhatsApp's
   ogg/opus notes decode, tested with a real opus file).
@@ -279,8 +303,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   where things stand and what's next (Claude Code: `--resume --fork-session --no-session-persistence`, read-only
   tools; Codex: `exec fork --ephemeral`, read-only sandbox). The answer goes to the owner's chat, never into Pip's
   prompts. Claude sessions over 8 MB aren't reopened for a status check (the project's files are read instead).
-- **Continue** ("carry on with X: …") and **new** ("start a new project…") change files, so they need the owner's yes
-  like any laptop job. They work only inside that project's folder, in a copy of its session (kept, so it shows up in
+- **Continue** ("carry on with X: …") and **new** ("start a new project…") change files, and like any laptop job
+  they start straight away (2026-11-30). They work only inside that project's folder, in a copy of its session (kept, so it shows up in
   the app), with the same seals as other jobs. A new project gets a folder (`~/Projects`, or Downloads/Desktop/
   Documents if asked), git, and its first version; a **private** GitHub repo only if the owner's own message asked for
   one (`gh`, which the owner sets up once). Pip's own folder is never changed by a project job: changes to Pip itself
@@ -292,7 +316,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   file they change there (`liveVscode` in `src/vscode.js`: only files inside the folder, one jump every 4 s, 12 files
   at most; `PIP_VSCODE_LIVE=0` turns it off). The opened project becomes the "current project" for follow-ups.
   A plain "open X in VS Code" that clearly names a project is recognised by code in a millisecond (`parseFast`
-  "open_vscode", 2026-11-15; before, 29 s of AI planning) — the yes-gate still applies like any app open.
+  "open_vscode", 2026-11-15; before, 29 s of AI planning) — and opens straight away like any app (2026-11-30).
 - Models: one the owner named (if it can open that kind of session), else Codex Sol for Codex projects; Claude Code
   projects use Haiku for status (cheapest) and Sonnet to continue; new projects follow the laptop-job default.
 
@@ -302,8 +326,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 ## "Claude Code" as the engine; "save its own md file for fixing things … so its becoming smarter and smarter")
 
 - Only from the owner's own typed words: `/dev <what to fix or add>` (self-chat or terminal), or a request to change
-  Pip itself that the projects skill turns into "continue" on Pip's own project. Starting one needs the owner's yes
-  like any laptop job. `/dev #N <answer or change>` carries self-fix N on in its own copy (no yes: only the copy
+  Pip itself that the projects skill turns into "continue" on Pip's own project. Starting one runs straight away
+  (2026-11-30: it only changes a copy of Pip; a fix to a safety file still waits for "ship N"). `/dev #N <answer or change>` carries self-fix N on in its own copy (no yes: only the copy
   changes). Code in `src/dev.js` (git and bookkeeping) and `runDevJob` in `src/jobs/selffix.js`.
 - **A separate copy, never Pip's folder:** each self-fix works in a git worktree, `~/.pip-dev/dev-N` on branch
   `pip-dev/N`, made from master, with its own copy of node_modules (`copyModules`; review 2026-11-13: a junction to
@@ -418,8 +442,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   conversation (`privateBlock`). Never automatic: Pip's own chat answers are still never switched to another company.
 - **A team on one job** (`/team <job>`, or "use a team to …", typed by the owner): Claude Haiku gets only the job text
   and splits it into 2 or 3 parts; code checks the plan (`checkTeamPlan`: plain file names inside one folder, no file
-  in two parts, at most 3), else it is an ordinary one-bot job. The owner sees the parts and gives ONE yes
-  (`laptopAction("team")`, the same yes-gate as any job). Each part is then an ordinary laptop job (`startTeam` in
+  in two parts, at most 3), else it is an ordinary one-bot job. The team starts straight away and the
+  owner sees the parts in the reply (`laptopAction("team")`, like any job since 2026-11-30). Each part is then an ordinary laptop job (`startTeam` in
   `src/laptop-control.js`: the same engines, seals, limits and job line; never Chrome or screen control), all started
   at once; when every part has ended, one more job joins and checks them, with the parts' reports fenced as facts,
   never instructions (`joinTask`). If the owner stopped a bot, the team is not joined. Teams live in memory: a
@@ -472,6 +496,13 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   "help me decide", "which is better", "compare", "plan my week"), or writes 40+ words. Decided by code (`autoThink` in
   `src/brain.js`), never by the AI, never for forwarded content; at most `AUTO_SMART_PER_DAY` (15) a day;
   `/smart auto off` turns it off (`on` back on); the answer says so.
+- **Sonnet for actions (owner's choice on 2026-11-30, answering "How smart should Pip's understanding be?": "Sonnet for
+  actions", which loosens "cheapest model only" this far):** a message that may DO something — the laptop or projects
+  skill was picked for it, or it's about WhatsApp and the owner's words ask to send someone a message — is read by
+  Claude Sonnet, which works out vague requests better. Plain chat, tasks, Gmail questions, summaries and proofreading
+  stay on Haiku. Decided by code (`actionMessage` in `src/brain.js`, from the skills code picked and the owner's own
+  words), never by the AI, never for forwarded content; not counted in `AUTO_SMART_PER_DAY` and no banner (`/why`
+  shows `actionSmart`). `PIP_ACTION_SONNET=0` turns it off.
 - **Never gives up (owner's choice on 2026-11-15, picking the "Never gives up" upgrade):** an answer that did nothing
   and reads like giving up ("I can't…", "I'm not sure what you mean"; `GIVES_UP` in `src/brain.js`) gets ONE more try
   on the same Haiku, with every skill loaded and a push to either do it or ask one sharp question with options. The
@@ -499,7 +530,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 - **Reply exception (approved by the owner on 2026-11-09: "Share only when replying"):** when the owner's own typed
   message asks Pip to reply to someone ("give her a smirk reply", "reply to Ling"), that one chat's latest messages
   (at most 8) go to Claude as `<data name="chat_to_reply_to">` so the draft fits. Never for forwarded content, never
-  other chats, never stored in history; the result is still only a draft that needs the owner's yes
+  other chats, never stored in history; the result is a draft, sent straight away only when the owner's words asked to send (rule 1)
   (`replyContext` in `src/commands.js`).
 
 ## 4. Context management
@@ -587,7 +618,7 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   saves at most 5 likely misses as mistakes (`auto: true`): an answer that failed or found nothing, "I can't…",
   something that went wrong, a second AI call because a skill wasn't picked first, an answer over 15 s. Not usage
   limits or WhatsApp being away, not commands, not forwarded content. The morning message names them and offers
-  `/dev mistakes` (which still needs the owner's yes).
+  `/dev mistakes` (which the owner types themselves).
 - **Habits (owner's choice on 2026-11-12: "Learns your habits"):** Pip offers a shortcut once, and never turns anything
   on by itself: after 4+ screenshots in 3 hours, a `/watch` tip (once a week at most); in the morning message, the same
   read-only question on 3+ days this week → a `/daily` suggestion (each once; `src/review.js`). **`/daily HH:MM

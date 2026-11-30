@@ -9,6 +9,7 @@ import fs from "fs";
 import path from "path";
 import { tracker, checkClaims, reportsProblem } from "../job-progress.js";
 import { HOME, ONLY_OWNER } from "../seals.js";
+import { DANGER_RULES } from "../danger.js";
 import { isCodex, modelLabel } from "../engines/models.js";
 import { findCodex } from "../engines/codex.js";
 import { chooseModels, runAgents, orderFor } from "../agents.js";
@@ -65,10 +66,11 @@ export async function runProjectJob(job, onUpdate) {
 ${canResume ? "You're looking at your own earlier work on it (this conversation)." : "Look at its files (and git history if there is one) to work out where it stands."}
 Don't change anything. ${plain}
 ${ONLY_OWNER}
+${DANGER_RULES}
 Reply with: what the project is (one line); what's done and working; what's half-done or broken; and the 2–4 best
 next steps, each written as something the owner could say to carry on (e.g. "carry on with ${pj.name}: add a login page").
 ${sealed}`
-    : `The owner asked for this from their own WhatsApp chat and confirmed it. ${pj.mode === "new" ? `This is a NEW project in ${pj.cwd} (the folder is empty, with git started).` : `Carry on with the project "${pj.name}" in ${pj.cwd}${canResume ? ", continuing your earlier work on it (this conversation)" : ""}.`}
+    : `The owner asked for this from their own WhatsApp chat (or Pip's terminal). ${pj.mode === "new" ? `This is a NEW project in ${pj.cwd} (the folder is empty, with git started).` : `Carry on with the project "${pj.name}" in ${pj.cwd}${canResume ? ", continuing your earlier work on it (this conversation)" : ""}.`}
 Work only inside ${pj.cwd}. Do ALL of the work yourself: nobody can answer questions while you work, so pick what most
 people would want and say what you picked. Check your work (run it, test it, fix errors) before you finish.
 - If you can't finish without the owner (a choice only they can make, a login, a payment), stop and end with one
@@ -78,6 +80,7 @@ people would want and say what you picked. Check your work (run it, test it, fix
 ${isCodex(model) ? pythonNote() : ""}
 ${ORIGINALITY}
 ${ONLY_OWNER}
+${DANGER_RULES}
 ${sealed}
 Finish with a short summary. ${plain} Say what you did, whether it works, and the best next step.
 

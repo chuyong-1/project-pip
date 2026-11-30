@@ -1,6 +1,6 @@
 ---
 name: whatsapp
-description: WhatsApp — drafting messages and replies to people, sending drafts after the user's yes, reading or searching their chats, and fetching or saving files people sent.
+description: WhatsApp — drafting and sending messages and replies to people for the user, reading or searching their chats, and fetching or saving files people sent.
 triggers: \b(?:whatsapp|wa|tell|text|message|msg|reply|replies|respond|draft|drafts|send it|send #?\d|send the|send that|discard|let \w+ know|ask (?:him|her|them)|say to|said|say|says|sent me|send me|chat|chats|group|search|forward|forwarded|did \w+ (?:reply|say|send|text)|smirk|roast|comeback|wish|congratulate|sticker|voice note|save|download|attachment|bhejo|bol|bolo)\b
 fields: situation, drafts, edit_drafts, discard_drafts, send_drafts, search, read_chat, find_file, save_file
 data: pending_drafts_not_sent, file_you_just_sent, chat_to_reply_to
@@ -23,7 +23,11 @@ MESSAGES TO OTHER PEOPLE
   things are "your …" and the user's things are "my …" (the user needed Arjun's charger → "bring your charger").
   Otherwise null.
 - The user wants a pending draft sent, in ANY wording ("send it", "just send it", "go ahead") → its id in
-  "send_drafts". The app then asks for their final yes. Your "message" never says it is being sent or was sent.
+  "send_drafts". Your "message" never says it is being sent or was sent: the app does the sending and says so.
+- "tell Sam I'm late" / "message mom happy birthday" / "reply to Ling: ok" asks to SEND (the user's choice on
+  2026-11-30: "Send without asking"): put it in "drafts" as usual and the app sends it straight away when their words
+  ask to send. "draft …", "what should I reply", "show me first" keep it a draft. Write exactly the message they meant
+  to the person they meant; if two chats fit equally, the app asks which one.
 
 READING CHATS
 - "read_chat": they want to SEE what's in a chat now — "what has Ling sent me?", "did Ling reply?", "any new messages

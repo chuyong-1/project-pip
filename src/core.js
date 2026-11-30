@@ -112,7 +112,8 @@ async function receiveVoice(msg) {
   core.emit("incoming", gate.run);
   const item = track(`🎙️ ${gate.run}`, "whatsapp");
   await tellMe(`🎙️ Heard: “${gate.run}”`);
-  enqueue(async () => tellMe(await route(gate.run, "whatsapp", { item }))).finally(() => untrack(item));
+  // voice: a message to someone you speak stays a draft until you type "send it" (speech can be misheard, rule 2b-3).
+  enqueue(async () => tellMe(await route(gate.run, "whatsapp", { item, voice: true }))).finally(() => untrack(item));
 }
 
 

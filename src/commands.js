@@ -57,7 +57,7 @@ export function needsBrowser(now = Date.now()) {
 
 // ---- the brain ----
 
-export async function think(text, source, { forwarded = false, confirmSend, retry = null } = {}) {
+export async function think(text, source, { forwarded = false, confirmSend, retry = null, voice = false } = {}) {
   log(`> [${source}${forwarded ? ", forwarded" : ""}] ${text}`);
   const topic = currentTopic(); // the answer goes into this topic's conversation, even if you switch meanwhile
   status.thinking = true;
@@ -70,9 +70,11 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
   handleMessage.lastTrace = null;
   try {
     // Your send requests: the terminal asks y/n right away; WhatsApp asks you to reply "yes".
-    const requestSend = async (id) => {
+    // now: your own words asked to send (src/danger.js wantsSendNow, decided by code in applyPlan): no question.
+    const requestSend = async (id, { now: sendNow = false } = {}) => {
       const d = store.getDraft(id);
       if (!d || d.status !== "pending") return `⚠️ Draft #${id} isn't waiting to be sent.`;
+      if (sendNow && !forwarded && !voice) return (await sendDraftNow(id, { shown: d.text })).text;
       if (confirmSend) {
         status.thinking = false;
         core.emit("thinking", false);
@@ -83,14 +85,14 @@ export async function think(text, source, { forwarded = false, confirmSend, retr
       const now = store.askPending({ question: `Send draft #${id} to ${d.toName}? (waiting for yes/no)`, type: "confirm_send", draftId: id, text: d.text, prompt });
       return now ? prompt : `📝 Draft #${id} to *${d.toName}* is ready too. I'll ask about it after you answer the question above.`;
     };
-    const laptopJob = (action, target, models = {}) => laptopAction(action, target, { confirmSend, ...models });
+    const laptopJob = (action, target, models = {}) => laptopAction(action, target, { confirmSend, ...models, said: forwarded ? null : text });
     // Only for your own typed request to reply to someone — never for forwarded content.
     const replyTo = forwarded ? null : await replyContext(text).catch((e) => (log("Couldn't read the chat to reply to:", e?.message || e), null));
     // Which skills the message needs is decided in code (src/skills.js); naming a WhatsApp chat brings in WhatsApp.
     const words = new Set(index.tokenize(text));
     const chatNamed = chatsNamedIn(text).some((c) => index.tokenize(c.name).some((t) => t.length > 2 && words.has(t)));
     const projectJob = (p) => projectAction(p, { confirmSend, said: forwarded ? null : text });
-    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed, retry: forwarded ? null : retry } });
+    reply = await handleMessage(text, { ...actions, requestSend, laptop: laptopJob, project: projectJob }, { forwarded, replyTo, hints: { chatNamed, retry: forwarded ? null : retry, voice } });
     lanes = handleMessage.lastLanes || null;
     answered = true;
     if (replyTo) reply += `\n\n_👀 I read ${replyTo.name}'s last ${replyTo.count} messages to write this._`;
@@ -197,7 +199,7 @@ export async function route(text, source, opts = {}) {
 
 // quick: this message skipped the line (skipsQueue). If it turns out to need Claude after all, it joins the line then,
 // so two Claude answers never run at once.
-async function routeMessage(text, source, { confirmSend, item, quick = false } = {}) {
+async function routeMessage(text, source, { confirmSend, item, quick = false, voice = false } = {}) {
   const lower = text.trim().toLowerCase();
   let retryWhy = null;
   try {
@@ -229,7 +231,7 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
     return commandReply(text, "🐱 Back to Pip, your task assistant.", source);
   }
   working(item);
-  const cmd = await command(text, { confirmSend });
+  const cmd = await command(text, { confirmSend, voice });
   if (cmd !== null) {
     // /why and 👎 talk about the previous answer, so they don't replace its note.
     if (!/^\/why\b/i.test(lower) && !parseFeedback(text)) addTrace({ via: "command", source, you: text, did: [`ran ${text.trim().split(/\s+/)[0]}`], answer: forAi(cmd) });
@@ -244,7 +246,7 @@ async function routeMessage(text, source, { confirmSend, item, quick = false } =
     }
   }
   const slow = async () => {
-    const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend, retry: retryWhy });
+    const reply = chatMode() === "haiku" ? await haiku(text, source) : await think(text, source, { confirmSend, retry: retryWhy, voice });
     await usageCheck();
     return reply;
   };
@@ -578,10 +580,10 @@ const HANDLERS = [
   (text) => typoReply(text), // "/jbos" → "did you mean /jobs?" (never runs the guess; src/command-list.js)
 ];
 
-export async function command(text, { confirmSend } = {}) {
+export async function command(text, { confirmSend, voice = false } = {}) {
   const lower = text.trim().toLowerCase();
   for (const handle of HANDLERS) {
-    const reply = await handle(text, lower, { confirmSend });
+    const reply = await handle(text, lower, { confirmSend, voice });
     if (reply !== null && reply !== undefined) return reply;
   }
   return null;

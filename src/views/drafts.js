@@ -7,7 +7,7 @@ export const draftOrder = (drafts) => drafts.filter((d) => d.status === "pending
 
 export function draftLines(data, width, selId = null) {
   const pending = draftOrder(data.drafts);
-  const out = [L("Nothing is sent to anyone until you say so and press y.  (↑↓ pick · Enter = send, asks y/n · /discard N)", { color: TEAL }), L("")];
+  const out = [L("Drafts wait here until you say send.  (↑↓ pick · Enter = send, asks y/n · send #N sends now · /discard N)", { color: TEAL }), L("")];
   if (!pending.length) out.push(L("No drafts. Try: tell Sam I'll be 10 minutes late", { dim: true }));
   for (const d of pending) {
     const sel = d.id === selId;

@@ -1,5 +1,6 @@
 // Laptop control (owner-approved: "safe actions + yes") and background Claude Code jobs.
 import fs from "fs";
+import os from "os";
 import path from "path";
 import pkg from "whatsapp-web.js";
 import * as store from "./store.js";
@@ -20,6 +21,7 @@ import { keepAwake } from "./awake.js";
 import { findClaude } from "./claude-cli.js";
 import * as line from "./job-line.js";
 import { chromeBlock, chromeMode, asChromeMode } from "./chrome-ext.js";
+import { needsYes } from "./danger.js";
 import { wantsScreen, screenApps, WANTS_CHROME } from "./brain.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
@@ -387,7 +389,7 @@ export async function projectAction(p, { confirmSend, said = null } = {}) {
     const cwd = projects.newProjectFolder(base, p.where || "");
     const project = { mode: "new", name: cwd.split(/[\\/]/).pop(), cwd, instruction: p.instruction || `Set up a project called ${base}`, github: Boolean(p.github), updateEvery: p.updateEvery || null };
     const builder = laptop.projectModel(project, p.model);
-    return laptopAction("project", `start the new project ${project.name} in ${cwd}${project.github ? " (+ private GitHub repo)" : ""}: ${project.instruction}`, { confirmSend, builder, project });
+    return laptopAction("project", `start the new project ${project.name} in ${cwd}${project.github ? " (+ private GitHub repo)" : ""}: ${project.instruction}`, { confirmSend, builder, project, said });
   }
   // p.cwd: the project you picked from "Which project?" (answered by code, src/picks.js).
   const chosen = p.cwd ? list.find((x) => x.cwd === p.cwd) : null;
@@ -424,7 +426,7 @@ export async function projectAction(p, { confirmSend, said = null } = {}) {
   // built a chat wipe instead of cleaning the Dev tab).
   if (best.own) return project.instruction ? devAction(withWords(project.instruction, said), { confirmSend, model: p.model, title: project.instruction.slice(0, 120) }) : `What should I fix or add in myself? For example: “/dev the /week list skips Sundays”.`;
   if (!project.instruction) return `What should I do next on *${best.name}*? For example: “carry on with ${best.name}: add a login page”.`;
-  return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project });
+  return laptopAction("project", `carry on with ${best.name} (${best.cwd}): ${project.instruction} (you can watch it live in VS Code)`, { confirmSend, builder, project, said });
 }
 
 // Anything going on with jobs right now: running, in line, or waiting for your answer.
@@ -622,7 +624,15 @@ async function studyFor(asked) {
   return { ...r, study: { ...r.study, copy } };
 }
 
-export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, updateEvery = null, dev: d = null, team = null } = {}) {
+// Tests never start a real laptop action on the straight-away path (2026-11-30: without the old yes, a test's
+// "open vscode" really ran Start-Process). A test's data folder is under the system temp folder; PIP_REAL_ACTIONS=1
+// lets a live test run them for real, and __setAutoRun lets a test watch what would run.
+const inTest = () => process.env.PIP_REAL_ACTIONS !== "1" && Boolean(process.env.ASSISTANT_DATA_DIR) && path.resolve(process.env.ASSISTANT_DATA_DIR).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase());
+let autoRun = null;
+export const __setAutoRun = (fn) => (autoRun = fn === "real" ? runLaptop : fn || null);
+
+// said: your own typed message, when there is one (the danger check reads it with the task; src/danger.js).
+export async function laptopAction(action, target, { confirmSend, planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, updateEvery = null, dev: d = null, team = null, said = null } = {}) {
   let study = null;
   let studyLabel = null;
   if (action === "task" && isStudyRequest(target)) {
@@ -633,12 +643,16 @@ export async function laptopAction(action, target, { confirmSend, planner = null
   }
   const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) };
   if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
-  // Don't ask for a yes to a Chrome job that can't work (startJob checks again, for continuations and the line).
+  // Don't start (or ask about) a Chrome job that can't work (startJob checks again, for continuations and the line).
   if (action === "task" && chrome && !project && !d && laptop.isCodex(laptop.chooseModels(target, { planner, builder }).builder)) {
     const blocked = chromeBlock();
     if (blocked) return blocked;
   }
-  const label = studyLabel || describeLaptop(action, target, opts);
+  // Only dangerous actions ask first (owner's choice on 2026-11-30, src/danger.js): power, money, logins, installs,
+  // settings, making things public, and deleting/moving/overwriting your files. Everything else runs straight away.
+  const why = needsYes(action, target, { said });
+  if (!why) return autoRun ? autoRun(action, target, opts) : inTest() ? `🧪 (test) would run ${action}: ${target}` : runLaptop(action, target, opts);
+  const label = `${studyLabel || describeLaptop(action, target, opts)} — needs your yes: ${why}`;
   if (confirmSend) {
     status.thinking = false;
     core.emit("thinking", false);

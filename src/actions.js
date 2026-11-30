@@ -210,26 +210,29 @@ export const actions = {
     return `${result}${others ? `\nOther matches:\n${others}` : ""}`;
   },
 
-  draft(to, text) {
+  // send: your own words asked to send it (src/danger.js wantsSendNow, by code), so it goes straight out. When the
+  // chat is unclear Pip still asks which one first; your pick then sends it.
+  async draft(to, text, { send = false } = {}) {
     const matches = index.findChats(to);
-    const question = `Which chat for "${to}" should get the draft "${text}"?`;
+    const question = `Which chat for "${to}" should get the ${send ? "message" : "draft"} "${text}"?`;
     if (!matches.length) {
       const picked = pickedChat(to);
-      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name)) : notFound(to, question, { do: "draft", text });
+      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name), { send }) : notFound(to, question, { do: "draft", text, send });
     }
     if (matches.length > 1) {
-      // Picked before? Use that (and say so). Otherwise ask; "2" or "Sam Lee" finishes the draft.
+      // Picked before? Use that (and say so). Otherwise ask; "2" or "Sam Lee" finishes it.
       const picked = pickedChat(to, matches);
-      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name)) : askWhichChat(to, matches, question, { do: "draft", text });
+      return picked ? actions.draftTo(picked, text, usedNote(to, picked.name), { send }) : askWhichChat(to, matches, question, { do: "draft", text, send });
     }
-    return actions.draftTo(matches[0], text);
+    return actions.draftTo(matches[0], text, "", { send });
   },
 
-  // Still only a draft: nothing goes out without your yes.
-  draftTo(chat, text, note = "") {
+  // A draft that waits for your "send it", or (send) one that goes out right now, through the guard as always.
+  async draftTo(chat, text, note = "", { send = false } = {}) {
     rememberLastChat(chat);
     const d = store.addDraft({ chatId: chat.id, toName: chat.name, text });
     core.emit("draft", d);
+    if (send) return `${(await sendDraftNow(d.id, { shown: d.text })).text}${note ? `\n${note}` : ""}`;
     return `📝 *Draft #${d.id} to ${d.toName}:*\n“${d.text}”\nNot sent yet. Say *send it* when you're happy (or *discard #${d.id}*).${note ? `\n${note}` : ""}`;
   },
 };

@@ -31,7 +31,7 @@ assert.equal(c("tell mom I'm late"), -1);
 // 2. Drafting to "Sam" with two Sams: Pip asks; "2" finishes the draft by code and keeps the pick.
 for (const [id, name] of [["sam1@c.us", "Sam Lee"], ["sam2@c.us", "Sam Roy"], ["mom@c.us", "Mom"]]) index.rememberChat({ id, name, isGroup: false, t: 1 });
 store.setPending(null);
-let r = actions.draft("Sam", "running late");
+let r = await actions.draft("Sam", "running late");
 assert.match(r, /Which “Sam” do you mean\?\n1\) Sam (Lee|Roy)\n2\) Sam (Lee|Roy)/);
 const second = r.match(/2\) (Sam \w+)/)[1];
 assert.equal(skipsQueue("2"), true, "answered by code: no wait behind Claude");
@@ -43,7 +43,7 @@ assert.equal(store.loadDrafts().drafts.at(-1).toName, second);
 assert.equal(store.loadDrafts().drafts.at(-1).status, "pending", "still only a draft: it needs your yes");
 
 // 3. Next time "Sam" means that Sam, and Pip says so (no question).
-r = actions.draft("sam", "on my way");
+r = await actions.draft("sam", "on my way");
 assert.match(r, new RegExp(`Draft #\\d+ to ${second}`));
 assert.match(r, new RegExp(`“sam” = ${second}, as last time \\(\\*/unpick sam\\* to choose again\\)`));
 assert.equal(store.getPending(), null);
@@ -51,19 +51,19 @@ assert.equal(store.getPending(), null);
 // 4. /picks lists them, /unpick forgets: then Pip asks again.
 assert.match(await command("/picks"), new RegExp(`“sam” → ${second}`));
 assert.match(await command("/unpick sam"), /Forgot: “sam”/);
-assert.match(actions.draft("Sam", "hi"), /Which “Sam”/);
+assert.match(await actions.draft("Sam", "hi"), /Which “Sam”/);
 assert.match(await command("/unpick nobody"), /No pick called/);
 store.setPending(null);
 
 // 5. An answer that isn't one of the options goes on to Claude as before, and the question stays.
-actions.draft("Sam", "hi");
+await actions.draft("Sam", "hi");
 assert.equal(await command("what time is it"), null);
 assert.ok(store.getPending()?.pick);
 store.setPending(null);
 
 // 6. A yes/no waiting first: "2" is not taken as a pick (yes/no answers keep their order).
 store.askPending({ question: "Send draft #1? (waiting for yes/no)", type: "confirm_send", draftId: 1, prompt: "📤 Send #1?" });
-actions.draft("Sam", "hi");
+await actions.draft("Sam", "hi");
 assert.equal(store.getPending().type, "confirm_send");
 assert.equal(await command("2"), null);
 store.setPending(null);

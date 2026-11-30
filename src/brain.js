@@ -15,6 +15,7 @@ import { currentTopic } from "./topics.js";
 import { stripQuoted } from "./private.js";
 import { words as realWords } from "./decisions.js";
 import { chromeMode } from "./chrome-ext.js";
+import { wantsSendNow } from "./danger.js";
 
 // For the projects skill: names, apps and dates of your projects (never what's in them).
 function projectNames() {
@@ -430,7 +431,7 @@ export function limitForwarded(plan) {
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
-export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?|urls?|(?:go|went) (?:on|to) (?:the )?(?:web|site)|(?:go to|open|visit|check|on|in) (?:the )?(?:claude(?![\s.-]*code)|chatgpt|github|notion|canva|leetcode|outlook|figma|coursera|udemy|netflix|discord|slack|perplexity)(?:\.(?:ai|com))?)\b|\b[a-z0-9-]+\.(?:com|ai|in|org|io|net|dev|app|co|edu|gov|me)\b/i;
+export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?|urls?|(?:go|went) (?:on|to) (?:the )?(?:web|site)|(?:go to|open|visit|check|on|in) (?:the )?(?:claude(?![\s.-]*code)|chatgpt|github|notion|canva|leetcode|outlook|figma|coursera|udemy|netflix|discord|slack|perplexity)(?:\.(?:ai|com))?|claude(?![\s.-]*code)(?:'s|\s+app)?\s+(?:chats?|conversations?|history|threads?|projects?)|(?:chats?|conversations?|history|threads?)\s+(?:on|in|with|from)\s+(?:the\s+)?claude(?![\s.-]*code))\b|\b[a-z0-9-]+\.(?:com|ai|in|org|io|net|dev|app|co|edu|gov|me)\b/i;
 // Real miss, 2026-11-13: "go to claude and go the scheduled what do you see there" had none of the web words, so job
 // #13 ran without Chrome and couldn't reach claude.ai. Web addresses, "website/url" and "go to/open <known site>" count.
 
@@ -455,8 +456,12 @@ export function screenApps(text) {
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
 const NEEDS_TARGET = new Set(["open", "task", "find_file", "send_file", "search_text"]);
-export async function applyPlan(plan, actions, lastUserText = "") {
+export async function applyPlan(plan, actions, lastUserText = "", { forwarded = false, voice = false } = {}) {
   const lines = [];
+  // Your own words asked to send it ("tell Sam I'm late"): it goes straight out (src/danger.js, owner's choice on
+  // 2026-11-30). Never for forwarded content: limitForwarded already drops drafts and sends, and this checks again.
+  // Never for a voice note either: speech can be misheard, so a spoken message stays a draft until "send it" is typed.
+  const sendNow = !forwarded && !voice && wantsSendNow(lastUserText);
   // A date the app couldn't read is left off the task and asked about, never kept as a reminder that can't fire.
   const unreadNote = (t) => (t.unread?.length ? `\n⚠️ I couldn't read the time “${t.unread.join("”, “")}” for #${t.id}. When should it be?` : "");
   for (const t of store.addTasks((plan.add || []).map((a) => ({ ...a, title: a.title || "Untitled task" })))) {
@@ -486,7 +491,7 @@ export async function applyPlan(plan, actions, lastUserText = "") {
 
   const extras = [];
   store.setPending(null); // answered (or moved on); actions below may ask a new question
-  for (const d of plan.drafts || []) extras.push(actions.draft(d.to, d.text));
+  for (const d of plan.drafts || []) extras.push(await actions.draft(d.to, d.text, { send: sendNow }));
   for (const e of plan.edit_drafts || []) {
     const d = store.editDraft(e.id, e.text);
     extras.push(d ? `📝 *Draft #${d.id} to ${d.toName} (updated):*\n“${d.text}”\nSay *send it* when you're happy.` : `⚠️ Draft #${e.id} can't be changed.`);
@@ -498,8 +503,9 @@ export async function applyPlan(plan, actions, lastUserText = "") {
       extras.push(`🗑️ Discarded draft #${id} to ${d.toName}.`);
     }
   }
-  // The AI can only *ask* to send; the app always gets your final yes/no before anything goes out.
-  for (const id of plan.send_drafts || []) extras.push(await actions.requestSend(id));
+  // The AI can only *ask* to send: it goes out straight away only when your own words asked to send (sendNow, by
+  // code); otherwise the app gets your yes/no first.
+  for (const id of plan.send_drafts || []) extras.push(await actions.requestSend(id, { now: sendNow }));
   // "make X … and take a screenshot": the screenshot is taken when the job is done (decided by code from your words),
   // not straight away, when it would only show what's on screen now (real miss, 2026-11-10).
   const shotAfter = SCREENSHOT_WORDS.test(lastUserText) && (plan.laptop || []).some((j) => j.action === "task");
@@ -690,6 +696,13 @@ export function autoThink(text, { retry = null } = {}) {
   if (t.split(/\s+/).length >= 40) return "it's a long one";
   return null;
 }
+// A message that may act (Sonnet for actions, 2026-11-30): the laptop or projects skill was picked for it, or it's
+// about WhatsApp and your words ask to send someone a message.
+export const ACTION_LANES = ["laptop", "projects"];
+export function actionMessage(lanes, text) {
+  if (process.env.PIP_ACTION_SONNET === "0") return false;
+  return (lanes || []).some((l) => ACTION_LANES.includes(l)) || ((lanes || []).includes("whatsapp") && wantsSendNow(text));
+}
 // Counts today's automatic Sonnet answers; false when it's off or today's are used up. now: for tests.
 export function autoSmartAllowed(now = new Date()) {
   const st = store.loadState();
@@ -745,7 +758,6 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     }
   }
   userText = smart.text || userText;
-  const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
   takeCalls(); // start this message's record of Claude calls (for /why)
   const state = store.loadState();
   let lanes = pickLanes(userText, {
@@ -758,6 +770,14 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   // A skill Claude had to ask for last time a message like this came in is loaded straight away (learnedLanes).
   const learned = forwarded ? [] : learnedLanes(userText).filter((l) => !lanes.includes(l));
   if (learned.length) lanes = LANES.filter((l) => lanes.includes(l) || learned.includes(l));
+  // Sonnet for actions (owner's choice on 2026-11-30: "Sonnet for actions"): a message that may do something on the
+  // laptop or a project, or send a message for you, is read by Claude Sonnet, which works out vague requests better.
+  // Plain chat stays on Haiku. Decided by code (the areas picked above and your own words), never for forwarded content.
+  if (!smart.on && !forwarded && actionMessage(lanes, userText)) {
+    smart.on = true;
+    smart.action = true;
+  }
+  const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
   // Talking to one of your named bots (@coder, @study…; src/bots.js): its voice and focus are added after the skills.
   // It changes nothing else: the same skills, plan fields, data and rules.
   const persona = personaFor(currentTopic());
@@ -821,10 +841,10 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     warmUp();
   }
   // How this answer was made, for /why and for the mistakes you flag (your words and Pip's actions only).
-  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, ...(retried ? { retried: true } : {}), ...(learned.length ? { learnedAreas: learned } : {}), ...(contextFor.lastRecalled ? { recalled: contextFor.lastRecalled } : {}), did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}) } : {}) };
-  const reply = await applyPlan(plan, actions, userText);
+  handleMessage.lastTrace = { areas: firstLanes, addedAreas: extra, ...(retried ? { retried: true } : {}), ...(learned.length ? { learnedAreas: learned } : {}), ...(contextFor.lastRecalled ? { recalled: contextFor.lastRecalled } : {}), did: describePlan(plan), proofreadFixed: proofread, forwarded, sharedChat: replyTo ? replyTo.name : null, calls: takeCalls(), ...(smart.on ? { smart: SMART_MODEL, ...(smart.auto ? { autoSmart: smart.auto } : {}), ...(smart.action ? { actionSmart: true } : {}) } : {}) };
+  const reply = await applyPlan(plan, actions, userText, { forwarded, voice: Boolean(hints.voice) });
   compactInBackground(ask, promptTokens); // older conversation → notes, after the answer, never in its way
-  if (!smart.on) return reply;
+  if (!smart.on || smart.action) return reply; // Sonnet for actions is the normal way now: no banner (/why shows it)
   return smart.auto ? `🧠 _Thought harder with Claude Sonnet (${smart.auto}).${smart.first ? " */smart auto off* stops this." : ""}_
 ${reply}` : `🧠 _Thought it through with Claude Sonnet._
 ${reply}`;

@@ -147,34 +147,8 @@ assert.match(join, /part 3 \(failed\): ran out of time/);
 assert.match(join, /Then open it\.$/);
 assert.match(bots.teamLabel(team), /^Put a team of 3 bots on one job, in /);
 
-// Asking: Claude gets only your job text; you see the parts and nothing starts before your yes.
-const planAsks = [];
-bots.__setTeamAsk(async (system, prompt, schema) => (planAsks.push({ system, prompt, schema }), goodPlan));
-r = await route("/team build a quiz website about space and open it", "test");
-assert.match(planAsks[0].prompt, /^<owner_job>\nbuild a quiz website about space and open it\n<\/owner_job>$/);
-assert.match(r, /🖥️ \*Put a team of 3 bots on one job, in [^\n]*quiz-site/);
-assert.match(r, /1\) Page \(index\.html, style\.css\)/);
-assert.match(r, /then one bot joins the parts and checks them, and opens it/);
-assert.match(r, /Reply \*yes\* to go ahead/);
-const waiting = store.getPending();
-assert.equal(waiting.type, "confirm_laptop");
-assert.equal(waiting.items[0].action, "team");
-assert.equal(waiting.items[0].team.parts.length, 3);
-assert.equal(lc.jobs.size, 0, "nothing runs before your yes");
-assert.match(await route("no", "test"), /didn't do that/);
-assert.equal(lc.teams.size, 0);
-// A job that isn't worth splitting goes to one bot, still after your yes.
-bots.__setTeamAsk(async () => ({ ...goodPlan, parts: [] }));
-r = await route("/team rename my notes file to notes-old", "test");
-assert.match(r, /one bot will do it[\s\S]*Run a job on the laptop/);
-await route("no", "test");
-bots.__setTeamAsk(async () => {
-  throw new Error("You've hit your usage limit");
-});
-assert.match(await route("/team build a quiz website about space", "test"), /out of usage right now/);
-assert.match(await route("/team", "test"), /What should the team build\?/);
-
-// After your yes: the parts start at once as ordinary jobs; when all have ended, one more job joins them.
+// Asking: Claude gets only your job text; since 2026-11-30 (ask only for dangerous things) the team starts straight
+// away and the reply lists the parts. The parts are ordinary jobs; when all have ended, one more job joins them.
 const ran = [];
 const gates = [];
 lc.__setRunJob((job) => new Promise((resolve, reject) => {
@@ -184,11 +158,14 @@ lc.__setRunJob((job) => new Promise((resolve, reject) => {
 const tick = () => new Promise((res) => setTimeout(res, 20));
 const made = [];
 lc.__setMakeFolder((dir) => made.push({ dir, before: ran.length })); // nothing is created in the real home folder
-bots.__setTeamAsk(async () => goodPlan);
-await route("/team build a quiz website about space and open it", "test");
-r = await route("yes", "test");
+lc.__setAutoRun("real"); // the stubs above stand in for the real jobs and folder
+const planAsks = [];
+bots.__setTeamAsk(async (system, prompt, schema) => (planAsks.push({ system, prompt, schema }), goodPlan));
+r = await route("/team build a quiz website about space and open it", "test");
+assert.match(planAsks[0].prompt, /^<owner_job>\nbuild a quiz website about space and open it\n<\/owner_job>$/);
 assert.match(r, /👥 \*Team #1 started\*: 3 bots are building the parts at the same time \(jobs #1, #2, #3\)/);
 assert.match(r, /1\) Page\n2\) Logic\n3\) Questions/);
+assert.equal(store.getPending(), null, "no yes question");
 assert.equal(ran.length, 3, "all three at once");
 assert.equal(made.length, 1, "Pip makes the folder itself (the sealed bots can't make a new one in your home folder)");
 assert.match(made[0].dir, /quiz-site/);
@@ -213,11 +190,24 @@ gates[3].resolve("🛠️ Job #4 done: it all works");
 await tick();
 assert.equal(lc.jobs.size, 0);
 
+// A job that isn't worth splitting goes to one bot. Renaming your files is one of the dangerous things, so that one
+// still asks first (src/danger.js).
+bots.__setTeamAsk(async () => ({ ...goodPlan, parts: [] }));
+r = await route("/team rename my notes file to notes-old", "test");
+assert.match(r, /one bot will do it[\s\S]*Run a job on the laptop[\s\S]*needs your yes: deleting, moving or overwriting your files/);
+assert.match(await route("no", "test"), /didn't do that/);
+assert.equal(lc.jobs.size, 0);
+bots.__setTeamAsk(async () => {
+  throw new Error("You've hit your usage limit");
+});
+assert.match(await route("/team build a quiz website about space", "test"), /out of usage right now/);
+assert.match(await route("/team", "test"), /What should the team build\?/);
+
 // A bot you stopped: the team isn't joined behind your back.
+bots.__setTeamAsk(async () => goodPlan);
 ran.length = 0;
 gates.length = 0;
 await route("/team build a quiz website about space", "test");
-await route("yes", "test");
 assert.equal(ran.length, 3);
 ran[1].cancelled = true;
 gates[1].reject(new Error("stopped by you"));
@@ -231,12 +221,12 @@ ran.length = 0;
 lc.__setMakeFolder(() => {
   throw new Error("EPERM");
 });
-await route("/team build a quiz website about space", "test");
-assert.match(await route("yes", "test"), /couldn't make the folder for the team[\s\S]*Nothing was started/);
+assert.match(await route("/team build a quiz website about space", "test"), /couldn't make the folder for the team[\s\S]*Nothing was started/);
 assert.equal(ran.length, 0);
 assert.equal(lc.teams.size, 0);
 lc.__setMakeFolder(null);
 lc.__setRunJob(null);
+lc.__setAutoRun(null);
 
 // ---- the screen: a colour sweep on the name and small gauges ----
 const tui = await import("../src/tui.js");

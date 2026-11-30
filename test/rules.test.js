@@ -75,13 +75,14 @@ console.log("All hard-rule tests passed.");
   console.log("Reply-exception tests passed.");
 }
 
-// Two laptop actions in one answer: both wait for ONE yes from the owner (the first used to be silently dropped).
+// Two dangerous laptop actions in one answer: both wait for ONE yes from the owner (the first used to be silently
+// dropped). Since 2026-11-30 only dangerous ones ask at all (src/danger.js; test/danger.test.js has the rest).
 {
   const store = await import("../src/store.js");
   const { laptopAction } = await import("../src/laptop-control.js");
   store.setPending(null);
-  await laptopAction("open", "vscode");
-  const second = await laptopAction("task", "create the folder Desktop/demo");
+  await laptopAction("open", "ms-settings:");
+  const second = await laptopAction("task", "delete the old files in Desktop/demo");
   const p = store.getPending();
   assert.equal(p.type, "confirm_laptop");
   assert.equal(p.items.length, 2, "both actions wait for the yes");
@@ -178,22 +179,24 @@ console.log("All hard-rule tests passed.");
   assert.match(continueJob(424242, "blue"), /isn't waiting/);
   assert.match(stopJob(424242), /No running job/);
 
-  // "#N use the claude app" / "#N use chrome" (2026-11-15, job #23): the typed answer can name the way in, but only
-  // through the normal yes-gate — the reply is the yes QUESTION, no job starts, and the old job stays waiting.
+  // "#N use the claude app" / "#N use chrome" (2026-11-15, job #23): the typed answer can name the way in. Since
+  // 2026-11-30 (ask only for dangerous things) the continuation starts straight away, with exactly that way in: the
+  // apps the owner's answer named for screen control, or Chrome read-only.
   process.env.PIP_CHROME_EXT_CHECK = "0"; // this machine's real Chrome must not decide the test
   const store2 = await import("../src/store.js");
+  const { __setAutoRun } = await import("../src/laptop-control.js");
+  const started = [];
+  __setAutoRun((action, target, opts) => (started.push({ action, target, opts }), "started"));
   store2.recordJob({ id: 4242, task: "look at my scheduler", state: "waiting for your answer", question: "Can you send a screenshot?",
     resume: { task: "look at my scheduler", done: "no browser controls", planner: null, builder: "sol", chrome: false, screen: false, chain: 0, where: "laptop" } });
-  const viaApp = await continueJob(4242, "use the claude app");
-  assert.match(viaApp, /mouse and keyboard/i, "the yes question says mouse and keyboard");
-  assert.match(viaApp, /only in claude/i, "and names the app");
-  assert.equal(store2.recentJobs().find((j) => j.id === 4242).state, "waiting for your answer", "the old job keeps waiting until the yes");
-  let ranApp = false;
-  const no = await continueJob(4242, "use the claude app", { confirmSend: async () => ((ranApp = true), false) });
-  assert.ok(ranApp && /didn't do that/.test(no), "a no cancels it; nothing started");
-  const viaChrome = await continueJob(4242, "try it in chrome");
-  assert.match(viaChrome, /read-only/i, "a chrome answer gets a read-only Chrome yes question");
-  assert.equal(store2.recentJobs().find((j) => j.id === 4242).state, "waiting for your answer");
+  await continueJob(4242, "use the claude app");
+  assert.equal(started.length, 1, "it starts straight away");
+  assert.deepEqual(started[0].opts.screen, ["claude"], "screen control, only in claude");
+  assert.ok(!started[0].opts.chrome);
+  assert.match(started[0].target, /<earlier_job_report>/, "the earlier job's words stay fenced as facts");
+  await continueJob(4242, "try it in chrome");
+  assert.equal(started[1].opts.chrome, "read", "a chrome answer is read-only Chrome");
+  __setAutoRun(null);
   delete process.env.PIP_CHROME_EXT_CHECK;
   console.log("Chrome and Codex tool-limit tests passed.");
 }

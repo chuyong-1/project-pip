@@ -23,16 +23,18 @@ const { projectAction } = await import("../src/laptop-control.js");
 const learning = await import("../src/learning.js");
 const review = await import("../src/review.js");
 
-// 1. "open the os folder in vs code" opens it (after your yes); it used to start a status check instead.
+// 1. "open the os folder in vs code" opens it (straight away since 2026-11-30); it used to start a status check instead.
 {
+  const { __setAutoRun } = await import("../src/laptop-control.js");
+  const ran = [];
+  __setAutoRun((action, target) => (ran.push({ action, target }), "opened"));
   store.setPending(null);
   const reply = await projectAction({ action: "open", query: "os" }, {});
-  assert.doesNotMatch(reply, /Checking/, "no status check");
-  const p = store.getPending();
-  assert.ok(p, "it asks for your yes");
-  assert.match(JSON.stringify(p), /vscode/i, "the yes is for opening VS Code");
-  assert.match(JSON.stringify(p).replace(/\\\\/g, "\\"), new RegExp(proj.replace(/[\\]/g, "\\\\")), "on that project's folder");
-  store.setPending(null);
+  assert.equal(reply, "opened", "no status check");
+  assert.equal(ran[0].action, "open");
+  assert.equal(ran[0].target, `vscode ${proj}`, "VS Code on that project's folder");
+  assert.equal(store.getPending(), null);
+  __setAutoRun(null);
 }
 
 // 2. Passing on a job's news isn't Pip's mistake, even when the job's report says "couldn't".

@@ -12,7 +12,7 @@ export const COMMANDS = [
   { cmd: "/undo", desc: "bring back the task you just finished here" },
   { cmd: "/copy", desc: "copy Pip's last reply · /copy 2 · /copy me · /copy all" },
   { cmd: "/drafts", desc: "messages waiting for your yes" },
-  { cmd: "/send", desc: "send a draft (asks y/n): /send 2", arg: true },
+  { cmd: "/send", desc: "send a draft now: /send 2", arg: true },
   { cmd: "/discard", desc: "throw a draft away: /discard 2", arg: true },
   { cmd: "/chat", desc: "read a chat live: /chat Sam", arg: true },
   { cmd: "/search", desc: "search all your chats: /search deadline", arg: true },

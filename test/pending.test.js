@@ -31,11 +31,11 @@ assert.equal(ask(confirmSend(3)), true, "the yes/no is asked first");
 assert.equal(store.getPending().draftId, 3);
 assert.equal(store.getPending().then[0].question, which.question);
 
-// 3. Laptop actions in the same answer still share ONE yes, and wait behind a send question asked first.
+// 3. Dangerous laptop actions (src/danger.js: the rest run straight away) in the same answer still share ONE yes, and wait behind a send question asked first.
 store.setPending(null);
 ask(confirmSend(4));
-const first = await laptopAction("open", "vscode");
-const second = await laptopAction("open", "https://youtube.com");
+const first = await laptopAction("open", "ms-settings:");
+const second = await laptopAction("restart", null);
 assert.match(first, /I'll ask about it after you answer/);
 assert.match(second, /I'll ask about it after you answer/);
 let p = store.getPending();
@@ -44,8 +44,8 @@ assert.equal(p.then.length, 1, "both laptop actions are one waiting question");
 assert.equal(p.then[0].items.length, 2);
 // Laptop first, then laptop again: still merged into the one being asked (the existing behaviour).
 store.setPending(null);
-await laptopAction("open", "vscode");
-const and = await laptopAction("task", "create the folder Desktop/demo");
+await laptopAction("open", "ms-settings:");
+const and = await laptopAction("task", "delete the old files in Desktop/demo");
 assert.match(and, /One \*yes\* does all 2/);
 assert.equal(store.getPending().items.length, 2);
 assert.equal(store.getPending().then.length, 0);
@@ -67,7 +67,7 @@ assert.equal(store.getDraft(b.id).status, "pending");
 assert.equal(store.getPending(), null);
 // "no" to a laptop question moves on to the next one too.
 store.setPending(null);
-await laptopAction("open", "vscode");
+await laptopAction("open", "ms-settings:");
 ask(which);
 reply = await command("no");
 assert.match(reply, /didn't do that[\s\S]*Which Sam/);
@@ -97,7 +97,7 @@ assert.equal(await fastPath("thanks", "test"), null);
 store.setPending(null);
 ask(confirmSend(1));
 ask(which);
-await laptopAction("open", "vscode");
+await laptopAction("open", "ms-settings:");
 const wa = contextFor("hmm", { lanes: ["whatsapp"] });
 assert.match(wa, /Send draft #1\?[\s\S]*\(asked next\) Which Sam/);
 assert.doesNotMatch(wa, /Confirm on the laptop/, "a laptop question stays out of the WhatsApp skills");

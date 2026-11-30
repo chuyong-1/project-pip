@@ -37,17 +37,17 @@ assert.doesNotMatch(none.task, /print-to-pdf/, "no Edge: just the HTML");
 assert.match(none.label, /no notes found on the laptop/);
 assert.equal(st.studyRecipe('flashcards on "a/b:c*"', []).study.html.includes("*"), false, "safe file name");
 
-// 3. It's a laptop job, so it waits for your yes, and the yes question says what it will make.
+// 3. It's a laptop job, so it starts straight away (2026-11-30: only dangerous things ask), carrying the recipe.
+const { __setAutoRun } = await import("../src/laptop-control.js");
+let started = null;
+__setAutoRun((action, target, opts) => ((started = { action, target, ...opts }), "started"));
 store.setPending(null);
-const ask = await laptopAction("task", "make flashcards for OS unit 3");
-assert.match(ask, /Make a study pack on “OS unit 3”/);
-assert.match(ask, /Reply \*yes\* to go ahead/);
-const item = store.getPending().items[0];
-assert.equal(store.getPending().type, "confirm_laptop");
+await laptopAction("task", "make flashcards for OS unit 3");
+assert.equal(store.getPending(), null, "no yes question");
+const item = started;
 assert.match(item.target, /^Make a study pack about "OS unit 3"/);
 assert.equal(item.study.topic, "OS unit 3");
 assert.equal(item.study.asked, "make flashcards for OS unit 3", "remembered by your own words (for /rerun)");
-store.setPending(null);
 
 // 4. The file you get back: the PDF when it was made, else the HTML; nothing if the job made neither.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "study-out-"));
@@ -65,13 +65,13 @@ assert.match(lc, /studyOutput\(job\.study\)/);
 assert.match(lc, /sendLaptopFileToMe\(pack, `📚 Study pack: /);
 assert.match(fs.readFileSync(new URL("../src/answers.js", import.meta.url), "utf8"), /screenshot: i\.screenshot, study: i\.study/);
 
-// 6. Typed by you, a study request goes straight to the study-pack job (decided by code, not by the AI), with the yes.
+// 6. Typed by you, a study request goes straight to the study-pack job (decided by code, not by the AI).
 const { command } = await import("../src/commands.js");
 store.setPending(null);
-const typed = await command("make flashcards for OS unit 3");
-assert.match(typed, /Make a study pack on “OS unit 3”/);
-assert.equal(store.getPending().type, "confirm_laptop");
-assert.equal(await command("no"), "Okay, I didn't do that.");
+started = null;
+assert.equal(await command("make flashcards for OS unit 3"), "started");
+assert.equal(started.study.topic, "OS unit 3");
 assert.equal(await command("quiz me on thermodynamics"), null, "a quick quiz in chat stays a chat");
+__setAutoRun(null);
 
 console.log("study pack tests passed");

@@ -404,7 +404,9 @@ export function App() {
       return note(`☑️ Done: #${row.id} ${row.task.title}   (/undo to bring it back)`);
     }
     if (row.draft) {
-      // The same path as typing /send N: you still get the y/n question before anything goes out.
+      // Enter is a keypress, not your words, and easy to hit by accident: it still asks y/n first (typing "send #N"
+      // or "send it" sends straight away since 2026-11-30, "Send without asking").
+      if (!(await confirmSend(row.draft))) return note(`Okay, draft #${row.id} was not sent.`);
       await ask(`/send ${row.id}`, { confirmSend });
       return reload();
     }
