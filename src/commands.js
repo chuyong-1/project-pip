@@ -283,6 +283,10 @@ export async function fastPath(text, source, confirmSend) {
     } else if (!index.findChats(name).some((c) => !myIds.has(c.id))) return null; // not a chat name: let Claude work it out
     reply = await actions.readChat(name, 12);
     lanes = ["whatsapp"];
+  } else if (f.kind === "who_most") {
+    // Counts from Pip's own copy of your chats (src/messages.js), never message text; your self-chat isn't counted.
+    reply = index.whoTalksMost({ days: f.days, mine: f.mine, skip: myIds });
+    lanes = ["whatsapp"];
   } else if (f.kind === "whats_new") {
     reply = await actions.whatsNew();
     lanes = ["whatsapp"];

@@ -260,6 +260,34 @@ export function peopleStats(sinceSec = Math.floor(Date.now() / 1000) - 90 * 86_4
   return statsCache.out;
 }
 
+// "who texts me the most?" (real miss, 2026-11-16: Pip said it doesn't keep a count, but the index has every message
+// it has seen). Counts and names only, from Pip's own copy of your chats, never message text. days: 1, 7, 30 or null
+// (everything Pip has); mine: rank by what YOU sent ("who do I text most"); skip: your own ids (your self-chat).
+export function whoTalksMost({ days = 30, mine = false, skip = new Set(), now = Date.now() } = {}) {
+  const since = days ? Math.floor(now / 1000) - days * 86_400 : 0;
+  const rows = peopleStats(since).filter((e) => !skip.has(e.chat.id) && !/status@broadcast|@newsletter|@broadcast/.test(e.chat.id));
+  const score = (e) => (mine ? e.mine : e.theirs);
+  const label = (e) => (/^\d{6,}$/.test(e.chat.name) ? (e.chat.isGroup ? "a group with no name saved" : `+${e.chat.name}`) : e.chat.name);
+  const people = rows.filter((e) => !e.chat.isGroup && score(e)).sort((a, b) => score(b) - score(a)).slice(0, 5);
+  const groups = rows.filter((e) => e.chat.isGroup && score(e)).sort((a, b) => score(b) - score(a)).slice(0, 3);
+  let first = Infinity;
+  for (const d of docs) if (d.ts < first) first = d.ts;
+  const span = days === 1 ? "today" : days ? `the last ${days} days` : Number.isFinite(first) ? `since ${new Date(first * 1000).toDateString().slice(4, 10)}` : "so far";
+  if (!people.length && !groups.length) return `💬 I haven't seen any WhatsApp messages ${days ? `in ${span}` : "yet"}.`;
+  const n = (x, one) => `${x} ${one}${x === 1 ? "" : "s"}`;
+  const lines = [`💬 *${mine ? "Who you text most" : "Who texts you most"}* (${span})`];
+  people.forEach((e, i) => lines.push(`${i + 1}. *${label(e)}*: ${n(e.theirs, "message")} from them · ${e.mine} from you`));
+  if (groups.length) {
+    lines.push("", "*Busiest groups*");
+    groups.forEach((e, i) => {
+      const top = [...e.authors.entries()].sort((a, b) => b[1] - a[1])[0];
+      lines.push(`${i + 1}. *${label(e)}*: ${n(e.theirs, "message")}${top ? ` (most from ${top[0]})` : ""} · ${e.mine} from you`);
+    });
+  }
+  lines.push("", "Counted from the messages Pip has seen. Say *this week*, *today* or *ever* for another time.");
+  return lines.join("\n");
+}
+
 export function recentActivity(sinceSec, limit = 8) {
   const per = new Map();
   for (let i = docs.length - 1; i >= 0; i--) {

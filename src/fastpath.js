@@ -46,6 +46,15 @@ const LOCK = /^lock\s+(?:my\s+|the\s+)?(?:laptop|pc|computer|screen)(?:\s+now)?[
 const OPEN_VSCODE = /^open\s+(?:the\s+)?(?:folder\s+|project\s+)?(.+?)(?:\s+(?:on|in|from)\s+(?:my\s+)?(?:downloads?|desktop|documents?))?\s+(?:on|in|with)\s+(?:vs\s?code|code|visual studio code)[\s.!]*$/i;
 const MAIL = /^(?:any\s+|check\s+(?:my\s+)?)?(?:new\s+)?(?:e-?mails?|mails?|inbox)(?:\s+now)?\s*\??$/i;
 // Only thanks: "ok" / "👍" / "great" are often a yes to something Pip just asked, so those still go to Claude.
+// "who texts me the most on whatsapp" / "who do I talk to most this week" / "my top chats" / "busiest groups".
+const WHO_MOST = /^(?:okay\s+|ok\s+|so\s+|hey\s+)?(?:(?:who(?:'s| is)?\s+(?:is\s+)?(?:the\s+)?(?:person|one|people)?\s*(?:who|that)?\s*(?:texts?|messages?|msgs?|chats?|talks?|writes?)\s+(?:to\s+|with\s+)?me\s+(?:the\s+)?most)|(?:who\s+do\s+i\s+(?:text|message|msg|chat\s+with|talk\s+to|talk\s+with)\s+(?:the\s+)?most)|(?:(?:who\s+are\s+|what\s+are\s+|show\s+(?:me\s+)?)?my\s+(?:top|most\s+active)\s+(?:chats|contacts|people))|(?:(?:which\s+(?:are\s+)?(?:my\s+)?|my\s+)?(?:busiest|most\s+active)\s+(?:chats?|groups?)))(?:\s+(?:on|in)\s+(?:whats\s?app|wa))?(?:\s+(today|this\s+week|lately|recently|this\s+month|ever|of\s+all\s+time|all\s+time))?(?:\s+(?:on|in)\s+(?:whats\s?app|wa))?[\s?.!]*$/i;
+export function parseWhoMost(t) {
+  const m = String(t || "").trim().match(WHO_MOST);
+  if (!m) return null;
+  const when = (m[1] || "").toLowerCase();
+  const days = /today/.test(when) ? 1 : /week|lately|recently/.test(when) ? 7 : /ever|all time/.test(when) ? null : 30;
+  return { kind: "who_most", days, mine: /\bdo\s+i\b/i.test(t) };
+}
 const THANKS = /^(?:thanks|thank you|thx|ty|tysm)(?:\s+(?:pip|so much|a lot))?[!.\s]*$/i;
 
 // ---- reminders ----
@@ -176,6 +185,8 @@ export function parseFast(text) {
       return { kind: "read_chat", name: PRONOUN.test(name) ? null : name };
     }
   }
+  const most = parseWhoMost(t);
+  if (most) return most;
   if (WHATS_NEW.test(t)) return { kind: "whats_new" };
   if (CHECK_AGAIN.test(t)) return { kind: "read_chat", name: null, again: true };
   const on = parseUpdateOn(t); // "update on the job" / "update for task" / "update on #3" (src/activity.js)
