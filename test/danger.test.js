@@ -120,6 +120,31 @@ assert.ok(b.actionMessage(["whatsapp"], "tell Sam I'm late"));
 assert.ok(!b.actionMessage(["whatsapp"], "what did Ling say?"));
 assert.ok(!b.actionMessage([], "why is the sky blue?"));
 assert.ok(!b.actionMessage(["tasks"], "dentist thu 3pm"));
+assert.ok(!b.actionMessage(["laptop"], "haha nice"), "small talk after an action stays on Haiku");
+assert.ok(!b.actionMessage(["laptop"], "ok thanks"));
+assert.ok(b.actionMessage(["laptop"], "open it"), "a short follow-up that acts is an action");
+assert.ok(b.actionMessage(["laptop"], "try again"));
+
+// Through the real message path (Claude is a stand-in): an action message goes to a waiting Sonnet, with no banner;
+// small talk stays on the waiting Haiku.
+{
+  const { status } = await import("../src/ctx.js");
+  status.whatsapp = "disconnected";
+  const seen = [];
+  const PLAN = { situation: null, message: "On it", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], need_skills: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
+  b.__setAsk(async (system, prompt, schema, opts = {}) => (seen.push(opts), { ...PLAN }));
+  const { route } = await import("../src/commands.js");
+  const r1 = await route("open spotify and play my liked songs", "test");
+  assert.equal(seen.at(-1).model, "sonnet", "an action → Sonnet");
+  assert.equal(seen.at(-1).warm, true, "the waiting Sonnet, not a cold start");
+  assert.doesNotMatch(r1, /Thought harder|Thought it through/, "no banner for Sonnet for actions");
+  await route("haha nice", "test");
+  assert.equal(seen.at(-1).model, undefined, "small talk stays on Haiku");
+  b.__setAsk(null);
+}
+// The pre-started Claude for an acting area set is Sonnet; others stay Haiku.
+assert.match(fs.readFileSync(new URL("../src/brain.js", import.meta.url), "utf8"), /acting\(l\) \? \{ model: SMART_MODEL \}/);
+assert.match(fs.readFileSync(new URL("../src/claude-cli.js", import.meta.url), "utf8"), /"--model", model, "--effort"/);
 
 // 8. Claude chats go through Chrome (owner's choice: "claude.ai in Chrome"); Claude Code stays a project.
 for (const t of ["read my claude chats", "what did I ask in my chats on claude about OS", "show my claude history", "claude app chat history"]) assert.ok(b.WANTS_CHROME.test(t), t);

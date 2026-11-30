@@ -535,14 +535,21 @@ export function start() {
     const flag = path.join(store.DATA_DIR, "restart.flag");
     if (!fs.existsSync(flag)) return;
     if (status.inflight.length || status.thinking || (status.jobsRunning || 0) || ctx.mailBusy) return; // wait — you're using it
+    let why = "";
+    try {
+      why = fs.readFileSync(flag, "utf8");
+    } catch {}
     // Not in the middle of WhatsApp starting up: restarting then broke the start ("Navigating frame was detached",
-    // seen 3 times on 2026-11-10). Give it up to 3 minutes; the watchdog handles a start that never finishes.
-    if (status.whatsapp === "starting" && Date.now() - startedAt < 180_000) return;
+    // seen 3 times on 2026-11-10). Give it up to 3 minutes; the watchdog handles a start that never finishes, and its
+    // own restart for a stuck start goes straight through (2026-11-30: a "never became ready" restart used to wait
+    // here until 3 minutes after the start, though a real start is ready within 3 s of logging in).
+    const watchdog = /^watchdog:/i.test(why);
+    if (!watchdog && status.whatsapp === "starting" && Date.now() - (status.launchedAt || startedAt) < 180_000) return;
     // "new window" in the flag: close this window instead (exit code 0 ends start.bat), and the keep-alive opens Pip
     // again in a fresh one, in Windows Terminal. Used to move Pip out of the classic console window.
-    const fresh = /new window/i.test(fs.readFileSync(flag, "utf8"));
+    const fresh = /new window/i.test(why);
     fs.rmSync(flag, { force: true });
-    log(fresh ? "Restarting in a new window (Pip was idle)." : "Restarting to load an update (Pip was idle).");
+    log(fresh ? "Restarting in a new window (Pip was idle)." : watchdog ? `Restarting (${why.trim()}).` : "Restarting to load an update (Pip was idle).");
     status.exitCode = fresh ? 0 : 3; // 3: start.bat restarts it straight away, without "stopped unexpectedly"
     core.emit("fatal", fresh ? "Moving to a new window…" : "Restarting for an update…"); // start.bat (or the keep-alive) brings Pip back
   }, 2000);
@@ -562,11 +569,44 @@ export function start() {
       store.saveState(st);
     }
   } catch {}
-  log("Starting WhatsApp...");
-  ctx.wa.initialize().catch((e) => {
-    log("WhatsApp failed to start:", e?.stack || e);
-    core.emit("fatal", `WhatsApp failed to start: ${e.message}`);
-  });
+  // Only start WhatsApp's browser once web.whatsapp.com answers. 2026-11-30: 43 starts hung for 3 minutes on
+  // "Page.navigate timed out", mostly in streaks while the laptop had no internet (after waking up), each ending in an
+  // exit and a fresh start that hung again. Offline, Pip now waits here (status "offline", the watchdog leaves it
+  // alone) and checks every 15 s, so it starts within seconds of the network coming back.
+  (async () => {
+    let waited = false;
+    while (!(await whatsappReachable())) {
+      if (!waited) {
+        waited = true;
+        status.whatsapp = "offline";
+        changed();
+        log("WhatsApp Web isn't reachable (no internet?), so I'll wait before starting it, checking every 15 s.");
+      }
+      await new Promise((r) => setTimeout(r, OFFLINE_CHECK_MS));
+    }
+    if (waited) {
+      log("WhatsApp Web is reachable again.");
+      status.whatsapp = "starting";
+      changed();
+    }
+    status.launchedAt = Date.now();
+    log("Starting WhatsApp...");
+    ctx.wa.initialize().catch((e) => {
+      log("WhatsApp failed to start:", e?.stack || e);
+      core.emit("fatal", `WhatsApp failed to start: ${e.message}`);
+    });
+  })();
+}
+
+// Does web.whatsapp.com answer at all? Plain HTTPS from Node (no browser, no QUIC), 10 s at most. Any answer counts.
+const OFFLINE_CHECK_MS = 15_000;
+export async function whatsappReachable({ timeoutMs = 10_000, fetchFn = globalThis.fetch } = {}) {
+  try {
+    const r = await fetchFn("https://web.whatsapp.com/", { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    return Number(r?.status) > 0;
+  } catch {
+    return false;
+  }
 }
 
 export async function stop() {

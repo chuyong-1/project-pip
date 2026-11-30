@@ -657,7 +657,7 @@ export function App() {
   // Status bar (plan % is an estimate from Pip's own Claude calls — the bigger of the 5-hour and weekly figures)
   const u = usage.summary();
   const planPct = Math.round(Math.max(u.session.pct, u.week.pct) * 100);
-  const waDot = { ready: ["●", "#22c55e"], qr: ["●", "#f59e0b"], starting: ["○", "#f59e0b"], disconnected: ["●", "#ef4444"] }[status.whatsapp];
+  const waDot = { ready: ["●", "#22c55e"], qr: ["●", "#f59e0b"], starting: ["○", "#f59e0b"], offline: ["○", "#ef4444"], disconnected: ["●", "#ef4444"] }[status.whatsapp] || ["○", "#f59e0b"];
   const statusBar = h(Text, { wrap: "truncate" },
     h(Text, { color: TEAL, bold: true }, " ✻ "),
     ...sweep("My Assistant").map(([ch, color], i) => h(Text, { key: "b" + i, color, bold: true }, ch)),

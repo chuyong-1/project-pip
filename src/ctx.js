@@ -23,7 +23,7 @@ export const core = new EventEmitter();
 export const useApi = Boolean(process.env.ANTHROPIC_API_KEY);
 
 export const status = {
-  whatsapp: "starting", // starting | qr | ready | disconnected
+  whatsapp: "starting", // starting | offline (no internet yet: waiting to start, src/core.js) | qr | ready | disconnected
   name: null,
   mode: useApi ? "API · Haiku" : "Pro plan · Haiku",
   qr: null, // QR code drawn as text

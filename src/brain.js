@@ -653,7 +653,9 @@ export function warmUp() {
   const sets = favouriteLaneSets();
   const last = (store.loadState().lastLanes || []).filter((l) => LANES.includes(l));
   if (!sets.length && last.length && WARM_SETS) sets.push(last); // nothing learned yet: the areas you used last
-  keepWarm([[], ...sets].map((l) => ({ system: systemFor(l), schema: schemaFor(l) })));
+  // A set with the laptop or projects skill is answered by Sonnet (Sonnet for actions), so its waiting Claude is Sonnet.
+  const acting = (l) => process.env.PIP_ACTION_SONNET !== "0" && l.some((x) => ACTION_LANES.includes(x));
+  keepWarm([[], ...sets].map((l) => ({ system: systemFor(l), schema: schemaFor(l), ...(acting(l) ? { model: SMART_MODEL } : {}) })));
 }
 
 // Tests can see exactly what would be sent to Claude.
@@ -698,10 +700,15 @@ export function autoThink(text, { retry = null } = {}) {
 }
 // A message that may act (Sonnet for actions, 2026-11-30): the laptop or projects skill was picked for it, or it's
 // about WhatsApp and your words ask to send someone a message.
+// A short reply with no doing-word ("haha nice", "ok thanks") keeps the last area for context but isn't an action:
+// it stays on Haiku. "open it", "do it", "try again" are actions.
 export const ACTION_LANES = ["laptop", "projects"];
+const DOING = /\b(?:open|close|run|start|stop|make|build|create|fix|add|remove|play|pause|go|check|find|send|show|read|carry|continue|do|redo|try|use|launch|install|delete|move|turn|set|change|write|update|look|search|take|get|give|copy|save|download|upload|edit|rename|test|debug|deploy|push|mute|unmute|lock|restart|shut|sleep|kholo|chalao|banao|dikhao|bhejo|karo)\b/i;
 export function actionMessage(lanes, text) {
   if (process.env.PIP_ACTION_SONNET === "0") return false;
-  return (lanes || []).some((l) => ACTION_LANES.includes(l)) || ((lanes || []).includes("whatsapp") && wantsSendNow(text));
+  const t = String(text || "").trim();
+  if (t.split(/\s+/).length <= 3 && !DOING.test(t)) return false;
+  return (lanes || []).some((l) => ACTION_LANES.includes(l)) || ((lanes || []).includes("whatsapp") && wantsSendNow(t));
 }
 // Counts today's automatic Sonnet answers; false when it's off or today's are used up. now: for tests.
 export function autoSmartAllowed(now = new Date()) {
@@ -777,7 +784,8 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
     smart.on = true;
     smart.action = true;
   }
-  const planOpts = smart.on ? { warm: false, model: SMART_MODEL } : { warm: true };
+  // Sonnet for actions uses the waiting Sonnet for this area set (warmUp keeps one); /smart and think-harder start fresh.
+  const planOpts = smart.on ? { warm: Boolean(smart.action), model: SMART_MODEL } : { warm: true };
   // Talking to one of your named bots (@coder, @study…; src/bots.js): its voice and focus are added after the skills.
   // It changes nothing else: the same skills, plan fields, data and rules.
   const persona = personaFor(currentTopic());

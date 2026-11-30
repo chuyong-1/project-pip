@@ -55,6 +55,42 @@ const review = await import("../src/review.js");
 // 3. WhatsApp's browser starts without QUIC (141 failed starts with ERR_QUIC_PROTOCOL_ERROR, 2026-11-24..27).
 assert.match(fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8"), /"--disable-quic"/);
 
+// 3b. Offline: WhatsApp's browser isn't started until web.whatsapp.com answers, and the watchdog leaves that wait alone.
+{
+  const { whatsappReachable } = await import("../src/core.js");
+  assert.equal(await whatsappReachable({ fetchFn: async () => ({ status: 200 }) }), true);
+  assert.equal(await whatsappReachable({ fetchFn: async () => ({ status: 302 }) }), true, "a redirect is an answer");
+  assert.equal(await whatsappReachable({ fetchFn: async () => { throw new Error("getaddrinfo ENOTFOUND"); } }), false);
+  const core = fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8");
+  assert.match(core, /while \(!\(await whatsappReachable\(\)\)\)[\s\S]{0,400}status\.whatsapp = "offline"[\s\S]{0,900}ctx\.wa\.initialize\(\)/, "waits, then starts");
+  const wd = fs.readFileSync(new URL("../src/watchdog.js", import.meta.url), "utf8");
+  assert.match(wd, /status\.whatsapp === "offline"\) return;/);
+  const { READY_WITHIN_MS } = await import("../src/watchdog.js");
+  assert.equal(READY_WITHIN_MS, 45_000, "a start that logged in but isn't ready after 45 s is retried (good ones take 3 s)");
+  assert.match(core, /const watchdog = \/\^watchdog:\/i\.test\(why\)/, "the watchdog's own restart isn't held back by the start-up wait");
+}
+
+// 3c. A job question nobody answered for 3 days is closed (it used to sit in every "update?" list for weeks).
+{
+  const day = 86_400_000;
+  const fmt = (ms) => store.formatLocal(new Date(ms));
+  const st = store.loadState();
+  st.jobs = [
+    { id: 20, task: "look at my Chrome tabs", state: "waiting for your answer", question: "Enable Chrome?", at: fmt(Date.now() - 5 * day) },
+    { id: 30, task: "make a game", state: "waiting for your answer", question: "Which colour?", at: fmt(Date.now() - 1 * day) },
+    { id: 31, task: "make a site", state: "done", at: fmt(Date.now() - 9 * day) },
+  ];
+  store.saveState(st);
+  const closed = store.expireOldQuestions();
+  assert.deepEqual(closed.map((j) => j.id), [20]);
+  const jobs = store.recentJobs();
+  assert.equal(jobs.find((j) => j.id === 20).state, store.NO_ANSWER);
+  assert.equal(jobs.find((j) => j.id === 20).task, "look at my Chrome tabs", "kept for /rerun 20");
+  assert.equal(jobs.find((j) => j.id === 30).state, "waiting for your answer", "a recent question stays");
+  assert.equal(jobs.find((j) => j.id === 31).state, "done");
+  assert.deepEqual(store.expireOldQuestions(), [], "nothing twice");
+}
+
 // 4. The chat index log shows counts only, never a sample of someone's message.
 assert.doesNotMatch(fs.readFileSync(new URL("../src/wa.js", import.meta.url), "utf8"), /Sample: \$\{/);
 

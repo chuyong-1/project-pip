@@ -1,5 +1,5 @@
 // Pip's own state (data/state.json): the recent conversation, notices, laptop job history and other small things.
-import { readJson, writeJson, formatLocal } from "./json.js";
+import { readJson, writeJson, formatLocal, parseLocal } from "./json.js";
 
 // ---- bot state (which chat to use, recent conversation, digest date) ----
 
@@ -71,6 +71,21 @@ export function recordJob(job) {
 
 export function recentJobs() {
   return loadState().jobs || [];
+}
+
+// A job that asked you something and got no answer for QUESTION_DAYS is closed as "no answer" (2026-11-30: jobs
+// from 15–17 Nov were still in every "update?" list two weeks later). Nothing else changes; /rerun N runs it again.
+// Returns the jobs it closed.
+export const QUESTION_DAYS = 3;
+export const NO_ANSWER = `no answer (closed after ${QUESTION_DAYS} days)`;
+export function expireOldQuestions(now = Date.now()) {
+  const state = loadState();
+  const tooOld = (j) => j.state === "waiting for your answer" && (parseLocal(j.at)?.getTime() ?? now) < now - QUESTION_DAYS * 86_400_000;
+  const old = (state.jobs || []).filter(tooOld);
+  if (!old.length) return [];
+  state.jobs = state.jobs.map((j) => (tooOld(j) ? { ...j, state: NO_ANSWER } : j));
+  saveState(state);
+  return old;
 }
 
 // After a restart nothing is running any more: anything still marked running was cut off.

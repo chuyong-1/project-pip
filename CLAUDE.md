@@ -257,6 +257,12 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   soon as it's idle (nothing being answered, no jobs), and `start.bat` brings it straight back.
 - The WhatsApp watchdog (`src/watchdog.js`) uses the same flag; keep its 3-restarts-in-30-minutes limit. It also
   restarts when WhatsApp's page closes under Pip ("detached Frame", `PAGE_GONE`).
+- **Faster recovery when WhatsApp won't start (2026-11-30, measured from the log: 153 good starts were ready 1–2.4 s
+  after logging in; 121 starts that weren't ready after 2 minutes never became ready; 43 starts hung 3 minutes on
+  "Page.navigate timed out", mostly in streaks with no internet):** the watchdog retries a logged-in start that isn't
+  ready after 45 s (`READY_WITHIN_MS`), and its own restart isn't held back by the 3-minute start-up wait; Chrome starts
+  with `--disable-quic` (141 `ERR_QUIC_PROTOCOL_ERROR` starts, 24–27 Nov); and Pip only starts WhatsApp's browser once
+  web.whatsapp.com answers (`whatsappReachable` in `src/core.js`), waiting as `offline` and checking every 15 s.
 - **Pip always comes back (owner's choice on 2026-11-10: "Always come back").** Pip writes `data/heartbeat.json`
   every 30 s (`src/uptime.js`). The "Pip keep-alive" scheduled task (`install-keepalive.ps1`, removed by
   `remove-autostart.ps1`) runs `keepalive.ps1` every 3 minutes: it starts Pip if it isn't running (even after its
@@ -475,6 +481,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   forgets them, `/line` shows them). A yes from yesterday never fires by itself today. Only what `startJob` takes is
   saved, and read back the same way; a team's parts are not saved (2h). Jobs that were *running* are still only
   reported (`/rerun N`), as before. `src/job-line.js` is a safety file. Tested in `test/jobline.test.js`.
+- **Old questions close (2026-11-30: jobs that asked something on 15–17 Nov were still in every "update?" list two
+  weeks later):** a job that waited 3 days for an answer is closed as "no answer" (`expireOldQuestions` in
+  `src/store/state.js`, at start and every hour); `/rerun N` runs it again. Nothing else about the job changes.
 - **A project job that asked something** carries on in its own folder and its kept session with the owner's answer
   (before, it became a plain job in the home folder).
 - **Verify, then one more go**: a laptop job whose answer names files that aren't on the laptop gets one automatic

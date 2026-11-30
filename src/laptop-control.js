@@ -78,6 +78,16 @@ let savedBefore = line.savedLine();
 const keepLine = () => line.saveLine([...savedBefore, ...queue]);
 export const __reloadLine = () => (savedBefore = line.savedLine()); // tests: as if Pip had just started
 export const interruptedJobs = store.markJobsInterrupted(); // core.js tells you about these once WhatsApp is ready
+// Questions nobody answered for 3 days are closed (src/store/state.js), at start and then every hour.
+const closeOldQuestions = () => {
+  try {
+    for (const j of store.expireOldQuestions()) log(`Job #${j.id} waited ${store.QUESTION_DAYS} days for an answer, so I closed it (/rerun ${j.id} runs it again).`);
+  } catch (e) {
+    log("Couldn't close old job questions:", e?.message || e);
+  }
+};
+closeOldQuestions();
+setInterval(closeOldQuestions, 3_600_000).unref();
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
 // How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
 // and everything else keep working while jobs run. LAPTOP_MAX_JOBS in .env changes it (1 to 6).

@@ -128,16 +128,18 @@ const WARM_MAX_AGE_MS = 10 * 60_000; // refreshed every 10 minutes so a stale si
 const MAX_WARM = 3; // core + your two most-used area sets (2026-11-10: with only one, 14 of 17 calls started cold)
 const warm = new Map(); // key (system + schema) → process; oldest first
 let pinnedKey = null;
-const warmKey = (system, schema) => JSON.stringify([system, schema]);
+// model: Haiku (MODEL) unless said; Sonnet for the area sets that act (Sonnet for actions, 2026-11-30, src/brain.js),
+// so those messages don't pay a cold start. The same key with another model is another waiting process.
+const warmKey = (system, schema, model = MODEL) => JSON.stringify(model === MODEL ? [system, schema] : [system, schema, model]);
 
-function spawnWarm(system, schema) {
+function spawnWarm(system, schema, model = MODEL) {
   const exe = findClaude();
   if (!exe) return null;
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--system-prompt", system, "--tools", "", "--model", MODEL, "--effort", EFFORT, "--no-session-persistence",
+    "--system-prompt", system, "--tools", "", "--model", model, "--effort", EFFORT, "--no-session-persistence",
     "--setting-sources", "", "--strict-mcp-config", "--json-schema", JSON.stringify(schema)];
   const child = spawn(exe, args, { env: cliEnv(), cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  const w = { child, born: Date.now(), dead: false, onResult: null, buf: "", system, schema };
+  const w = { child, born: Date.now(), dead: false, onResult: null, buf: "", system, schema, model };
   child.stdout.on("data", (d) => {
     w.buf += d;
     const lines = w.buf.split("\n");
@@ -165,8 +167,8 @@ function spawnWarm(system, schema) {
 
 // Start (or refresh) a waiting Claude for these instructions + answer format. Cheap to call often.
 // pin: this one always stays (the core set); otherwise the oldest unpinned one makes room.
-export function prewarm(system, schema, { pin = false } = {}) {
-  const key = warmKey(system, schema);
+export function prewarm(system, schema, { pin = false, model = MODEL } = {}) {
+  const key = warmKey(system, schema, model);
   if (pin) pinnedKey = key;
   const w = warm.get(key);
   if (w && !w.dead && Date.now() - w.born < WARM_MAX_AGE_MS) {
@@ -178,7 +180,7 @@ export function prewarm(system, schema, { pin = false } = {}) {
     warm.delete(key);
     w.child.stdin.end();
   }
-  const fresh = spawnWarm(system, schema);
+  const fresh = spawnWarm(system, schema, model);
   if (!fresh) return;
   warm.set(key, fresh);
   while (warm.size > MAX_WARM) {
@@ -194,14 +196,14 @@ export function prewarm(system, schema, { pin = false } = {}) {
 let wanted = new Map(); // key → { system, schema }
 let refreshTimer = null;
 export function keepWarm(list) {
-  wanted = new Map(list.map((x) => [warmKey(x.system, x.schema), x]));
-  if (list[0]) pinnedKey = warmKey(list[0].system, list[0].schema);
+  wanted = new Map(list.map((x) => [warmKey(x.system, x.schema, x.model), x]));
+  if (list[0]) pinnedKey = warmKey(list[0].system, list[0].schema, list[0].model);
   for (const [k, w] of warm) {
     if (wanted.has(k)) continue;
     warm.delete(k);
     w.child.stdin.end();
   }
-  for (const x of wanted.values()) prewarm(x.system, x.schema);
+  for (const x of wanted.values()) prewarm(x.system, x.schema, { model: x.model });
   if (!refreshTimer) {
     refreshTimer = setInterval(() => {
       for (const [k, x] of wanted) {
@@ -211,7 +213,7 @@ export function keepWarm(list) {
           warm.delete(k);
           w.child.stdin.end();
         }
-        prewarm(x.system, x.schema);
+        prewarm(x.system, x.schema, { model: x.model });
       }
     }, 60_000);
     refreshTimer.unref();
@@ -223,12 +225,12 @@ const isWanted = (key) => !wanted.size || wanted.has(key); // before keepWarm is
 export const warmCount = () => [...warm.values()].filter((w) => !w.dead).length;
 
 // Use the waiting Claude if there is one; null means "no warm process, go the normal way".
-function askWarm(system, prompt, schema) {
-  const key = warmKey(system, schema);
+function askWarm(system, prompt, schema, model = MODEL) {
+  const key = warmKey(system, schema, model);
   const w = warm.get(key);
   if (!w || w.dead || Date.now() - w.born > WARM_MAX_AGE_MS) return null;
   warm.delete(key); // one message per process
-  if (isWanted(key)) setTimeout(() => prewarm(system, schema), 500); // the next one starts warming behind it
+  if (isWanted(key)) setTimeout(() => prewarm(system, schema, { model }), 500); // the next one starts warming behind it
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -240,7 +242,7 @@ function askWarm(system, prompt, schema) {
       clearTimeout(timer);
       w.child.stdin.end(); // done: this process exits
       if (!result.is_error) record({ cost: result.total_cost_usd, usage: result.usage });
-      if (!result.is_error) noteCall("pre-started", t0, result.usage);
+      if (!result.is_error) noteCall(model === MODEL ? "pre-started" : `pre-started, ${model}`, t0, result.usage);
       if (result.is_error) return reject(new Error(`Claude Code error: ${result.result || result.subtype}`.slice(0, 500)));
       if (!result.structured_output) return reject(new Error(`Claude Code error: no structured answer (${result.subtype || "unknown"})`));
       resolve(result.structured_output);
@@ -253,16 +255,17 @@ function askWarm(system, prompt, schema) {
 // warm: true for plan requests (they use and refill the waiting Claudes); one-off checks and summaries go the normal way.
 // model: "sonnet" for a message you asked Pip to think harder about (the waiting Claudes are Haiku, so it starts fresh).
 export async function askViaCli(system, prompt, schema, { warm: useWarm = false, model = MODEL } = {}) {
-  if (model !== MODEL) {
+  // Another model (Sonnet) goes the normal way unless a waiting one was asked for (Sonnet for actions keeps one warm).
+  if (model !== MODEL && !useWarm) {
     return withRetry(async () => {
       const result = await runCli(system, prompt, ["--json-schema", JSON.stringify(schema)], model);
       if (!result.structured_output) throw new Error(`Claude Code error: no structured answer (${result.subtype || "unknown"})`);
       return result.structured_output;
     });
   }
-  const viaWarm = useWarm ? askWarm(system, prompt, schema) : null;
+  const viaWarm = useWarm ? askWarm(system, prompt, schema, model) : null;
   // No Claude was waiting for this area set: start one now so the next message in this area is fast.
-  if (useWarm && !viaWarm && isWanted(warmKey(system, schema))) prewarm(system, schema);
+  if (useWarm && !viaWarm && isWanted(warmKey(system, schema, model))) prewarm(system, schema, { model });
   if (viaWarm) {
     try {
       return await viaWarm;
@@ -272,7 +275,7 @@ export async function askViaCli(system, prompt, schema, { warm: useWarm = false,
     }
   }
   return withRetry(async () => {
-    const result = await runCli(system, prompt, ["--json-schema", JSON.stringify(schema)]);
+    const result = await runCli(system, prompt, ["--json-schema", JSON.stringify(schema)], model);
     if (!result.structured_output) throw new Error(`Claude Code error: no structured answer (${result.subtype || "unknown"})`);
     return result.structured_output;
   });
