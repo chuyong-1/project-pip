@@ -175,6 +175,10 @@ assert.equal(laptop.bestGeminiModel(agyModels), "gemini-4-argon-high", "Pro plan
 assert.equal(laptop.bestGeminiModel(`gemini-4-carbon-high  Gemini 4 Carbon (High)\n${agyModels}`), "gemini-4-carbon-high", "Ultra: Carbon");
 assert.equal(laptop.bestGeminiModel("gemini-3.8-flash-high  Gemini 3.8 Flash (High)\nclaude-opus-5-5-thinking  Claude Opus 5.5"), null, "never Flash, never another company's model");
 assert.equal(laptop.bestGeminiModel(""), null);
+// A new name (2026-11-30 listing): still the high one, never Flash or the Claude/GPT models agy also lists.
+const hydrogen = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\ngpt-oss-120b-medium\tGPT-OSS 120B (Medium)\nFetching available models...";
+assert.equal(laptop.bestGeminiModel(hydrogen), "gemini-4-hydrogen-high");
+assert.equal(laptop.bestGeminiModel("gemini-3.8-flash-high  x\ngemini-embedding-2  x"), null);
 // Settings Pip won't run agy with (the owner's own agy settings; Pip only reads them).
 assert.equal(laptop.agySettingsProblem(null), null);
 assert.equal(laptop.agySettingsProblem({ colorScheme: "dark", toolPermission: "request-review" }), null);

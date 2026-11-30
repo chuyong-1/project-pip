@@ -35,15 +35,17 @@ export const __setGeminiSignIn = (at) => (geminiSignInFailedAt = at); // tests
 export const geminiSignedIn = () => Date.now() - geminiSignInFailedAt > 30 * 60_000;
 export const geminiReady = () => process.env.PIP_GEMINI !== "0" && Boolean(findGemini()) && geminiSignedIn() && !agySettingsProblem(readAgySettings());
 // From `agy models` ("gemini-4-argon-high   Gemini 4 Argon (High)"): the best Gemini model there. Newest version
-// first, then Carbon > Argon > Pro, then high effort. Never Flash, Lite, Nano, Gemma, or another company's model.
+// first, then Carbon > Argon > Pro, then high effort (xhigh is slower, then medium). Never Flash, Lite, Nano, Gemma,
+// or another company's model. A main-line name Pip hasn't seen yet (Google renames them: "gemini-4-hydrogen-high" on
+// 2026-11-30) still counts, ranked with Argon, so a rename doesn't switch Gemini off.
 export function bestGeminiModel(listing) {
-  const family = (id) => (/carbon/.test(id) ? 3 : /argon/.test(id) ? 2 : /pro/.test(id) ? 1 : 0);
-  const effort = (id) => (/-high$/.test(id) ? 2 : /-medium$/.test(id) ? 1 : 0);
+  const family = (id) => (/carbon/.test(id) ? 3 : /pro/.test(id) && !/argon/.test(id) ? 1 : 2);
+  const effort = (id) => (/-high$/.test(id) ? 3 : /-xhigh$/.test(id) ? 2 : /-medium$/.test(id) ? 1 : 0);
   const version = (id) => Number((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [0, 0])[1]);
   const ids = String(listing || "")
     .split(/\r?\n/)
     .map((l) => (l.trim().match(/^(gemini-[a-z0-9.-]+)/i) || [])[1]?.toLowerCase())
-    .filter((id) => id && family(id) && !/flash|lite|nano|gemma|preview|exp/.test(id));
+    .filter((id) => id && version(id) && !/flash|lite|nano|gemma|preview|exp|embed|image|tts|audio|live/.test(id));
   return ids.sort((a, b) => version(b) - version(a) || family(b) - family(a) || effort(b) - effort(a))[0] || null;
 }
 let geminiModelCache = null;
