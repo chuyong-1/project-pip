@@ -61,8 +61,13 @@ const QUESTION = /^(?:what|did|has|have|had|when|who|whom|where|why|how|is|are|w
 const KEEP_DRAFT = /\b(?:draft|don[’']?t send|do not send|not send|show (?:it to )?me (?:it )?first|let me (?:see|check|review|read)|before (?:you )?send|i[’']?ll send|suggest|ideas?|options?|how (?:should|do|can|would) i|what (?:should|can|do|could) i (?:say|reply|text|write|send))\b/i;
 export function wantsSendNow(said) {
   const t = String(said || "");
-  return SEND_WORDS.test(t) && !KEEP_DRAFT.test(t) && !QUESTION.test(t.trim());
+  return SEND_WORDS.test(t) && !KEEP_DRAFT.test(t) && !QUESTION.test(t.trim()) && !LATER.test(t);
 }
+// "remind me to text mom", "tell Sam tomorrow …", "message her at 6pm": for later, not now. Pip makes the reminder
+// and any message waits as a draft. A time inside the message itself ("ask him if he's free tonight", "tell Sam I'll
+// be there at 6pm") is part of what to say: only a time right after the person counts.
+const WHEN = "(?:later|tomorrow|tmrw|tonight|in the (?:morning|evening)|this (?:evening|afternoon|weekend)|next (?:week|month|\\w+day)|on \\w+day|at \\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?|in \\d+\\s*(?:min|mins|minutes?|hours?|hrs?|h))";
+const LATER = new RegExp(`\\b(?:remind(?:er|ers)?|schedule|every (?:day|morning|evening|night|week|\\w+day))\\b|\\b(?:tell|message|msg|text|whatsapp|send|reply to|wish|ask|inform|ping)\\s+(?:\\S+\\s+){0,2}?${WHEN}\\b`, "i");
 
 // Every job gets these as rules: the steps that still need the owner, even halfway through a job that is allowed.
 export const DANGER_RULES = `WHAT STILL NEEDS THE OWNER (owner's choice, 2026-11-30): you may open apps, sites and files, make and edit files,

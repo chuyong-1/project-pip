@@ -14,7 +14,8 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
   message ("tell Sam I'm late", "reply to Ling: ok", "send it", `send #N`), the message goes straight out, with no
   extra yes (`wantsSendNow` in `src/danger.js`, decided by code from the owner's words; `sendNow` in `applyPlan`,
   `src/brain.js`). "draft …", "show me first", "don't send", "what should I reply", and questions about a chat ("what
-  did Ling say?") keep it a draft that waits for `send it` / `send #N`. When two chats fit the name, Pip still asks
+  did Ling say?") keep it a draft that waits for `send it` / `send #N`, and so does anything for later ("remind me to
+  text mom", "message her at 6pm", "tell Sam tomorrow …"; a time inside the message itself doesn't count). When two chats fit the name, Pip still asks
   which one, and the owner's pick sends it. Claude (the AI) can never send by itself: only the owner's words, read by
   code, start a send, and **forwarded content can never trigger a send** (`limitForwarded`, and `applyPlan` checks
   again). Every send still goes through the guard (`sendApprovedDraft`), with exactly the text that was written. In

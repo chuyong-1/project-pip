@@ -82,8 +82,8 @@ lc.__setAutoRun(null);
 assert.match(await lc.laptopAction("open", "spotify"), /\(test\) would run open: spotify/);
 
 // 5. Sending: your own words ask to send → it goes out now; "draft"/"show me first"/"what should I say" keep a draft.
-for (const t of ["tell Sam I'll be 10 min late", "message mom happy birthday", "reply to Ling: ok see you", "wish Arjun happy birthday", "let Priya know I'm on my way", "send it", "ask him if he's free tonight"]) assert.ok(wantsSendNow(t), t);
-for (const t of ["draft a reply to Sam", "what should I reply to Ling?", "write a message to mom but show me first", "don't send it yet, tell Sam I'm late", "give me ideas to reply to Arjun", "what did Ling say?", "did Sam reply?", "has mom texted me", "can you tell me what Priya said about the deadline?"]) {
+for (const t of ["tell Sam I'll be 10 min late", "message mom happy birthday", "reply to Ling: ok see you", "wish Arjun happy birthday", "let Priya know I'm on my way", "send it", "ask him if he's free tonight", "tell Sam I'll be there at 6pm"]) assert.ok(wantsSendNow(t), t);
+for (const t of ["remind me to text mom happy birthday", "tell Sam tomorrow that I can't come", "message her at 6pm", "wish Arjun on friday", "text Ling in 10 min", "draft a reply to Sam", "what should I reply to Ling?", "write a message to mom but show me first", "don't send it yet, tell Sam I'm late", "give me ideas to reply to Arjun", "what did Ling say?", "did Sam reply?", "has mom texted me", "can you tell me what Priya said about the deadline?"]) {
   assert.ok(!wantsSendNow(t), `stays a draft / isn't a send: ${t}`);
 }
 
