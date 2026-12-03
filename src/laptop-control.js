@@ -25,6 +25,7 @@ import { needsYes } from "./danger.js";
 import { wantsScreen, screenApps, WANTS_CHROME } from "./brain.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
+import { killPid } from "./kill.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -528,7 +529,7 @@ export function stopJob(id) {
 
 export function spawnKill(pid) {
   if (!pid) return;
-  import("child_process").then(({ spawn }) => spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }).on("error", () => {}));
+  killPid(pid);
 }
 
 export async function sendLaptopFileToMe(file, caption, asDocument = true) {

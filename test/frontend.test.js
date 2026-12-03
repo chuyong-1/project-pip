@@ -92,30 +92,36 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
     app.stdin.write(s);
     await wait(ms);
   };
-  assert.match(frame(), / Today {2}Chat {2}Tasks/, "Today, then Chat (owner's choice, 2026-11-12: Inbox left the Tab row)");
+  // The screen redraws on its own clock (more at night: stars, the night cap), so wait for what should appear, up to
+  // 3 s, instead of checking once after a fixed pause (2026-12-04: failed after midnight on a busy laptop).
+  const see = async (re, msg) => {
+    for (let t = 0; t < 30 && !re.test(frame()); t++) await wait(100);
+    assert.match(frame(), re, msg);
+  };
+  await see(/ Today {2}Chat {2}Tasks/, "Today, then Chat (owner's choice, 2026-11-12: Inbox left the Tab row)");
   assert.doesNotMatch(frame(), / Inbox \d/);
 
   await type("\x1b[Z"); // Shift+Tab: Chat → Today
-  assert.match(frame(), /Overdue \(1\)[\s\S]*Return library book[\s\S]*Drafts waiting for your yes/);
+  await see(/Overdue \(1\)[\s\S]*Return library book[\s\S]*Drafts waiting for your yes/);
   await type("/inbox");
   await type("\r", 250); // /inbox opens them
-  assert.match(frame(), /Study group[\s\S]*Mia/);
+  await see(/Study group[\s\S]*Mia/);
   await type("\x1b"); // Esc → Chat
 
   await type("/dr");
-  assert.match(frame(), /⇥ \/drafts\s+messages waiting for your yes/, "the menu shows while typing a command");
+  await see(/⇥ \/drafts\s+messages waiting for your yes/, "the menu shows while typing a command");
   await type("\t");
-  assert.match(frame(), /› \/drafts/, "Tab finishes the command (it doesn't switch tabs)");
+  await see(/› \/drafts/, "Tab finishes the command (it doesn't switch tabs)");
   await type("\x15"); // Ctrl+U
   await type("/sen");
   await type("\t");
-  assert.match(frame(), /› \/send /, "a command that takes something gets a space");
+  await see(/› \/send /, "a command that takes something gets a space");
   await type("\x15");
 
   await type("/jbos");
   await type("\r", 250);
-  assert.match(frame(), /Did you mean \/jobs\?/);
-  assert.match(frame(), /› \/jobs/, "the fixed command is in the box");
+  await see(/Did you mean \/jobs\?/);
+  await see(/› \/jobs/, "the fixed command is in the box");
   await type("\x15");
 
   // The mouse wheel scrolls; it never brings back what you typed (owner, 2026-11-13: "when i scroll wheel up i cant
@@ -130,32 +136,35 @@ assert.match(text(inboxLines([], 90, null, false)), /isn't connected/);
 
   await type("/tasks");
   await type("\r", 200);
+  // A key pressed before the Tasks tab is on screen went to the Chat tab and was lost (flaky until 2026-12-04).
+  await see(/\d+ open · \d+ done/);
   const first = taskOrder(store.loadTasks().tasks)[0];
   assert.equal(first.title, "Return library book", "overdue comes first");
   await type("\x1b[B"); // ↓ picks the first row
-  assert.match(frame(), /▶ #\d+ Return library book.*↵ done/);
+  await see(/▶ #\d+ Return library book.*↵ done/);
   await type("\x1b[B"); // ↓ again
-  assert.match(frame(), /▶ #\d+ Submit ML assignment/);
+  await see(/▶ #\d+ Submit ML assignment/);
   await type("\x1b[A"); // ↑ back
+  await see(/▶ #\d+ Return library book/);
   await type("\r", 250); // Enter: done
   assert.ok(store.loadTasks().tasks.find((t) => t.title === "Return library book").done, "Enter finished the picked task");
-  assert.match(frame(), /Done: #\d+ Return library book/);
-  assert.match(frame(), /▶ #\d+ Submit ML assignment/, "the next task is picked");
+  await see(/Done: #\d+ Return library book/);
+  await see(/▶ #\d+ Submit ML assignment/, "the next task is picked");
   await type("/undo");
   await type("\r", 250);
   assert.ok(!store.loadTasks().tasks.find((t) => t.title === "Return library book").done, "/undo opened it again");
 
   // Drafts: Enter asks y/n first; "n" sends nothing.
-  await type("\t"); // Tasks → Drafts
+  await type("\t", 300); // Tasks → Drafts
   await type("\x1b[B");
-  assert.match(frame(), /▶ #1 → Sam.*↵ send \(asks y\/n\)/);
+  await see(/▶ #1 → Sam.*↵ send \(asks y\/n\)/);
   await type("\r", 300);
-  assert.match(frame(), /Press y or n · Send draft #1 to Sam\?/, "your y is still needed (the key hint first, so a long line can't hide it)");
+  await see(/Press y or n · Send draft #1 to Sam\?/, "your y is still needed (the key hint first, so a long line can't hide it)");
   await type("n", 300);
   assert.equal(store.loadDrafts().drafts[0].status, "pending", "nothing was sent");
   // Nobody answers: the question gives up as a no, so Pip isn't stuck on it (it once sat there for 9 hours).
   await type("\r", 300);
-  assert.match(frame(), /Press y or n/);
+  await see(/Press y or n/);
   await new Promise((r) => setTimeout(r, 2600));
   assert.doesNotMatch(frame(), /Press y or n/, "the question went away by itself");
   assert.equal(store.loadDrafts().drafts[0].status, "pending", "and nothing was sent");

@@ -7,7 +7,8 @@
 // Its workspace is the folder it runs in, so it only ever runs inside a project's folder or a self-fix copy
 // (geminiAllowed), never from your home folder. It isn't used at all when its settings file loosens that
 // (agySettingsProblem). Only its best Gemini model, never Flash, Lite or a non-Gemini model (bestGeminiModel).
-import { spawn, spawnSync, execFile } from "child_process";
+import { spawnSync, execFile } from "child_process";
+import { runProcess } from "./process.js";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -86,23 +87,12 @@ export async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd
   const rules = `How you work here: you can ${readOnly ? "read" : "read and edit"} files in this folder with your file tools. You cannot run commands or terminals, use the web or a browser, or call other tools: those are switched off and trying one ends your turn. Find files by reading folders, not with commands. ${readOnly ? "Don't change any file." : "Pip runs the tests itself after you finish."}\n\n`;
   const args = geminiArgs(readOnly, model, timeoutMs); // src/seals.js
   onEvent?.({ step: `Gemini (${model}) is working` });
-  return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    if (job) job.children.add(child);
-    let buf = "";
-    let err = "";
-    let result = null;
-    const timer = setTimeout(() => {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
-      reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
-    }, timeoutMs + 60_000);
-    const onLine = (line) => {
-      let ev;
-      try {
-        ev = JSON.parse(line);
-      } catch {
-        return;
-      }
+  let result = null;
+  // agy has its own --print-timeout; Pip's limit is a minute behind it, as a backstop.
+  return runProcess({
+    exe, args, cwd, job, timeoutMs, graceMs: 60_000,
+    input: `${JSON.stringify({ event: "user", message: { content: rules + prompt } })}\n`,
+    onEvent: (ev) => {
       if (ev.event === "result") result = ev.result || {};
       const s = ev.step_update;
       if (s?.step_type === "tool" && s.state === "DONE" && s.tool_info) {
@@ -111,45 +101,27 @@ export async function geminiRun({ prompt, readOnly, timeoutMs, job, onEvent, cwd
         if (/write|edit|replace|create/i.test(s.tool_name || "") && file) onEvent?.({ file: String(file), step: `writing ${path.basename(String(file))}` });
         else if (s.tool_name) onEvent?.({ step: `Gemini: ${String(s.tool_name).replace(/_/g, " ")}` });
       }
-    };
-    child.stdout.on("data", (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        onLine(buf.slice(0, i));
-        buf = buf.slice(i + 1);
-      }
-    });
-    child.stderr.on("data", (d) => (err = (err + d).slice(-8000)));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      job?.children.delete(child);
-      if (buf.trim()) onLine(buf);
-      if (job?.cancelled) return reject(new Error("stopped by you"));
+    },
+    onClose: ({ code, stderr }) => {
       record({ cost: 0, usage: { input_tokens: result?.usage?.total_tokens || 0 }, kind: `gemini-${model}` });
       const status = String(result?.status || "");
       const failure = result?.error ? String(result.error) : status && !["SUCCESS", "WAITING"].includes(status) ? `status ${status}` : null;
       if (!result?.response && (failure || code)) {
-        const why = failure || err.trim().split("\n").filter(Boolean).pop() || `exit code ${code}`;
+        const why = failure || stderr.trim().split("\n").filter(Boolean).pop() || `exit code ${code}`;
         if (NOT_SIGNED_IN.test(why) && !outOfUsage(why)) {
           geminiSignInFailedAt = Date.now();
-          return reject(Object.assign(new Error("Gemini isn't signed in (open a terminal, run agy once and sign in with Google)"), { unavailable: true }));
+          throw Object.assign(new Error("Gemini isn't signed in (open a terminal, run agy once and sign in with Google)"), { unavailable: true });
         }
-        return reject(new Error(`Gemini stopped: ${why}`.slice(0, 300)));
+        throw new Error(`Gemini stopped: ${why}`.slice(0, 300));
       }
       // Cut short by a tool it isn't allowed, with nothing to show: the next agent does this step instead.
       const denied = (result?.denied_actions || []).map((d) => d.action || d.display_name).filter(Boolean);
       if (!String(result?.response || "").trim() && denied.length) {
-        return reject(Object.assign(new Error(`Gemini stopped: it needed ${[...new Set(denied)].join(", ")}, which Pip doesn't allow it`), { unavailable: true }));
+        throw Object.assign(new Error(`Gemini stopped: it needed ${[...new Set(denied)].join(", ")}, which Pip doesn't allow it`), { unavailable: true });
       }
       // A read-only run must leave the folder as it found it.
       const changed = readOnly && before !== null && gitChanges(cwd) !== before ? "Gemini changed files during a read-only run" : null;
-      resolve({ text: String(result?.response || "").trim(), cost: 0, denied: 0, error: changed || failure, changedFiles: Boolean(changed), session: result?.conversation_id || null });
-    });
-    child.stdin.end(`${JSON.stringify({ event: "user", message: { content: rules + prompt } })}\n`);
+      return { text: String(result?.response || "").trim(), cost: 0, denied: 0, error: changed || failure, changedFiles: Boolean(changed), session: result?.conversation_id || null };
+    },
   });
 }

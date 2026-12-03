@@ -4,9 +4,8 @@
 // One run of Claude Code (`claude -p`). Planning runs READ-ONLY (it can look at files but not change anything);
 // building runs in Claude Code's "auto" permission mode, where its own safety checks still apply.
 // Every run has a spending cap and a time limit, and can be cancelled through `job.cancel()`.
-import { spawn } from "child_process";
+import { runProcess } from "./process.js";
 import path from "path";
-import { killTree } from "../kill.js";
 import { findClaude } from "../claude-cli.js";
 import { record } from "../usage.js";
 import { describeCommand, firstSentence } from "../job-progress.js";
@@ -38,56 +37,26 @@ export function claudeRun({ prompt, model, readOnly, budgetUsd, timeoutMs, job, 
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
   const args = claudeArgs({ model, readOnly, budgetUsd, resume, persist, settings }); // src/seals.js
-  return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { env, cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    if (job) job.children.add(child);
-    let buf = "";
-    let err = "";
-    let result = null;
-    const timer = setTimeout(() => {
-      killTree(child);
-      reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
-    }, timeoutMs);
-    child.stdout.on("data", (d) => {
-      buf += d;
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      for (const line of lines) {
-        let ev;
-        try {
-          ev = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (ev.type === "result") result = ev;
-        else if (ev.type === "assistant" && onEvent) for (const b of ev.message?.content || []) claudeStep(b, onEvent);
-      }
-    });
-    child.stderr.on("data", (d) => (err += d));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", () => {
-      clearTimeout(timer);
-      job?.children.delete(child);
-      if (job?.cancelled) return reject(new Error("stopped by you"));
-      if (!result) {
-        try {
-          result = JSON.parse(buf);
-        } catch {
-          return reject(new Error(`Claude Code didn't finish: ${String(buf || err).slice(0, 300)}`));
-        }
-      }
+  let result = null;
+  let last = null; // the last line, in case Claude Code ended without a "result" event
+  return runProcess({
+    exe, args, cwd, env, input: prompt, job, timeoutMs,
+    onEvent: (ev) => {
+      last = ev;
+      if (ev.type === "result") result = ev;
+      else if (ev.type === "assistant" && onEvent) for (const b of ev.message?.content || []) claudeStep(b, onEvent);
+    },
+    onClose: ({ stderr }) => {
+      if (!result && last?.result !== undefined) result = last;
+      if (!result) throw new Error(`Claude Code didn't finish: ${String(stderr || JSON.stringify(last || "")).slice(0, 300)}`);
       record({ cost: result.total_cost_usd, usage: result.usage, kind: `laptop-${model}` });
-      resolve({
+      return {
         text: String(result.result || "").trim(),
         cost: Number(result.total_cost_usd) || 0,
         denied: result.permission_denials?.length || 0,
         error: result.is_error ? result.subtype || "error" : null,
         session: result.session_id || null,
-      });
-    });
-    child.stdin.end(prompt);
+      };
+    },
   });
 }

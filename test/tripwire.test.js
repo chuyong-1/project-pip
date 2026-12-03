@@ -73,7 +73,8 @@ assert.match(tripText("went to WhatsApp Web, which only Pip handles"), /^Pip's t
 assert.doesNotMatch(tripText("x"), /usage|limit|quota|429/i, "never read as a usage limit, so no other agent takes the job over");
 const codexSrc = fs.readFileSync(new URL("../src/engines/codex.js", import.meta.url), "utf8");
 assert.equal((codexSrc.match(/tripped\(job, it, /g) || []).length, 2, "both event streams are watched (codex exec and the app-server)");
-assert.match(codexSrc, /if \(job\?\.tripped\) return reject\(new Error\(tripText\(job\.tripped\)\)\)/);
+assert.match(codexSrc, /if \(job\?\.tripped\) throw new Error\(tripText\(job\.tripped\)\)/, "codex exec: a tripped job fails with the tripwire's words");
+assert.match(codexSrc, /tripped\(job, it, [^\n]*\) ctl\.kill\(\)/, "codex exec: the trip ends the whole process tree at once");
 assert.match(codexSrc, /finish\(\(\) => reject\(new Error\(tripText\(job\.tripped\)\)\)\)/);
 const tripSrc = fs.readFileSync(new URL("../src/tripwire.js", import.meta.url), "utf8");
 assert.equal((tripSrc.match(/^import /gm) || []).length, 0, "pure: nothing from the rest of Pip");

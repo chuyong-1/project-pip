@@ -13,3 +13,14 @@ export function killTree(child, { spawnFn = spawn, platform = process.platform }
   if (platform !== "win32" || !child.pid) return plain();
   spawnFn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", plain);
 }
+
+// The same for a process known only by its id (a job saved before a restart).
+export function killPid(pid, opts) {
+  if (!pid) return;
+  const kill = () => {
+    try {
+      process.kill(pid);
+    } catch {}
+  };
+  killTree({ pid, kill }, opts);
+}

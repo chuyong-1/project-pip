@@ -16,6 +16,7 @@ import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { killTree } from "./kill.js";
 import { DATA_DIR, readJson, writeJson } from "./store/json.js";
 import { FAILED_STARTS } from "../tools/ship-check.mjs";
 
@@ -36,7 +37,7 @@ export function sh(cmd, args, cwd, { timeoutMs = 120_000, shell = false } = {}) 
     let out = "";
     const timer = setTimeout(() => {
       out += `\n(stopped after ${Math.round(timeoutMs / 60000)} min)`;
-      spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+      killTree(c);
     }, timeoutMs);
     c.stdout.on("data", (d) => (out += d));
     c.stderr.on("data", (d) => (out += d));

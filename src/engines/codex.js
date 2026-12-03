@@ -3,6 +3,8 @@
 // Its seal, flags and the answers to its app questions come from src/seals.js.
 import { spawn } from "child_process";
 import fs from "fs";
+import { runProcess } from "./process.js";
+import { killTree } from "../kill.js";
 import path from "path";
 import { record } from "../usage.js";
 import { describeCommand, firstSentence } from "../job-progress.js";
@@ -43,67 +45,38 @@ export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
   const args = codexExecArgs({ cwd, resume, persist, modelId: CODEX_MODELS[model], readOnly, chrome: job?.chrome, screen: job?.screen }); // src/seals.js
-  return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    if (job) job.children.add(child);
-    let buf = "";
-    let err = "";
-    let text = "";
-    let failure = null;
-    let tokens = 0;
-    const timer = setTimeout(() => {
-      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
-      reject(new Error(`time limit reached (${Math.round(timeoutMs / 60000)} min)`));
-    }, timeoutMs);
-    child.stdout.on("data", (d) => {
-      buf += d;
-      const lines = buf.split("\n");
-      buf = lines.pop();
-      for (const line of lines) {
-        let ev;
-        try {
-          ev = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        const it = ev.item || {};
-        if ((ev.type === "item.started" || ev.type === "item.completed") && tripped(job, it, ev.type === "item.started" ? "start" : "end")) {
-          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
-        }
-        if (ev.type === "item.completed" && it.type === "agent_message") {
-          text = String(it.text || "");
-          onEvent?.({ step: firstSentence(text) });
-        }
-        // Live progress (src/job-progress.js): what it's doing, files it changed, its own checklist.
-        if (ev.type === "item.started" && it.type === "command_execution") onEvent?.({ step: describeCommand(it.command) });
-        if (ev.type === "item.completed" && it.type === "file_change") for (const ch of it.changes || []) onEvent?.({ file: ch.path, step: `writing ${path.basename(String(ch.path || ""))}` });
-        if (it.type === "todo_list" && Array.isArray(it.items)) {
-          const open = it.items.find((x) => !x.completed);
-          onEvent?.({ todo: { done: it.items.filter((x) => x.completed).length, total: it.items.length }, step: open ? firstSentence(open.text) : undefined });
-        }
-        if (ev.type === "turn.completed") tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
-        if (ev.type === "turn.failed" || ev.type === "error") failure = String(ev.error?.message || ev.message || "error").slice(0, 200);
+  let text = "";
+  let failure = null;
+  let tokens = 0;
+  return runProcess({
+    exe, args, cwd, input: prompt, job, timeoutMs,
+    onEvent: (ev, ctl) => {
+      const it = ev.item || {};
+      if ((ev.type === "item.started" || ev.type === "item.completed") && tripped(job, it, ev.type === "item.started" ? "start" : "end")) ctl.kill();
+      if (ev.type === "item.completed" && it.type === "agent_message") {
+        text = String(it.text || "");
+        onEvent?.({ step: firstSentence(text) });
       }
-    });
-    child.stderr.on("data", (d) => (err += d));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      job?.children.delete(child);
-      if (job?.cancelled) return reject(new Error("stopped by you"));
-      if (job?.tripped) return reject(new Error(tripText(job.tripped)));
+      // Live progress (src/job-progress.js): what it's doing, files it changed, its own checklist.
+      if (ev.type === "item.started" && it.type === "command_execution") onEvent?.({ step: describeCommand(it.command) });
+      if (ev.type === "item.completed" && it.type === "file_change") for (const ch of it.changes || []) onEvent?.({ file: ch.path, step: `writing ${path.basename(String(ch.path || ""))}` });
+      if (it.type === "todo_list" && Array.isArray(it.items)) {
+        const open = it.items.find((x) => !x.completed);
+        onEvent?.({ todo: { done: it.items.filter((x) => x.completed).length, total: it.items.length }, step: open ? firstSentence(open.text) : undefined });
+      }
+      if (ev.type === "turn.completed") tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
+      if (ev.type === "turn.failed" || ev.type === "error") failure = String(ev.error?.message || ev.message || "error").slice(0, 200);
+    },
+    onClose: ({ code, stderr }) => {
+      if (job?.tripped) throw new Error(tripText(job.tripped));
       // Codex runs on your ChatGPT plan, not your Claude plan: logged for /usage, counted as $0 of the Claude estimate.
       record({ cost: 0, usage: { input_tokens: tokens }, kind: `codex-${model}` });
       if (!text && (failure || code)) {
-        const why = failure || err.trim().split("\n").pop() || `exit code ${code}`;
-        return reject(new Error(/log ?in|auth|unauthori[sz]ed/i.test(why) ? "Codex isn't signed in (open the Codex app and sign in)" : `Codex stopped: ${why}`.slice(0, 300)));
+        const why = failure || stderr.trim().split("\n").pop() || `exit code ${code}`;
+        throw new Error(/log ?in|auth|unauthori[sz]ed/i.test(why) ? "Codex isn't signed in (open the Codex app and sign in)" : `Codex stopped: ${why}`.slice(0, 300));
       }
-      resolve({ text: text.trim(), cost: 0, denied: 0, error: failure });
-    });
-    child.stdin.end(prompt);
+      return { text: text.trim(), cost: 0, denied: 0, error: failure };
+    },
   });
 }
 
@@ -134,7 +107,7 @@ function codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = H
       waiting.set(id, { ok, bad });
       send({ id, method, params });
     });
-    const kill = () => spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+    const kill = () => killTree(child);
     const finish = (fn) => {
       if (settled) return;
       settled = true;
