@@ -56,7 +56,7 @@ function tick() {
   if (!deps.ready()) return; // WhatsApp away: skip this one, try at the next
   watch.sent++;
   const left = Math.max(0, Math.round((watch.endsAt - deps.now()) / 60_000));
-  deps.shoot(`Screenshot ${hhmm(deps.now())} · watching every ${minutesText(watch.every)}, ${minutesText(left)} left · /watch off to stop`).catch(() => {});
+  deps.shoot(`Screenshot ${hhmm(deps.now())} · watching every ${minutesText(watch.every)}, ${minutesText(left)} left · /watch off to stop`).catch((e) => console.log("/watch screenshot failed:", e?.message || e));
 }
 
 export function startWatch({ every, forMin } = {}) {
@@ -77,7 +77,7 @@ export function stopWatch(why = "you") {
   watch = null;
   deps.save(null);
   const text = `👀 Stopped watching the laptop (${sent} screenshot${sent === 1 ? "" : "s"} sent).${why === "done" ? " That was the time you asked for. */watch* starts it again." : ""}`;
-  if (why === "done") deps.tell(text).catch(() => {});
+  if (why === "done") deps.tell(text).catch((e) => console.log("Couldn't say /watch ended:", e?.message || e));
   return text;
 }
 

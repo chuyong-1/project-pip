@@ -35,7 +35,7 @@ export const runForOwner = (p) => {
   const py = /\.pyw?$/i.test(p) ? pyCommand(p) : null;
   const opts = { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" };
   const child = py ? spawn("cmd", [py], { ...opts, windowsVerbatimArguments: true }) : spawn("cmd", runArgs(p), opts);
-  child.on("error", () => {}).unref();
+  child.on("error", (e) => console.log(`Couldn't run ${path.basename(p)} for you: ${e?.message || e}`)).unref();
 };
 
-export const openForOwner = (p) => (/\.pyw?$/i.test(p) && findPython() ? runForOwner(p) : spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", () => {}).unref());
+export const openForOwner = (p) => (/\.pyw?$/i.test(p) && findPython() ? runForOwner(p) : spawn("cmd", ["/c", "start", "", p], { cwd: path.dirname(p), windowsHide: true, detached: true, stdio: "ignore" }).on("error", (e) => console.log(`Couldn't open ${path.basename(p)} for you: ${e?.message || e}`)).unref());

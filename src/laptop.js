@@ -184,7 +184,7 @@ export async function power(kind) {
     return "🔄 Restarting in 60 seconds. Say *cancel shutdown* to stop it.";
   }
   if (kind === "sleep") {
-    setTimeout(() => run("rundll32.exe", ["powrprof.dll,SetSuspendState", "0,1,0"]).catch(() => {}), 3000);
+    setTimeout(() => run("rundll32.exe", ["powrprof.dll,SetSuspendState", "0,1,0"]).catch((e) => console.log("Couldn't put the laptop to sleep:", e?.message || e)), 3000);
     return "😴 Putting the laptop to sleep in 3 seconds (I'll be offline until it wakes).";
   }
   throw new Error(`unknown power action ${kind}`);

@@ -324,7 +324,7 @@ export async function afterStart({ healthy = null } = {}) {
   const fixes = [];
   for (const i of ids) {
     saveDevItem({ id: i, state: "live" });
-    await removeWorktree(i, { keepBranch: false }).catch(() => {});
+    await removeWorktree(i, { keepBranch: false }).catch((e) => console.log(`Couldn't remove self-fix #${i}'s copy:`, e?.message || e));
     const item = devItem(i);
     if (item?.fix) fixes.push(`${one ? "" : `#${i}: `}${item.fix}`);
   }
@@ -336,7 +336,7 @@ export async function drop(id) {
   const item = devItem(id);
   if (!item) return `⚠️ There's no self-fix #${id}.`;
   if (["live", "shipping"].includes(item.state)) return `⚠️ Self-fix #${id} is already ${item.state}; dropping it now wouldn't undo it.`;
-  await removeWorktree(id).catch(() => {});
+  await removeWorktree(id).catch((e) => console.log(`Couldn't remove self-fix #${id}'s copy:`, e?.message || e));
   saveDevItem({ id, state: "dropped" });
   return `🗑️ Dropped self-fix #${id}. Nothing of it went live.`;
 }

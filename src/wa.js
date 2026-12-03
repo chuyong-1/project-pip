@@ -369,7 +369,7 @@ export async function syncActiveChats() {
   chats.forEach(index.rememberChat);
   const active = chats.filter((c) => c.t >= since && !isSelfChat(c.id)).slice(0, 40);
   const before = index.count();
-  for (const c of active) await refreshChat(c, 30).catch(() => {});
+  for (const c of active) await refreshChat(c, 30).catch((e) => console.log(`Couldn't update "${c.name}": ${e?.message || e}`));
   const added = index.count() - before;
   if (added) log(`Auto-update: ${added} new message(s) from ${active.length} chat(s).`);
   return added;
@@ -378,7 +378,7 @@ export async function syncActiveChats() {
 // Deep search: load further back in these chats (up to `limit` messages each) so older things become searchable.
 export async function digDeeper(chats, limit = 400) {
   const before = index.count();
-  for (const c of chats) await refreshChat(c, limit).catch(() => {});
+  for (const c of chats) await refreshChat(c, limit).catch((e) => console.log(`Couldn't dig further in "${c.name}": ${e?.message || e}`));
   return index.count() - before;
 }
 

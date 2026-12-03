@@ -117,7 +117,7 @@ export const actions = {
   // Search your chats. Chats named in the query are re-read LIVE first; if little is found, Pip digs further back.
   async search(query) {
     const named = chatsNamedIn(query);
-    for (const c of named.slice(0, 3)) await refreshChat(c, 60).catch(() => {});
+    for (const c of named.slice(0, 3)) await refreshChat(c, 60).catch((e) => log(`Couldn't re-read "${c.name}" before searching:`, e?.message || e));
     let hits = index.search(query, { limit: 8 });
     let deeper = false;
     if (hits.length < 3 && status.whatsapp === "ready") {

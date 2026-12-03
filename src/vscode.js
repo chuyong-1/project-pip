@@ -72,7 +72,7 @@ export function liveVscode(dir) {
     next = f;
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (next && fs.existsSync(next)) Promise.resolve(launchVscode([top, next])).catch(() => {});
+      if (next && fs.existsSync(next)) Promise.resolve(launchVscode([top, next])).catch((e) => console.log("Couldn't show the changed file in VS Code:", e?.message || e));
       last = Date.now();
     }, Math.max(1000, last + 4000 - Date.now()));
     timer.unref?.();
