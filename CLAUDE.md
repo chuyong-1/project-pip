@@ -174,7 +174,10 @@ section for the area you change there before changing it. Section numbers match.
 
 ## 4b. Context lanes
 
-- Code picks the skills (`pickLanes`); Claude gets only core + those skills' data and fields. Each skill's data stays in
+- Code picks the skills (`lanesFor` in `src/intent.js`: the skill triggers, plus the laptop skill for anything that
+  gets Chrome or the screen); Claude gets only core + those skills' data and fields. **What a message wants** (skills,
+  Chrome, screen, Sonnet, send now, danger) is read in one place, `src/intent.js` (`readIntent`, a safety file;
+  `test/intent.test.js` is the table of real messages). Each skill's data stays in
   its lane; email contents never enter Pip's prompts. Jobs use `--strict-mcp-config` and the seals.
   `test/lanes.test.js` checks them.
 

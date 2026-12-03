@@ -4,7 +4,7 @@ import fs from "fs";
 import * as store from "./store.js";
 import { askViaCli, askPlainViaCli, keepWarm, takeCalls } from "./claude-cli.js";
 import { askViaApi, askPlainViaApi } from "./claude-api.js";
-import { LANES, pickLanes, systemFor, fieldsFor, dataFor } from "./skills.js";
+import { LANES, systemFor, fieldsFor, dataFor } from "./skills.js";
 import { listProjects } from "./projects.js";
 import { updatesEvery } from "./job-progress.js";
 import { contextFor as graphContext, learn as learnLinks, learnLinks as learnFacts, groundFacts, KINDS } from "./graph.js";
@@ -430,28 +430,9 @@ export function limitForwarded(plan) {
 }
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
-// A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
-export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?|urls?|(?:go|went) (?:on|to) (?:the )?(?:web|site)|(?:go to|open|visit|check|on|in) (?:the )?(?:claude(?![\s.-]*code)|chatgpt|github|notion|canva|leetcode|outlook|figma|coursera|udemy|netflix|discord|slack|perplexity)(?:\.(?:ai|com))?|claude(?![\s.-]*code)(?:'s|\s+app)?\s+(?:chats?|conversations?|history|threads?|projects?)|(?:chats?|conversations?|history|threads?)\s+(?:on|in|with|from)\s+(?:the\s+)?claude(?![\s.-]*code))\b|\b[a-z0-9-]+\.(?:com|ai|in|org|io|net|dev|app|co|edu|gov|me)\b/i;
-// Real miss, 2026-11-13: "go to claude and go the scheduled what do you see there" had none of the web words, so job
-// #13 ran without Chrome and couldn't reach claude.ai. Web addresses, "website/url" and "go to/open <known site>" count.
-
-// Screen control for a job (owner's choice on 2026-11-13: "the desktop claude, give codex the access to it", then
-// "Full control, when I ask"): only when YOUR message names a desktop app or the screen, decided by code like Chrome.
-// Never for anything about WhatsApp, payments or banking (those stay out of reach whatever the words).
-export const WANTS_SCREEN = /\b(?:(?:claude|chatgpt|codex|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|settings|calculator|notepad|paint|photos)\s+(?:desktop\s+)?app|desktop\s+(?:claude|app|version)|claude\s+desktop|the\s+app\s+on\s+my\s+(?:laptop|pc|computer)|(?:on|from)\s+my\s+screen|use\s+(?:my\s+)?(?:mouse|screen|keyboard)|screen\s+control|control\s+(?:my\s+)?(?:screen|laptop|pc))\b/i;
-const SCREEN_NEVER = /\b(?:whats\s?app|wa\s+web|bank(?:ing)?|upi|paytm|phonepe|gpay|google\s+pay|card\s+details|payment|pay\s+(?:for|the|my)|checkout|password\s+manager|bitwarden|1password)\b/i;
-export const wantsScreen = (text) => WANTS_SCREEN.test(String(text || "")) && !SCREEN_NEVER.test(String(text || ""));
-// Which apps YOUR words named ("the claude desktop app", "desktop claude", "spotify app"): Pip lets computer use into
-// only these (screenAppDecision in src/laptop.js). Empty = you asked for the screen without naming an app.
-const APP_WORDS = "claude|chatgpt|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|calculator|notepad|paint|photos";
-export function screenApps(text) {
-  const t = String(text || "").toLowerCase();
-  const found = [
-    ...[...t.matchAll(new RegExp(`\\b(${APP_WORDS})\\s+(?:desktop\\s+)?app\\b`, "g"))].map((m) => m[1]),
-    ...[...t.matchAll(new RegExp(`\\bdesktop\\s+(${APP_WORDS})\\b|\\b(${APP_WORDS})\\s+desktop\\b`, "g"))].map((m) => m[1] || m[2]),
-  ];
-  return [...new Set(found.map((a) => (a === "file explorer" ? "explorer" : a)))];
-}
+// The intent lists (Chrome, screen, think harder, Sonnet for actions) live in src/intent.js since 2026-12-03.
+import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor } from "./intent.js";
+export { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage };
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
@@ -670,46 +651,6 @@ Either DO what the user asked with the fields of the skills above, or ask ONE sh
 options to pick from — never a bare "I'm not sure what you mean". Say something is impossible only when a rule above
 really forbids it; then name the rule and what the user can do instead.`;
 
-// "Think harder" (owner's choice, 2026-11-12: "Think harder when asked"): "/smart …", "/think …", or "think hard /
-// carefully / deeply / it through" in your own message → that one message is answered by Claude Sonnet instead of
-// Haiku. Decided by code from your words, never by the AI, and never for forwarded content (CLAUDE.md rule 3).
-const THINK_CMD = /^\/(?:smart|think)\b[\s:,-]*/i;
-const THINK_WORDS = /\bthink (?:hard(?:er)?|carefully|deeply|properly|it through)\b/i;
-export function thinkHarder(text) {
-  const t = String(text || "");
-  if (THINK_CMD.test(t)) return { on: true, text: t.replace(THINK_CMD, "").trim() };
-  return { on: THINK_WORDS.test(t), text: t };
-}
-export const SMART_MODEL = "sonnet";
-
-// Auto think-harder (owner's choice on 2026-11-12, answering "Which smarter-Pip upgrades should I build?": "Auto
-// think-harder"). Also decided by code, never by the AI, never for forwarded content: Sonnet answers when
-//  - you just corrected Pip or tried again after an answer that failed (retry: from likelyMistake in src/learning.js),
-//  - you ask for a decision or a plan ("should I…", "help me decide", "which is better", "compare", "plan my week"),
-//  - the message is long (40+ words).
-// At most AUTO_SMART_PER_DAY a day (Sonnet uses more of your plan); "/smart auto off" turns it off, "on" back on.
-export const AUTO_SMART_PER_DAY = 15;
-const DECIDE = /\b(?:should i|shall i|help me (?:decide|choose|pick|plan|figure out)|which (?:one )?(?:is|would be|will be) better|which (?:one )?should i|pros and cons|compare|plan (?:my|out|a|the)\b|make (?:me )?a plan|strategy for|step[- ]by[- ]step|explain (?:why|how)|how should i|what would you do)\b/i;
-export function autoThink(text, { retry = null } = {}) {
-  const t = String(text || "").trim();
-  if (!t || t.startsWith("/")) return null;
-  if (retry) return retry === "you corrected it" ? "you corrected me" : "my last answer didn't work";
-  if (DECIDE.test(t)) return "it's a decision or a plan";
-  if (t.split(/\s+/).length >= 40) return "it's a long one";
-  return null;
-}
-// A message that may act (Sonnet for actions, 2026-11-30): the laptop or projects skill was picked for it, or it's
-// about WhatsApp and your words ask to send someone a message.
-// A short reply with no doing-word ("haha nice", "ok thanks") keeps the last area for context but isn't an action:
-// it stays on Haiku. "open it", "do it", "try again" are actions.
-export const ACTION_LANES = ["laptop", "projects"];
-const DOING = /\b(?:open|close|run|start|stop|make|build|create|fix|add|remove|play|pause|go|check|find|send|show|read|carry|continue|do|redo|try|use|launch|install|delete|move|turn|set|change|write|update|look|search|take|get|give|copy|save|download|upload|edit|rename|test|debug|deploy|push|mute|unmute|lock|restart|shut|sleep|kholo|chalao|banao|dikhao|bhejo|karo)\b/i;
-export function actionMessage(lanes, text) {
-  if (process.env.PIP_ACTION_SONNET === "0") return false;
-  const t = String(text || "").trim();
-  if (t.split(/\s+/).length <= 3 && !DOING.test(t)) return false;
-  return (lanes || []).some((l) => ACTION_LANES.includes(l)) || ((lanes || []).includes("whatsapp") && wantsSendNow(t));
-}
 // Counts today's automatic Sonnet answers; false when it's off or today's are used up. now: for tests.
 export function autoSmartAllowed(now = new Date()) {
   const st = store.loadState();
@@ -767,7 +708,7 @@ export async function handleMessage(userText, actions, { forwarded = false, repl
   userText = smart.text || userText;
   takeCalls(); // start this message's record of Claude calls (for /why)
   const state = store.loadState();
-  let lanes = pickLanes(userText, {
+  let lanes = lanesFor(userText, {
     ...hints,
     replyTo,
     attachment: Boolean(state.attachment),

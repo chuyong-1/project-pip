@@ -7,6 +7,9 @@ Do not loosen or remove them unless the owner explicitly asks for that in their 
 history behind each rule. **Both are binding.** Where the short version leaves something out, this file applies. Read
 the section for the area you change before changing it. It is a safety file (`safetyFiles` in `src/dev.js`).
 
+Since 2026-12-03, `WANTS_CHROME`, `wantsScreen`, `screenApps`, `thinkHarder`, `autoThink` and `actionMessage`, named
+below as in `src/brain.js`, live in `src/intent.js` (brain.js re-exports them); skills are picked by `lanesFor` there.
+
 ## 1. WhatsApp: read everything, write only to the owner
 
 - The assistant may **read** the owner's chats (to keep a private search index on this PC).
