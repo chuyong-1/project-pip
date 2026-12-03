@@ -22,13 +22,14 @@ owner's answer:
 The owner's answer (this is from the owner): “${answer}”\n`
     : "";
   return `You are improving Pip, the owner's personal WhatsApp assistant, because the owner asked for it in their own
-words (in their self-chat or Pip's terminal) and confirmed it with their yes.
+words (in their self-chat or Pip's terminal).
 
 You are working in a SEPARATE COPY of Pip's code: ${dir} (git branch ${branch}). The live Pip runs from
 "${OWN_FOLDER}": never read or change anything there, and never restart Pip. Work only inside ${dir}.
 
 Before you change anything, read:
-1. CLAUDE.md — the owner's hard rules for this code. They apply in full. Don't loosen or remove any of them (the
+1. CLAUDE.md — the owner's hard rules for this code (the short version), and docs/RULES-DETAIL.md — their full
+   text: read its section for the area you change. Both apply in full. Don't loosen or remove any of them (the
    WhatsApp guard, instructions only from the owner, the job seals, cheapest model…) unless the owner's request below
    asks for exactly that in their own words.
 2. ${dev.NOTES.replace(/\\/g, "/")} — what earlier self-fixes learned. Follow those lessons.

@@ -200,6 +200,10 @@ for (const f of ["src/seals.js", "tools/run-tests.mjs", "src/kill.js", "src/core
 }
 assert.deepEqual(dev.safetyFiles(["src/tui.js", "CLAUDE.md", "src\\whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]),
   ["CLAUDE.md", "src/whatsapp-guard.js", "src/incoming.js", "tools/ship-check.mjs", "src/dev.js", "start.bat"]);
+// The full text of the rules (CLAUDE.md is the short version since 2026-12-03) waits for "ship N" too, and every
+// self-fix is told to read both.
+assert.deepEqual(dev.safetyFiles(["docs/RULES-DETAIL.md", "docs\\RULES-DETAIL.md", "docs/SELF-FIX.md"]), ["docs/RULES-DETAIL.md", "docs/RULES-DETAIL.md"]);
+assert.match(fs.readFileSync(new URL("../src/jobs/selffix.js", import.meta.url), "utf8"), /CLAUDE\.md[\s\S]{0,120}docs\/RULES-DETAIL\.md[\s\S]{0,140}Both apply in full/);
 // src/laptop.js on its own isn't a safety file any more (the seals moved to src/seals.js): it waits for "ship N" only
 // when its diff touches a line that starts an engine or applies a seal (review 2026-11-13).
 assert.deepEqual(dev.safetyFiles(["src/laptop.js"]), []);

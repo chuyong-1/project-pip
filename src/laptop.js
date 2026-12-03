@@ -212,7 +212,7 @@ export async function open(target) {
     if (r && r.ok === false) throw new Error(`VS Code didn't open ${path.basename(top)} (${r.why})`);
     return `🚀 Opened the whole ${path.basename(top)} folder in VS Code${file ? `, at ${path.basename(file)}` : ""}.`;
   }
-  // A script or program (after your yes): in its own window that stays open, so you can see what it prints.
+  // A script or program: in its own window that stays open, so you can see what it prints.
   const file = path.resolve(t.replace(/^"|"$/g, ""));
   if ((RUN_TYPES.test(file) || (/\.pyw?$/i.test(file) && findPython())) && path.isAbsolute(t.replace(/^"|"$/g, "")) && fs.existsSync(file)) {
     runForOwner(file);

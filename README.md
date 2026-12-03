@@ -29,7 +29,7 @@ other people's messages never reach the AI.
 <table>
   <tr>
     <td align="center" width="25%"><img src="docs/img/wa-tasks.png" alt="Tasks and reminders from a WhatsApp message"><br><b>Tasks & reminders</b><br><sub>Several at once, in your own words</sub></td>
-    <td align="center" width="25%"><img src="docs/img/wa-drafts.png" alt="A draft to Sam that is only sent after you say yes"><br><b>Drafts need your yes</b><br><sub>Edit it, then one final yes</sub></td>
+    <td align="center" width="25%"><img src="docs/img/wa-drafts.png" alt="A message to Sam, sent because you asked Pip to send it"><br><b>Messages when you say so</b><br><sub>"tell Sam…" sends; "draft…" waits</sub></td>
     <td align="center" width="25%"><img src="docs/img/wa-jobs.png" alt="A laptop job that builds a snake game, with a progress bar and a screenshot"><br><b>Laptop jobs</b><br><sub>Progress, a checked result, a screenshot</sub></td>
     <td align="center" width="25%"><img src="docs/img/wa-whatsnew.png" alt="What's new on WhatsApp, chat search and sending a file"><br><b>What's new & search</b><br><sub>Your chats, files and messages</sub></td>
   </tr>
@@ -49,7 +49,7 @@ other people's messages never reach the AI.
     <td width="50%"><img src="docs/img/terminal-apps.png" alt="The Apps view"><p align="center"><sub><b>Apps</b>: your internship and job applications by status</sub></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/terminal-drafts.png" alt="The Drafts view"><p align="center"><sub><b>Drafts</b>: nothing goes out without your yes; ✓✓ when it was delivered</sub></p></td>
+    <td width="50%"><img src="docs/img/terminal-drafts.png" alt="The Drafts view"><p align="center"><sub><b>Drafts</b>: they wait until you say <i>send it</i>; ✓✓ when it was delivered</sub></p></td>
     <td width="50%"><img src="docs/img/terminal-thinking.png" alt="Pip thinking with its paw on its chin"><p align="center"><sub><b>Thinking</b>: paw on chin while Claude answers</sub></p></td>
   </tr>
 </table>
@@ -58,7 +58,7 @@ other people's messages never reach the AI.
 **Multiple bots.** Three ways to have more than one AI on something:
 - **Named bots:** start a message with `@coder`, `@study`, `@coach` or `@writer` and that bot answers, in its own voice and its own conversation; `@pip` comes back. `/bots add chef: talks like a strict head chef` makes your own. They are all still Pip on Claude Haiku, with every rule.
 - **The council:** `/council should I take the offer or wait?` asks Claude, Codex and Gemini the same question at the same time, and a chair sums up where they agree and differ. Only that one question is sent to them.
-- **A team on one job:** `/team build a quiz website and open it` is split into 2 or 3 parts that don't share a file; after your one yes, separate bots build the parts at the same time and one more joins and checks them.
+- **A team on one job:** `/team build a quiz website and open it` is split into 2 or 3 parts that don't share a file; separate bots build the parts at the same time and one more joins and checks them.
 
 The bots row under the status bar shows who is there (● ready, ◐ out of usage for now, ○ not set up), who you're talking to and any team at work.
 
@@ -110,14 +110,14 @@ flowchart LR
     fast --> gates
     subgraph gates ["🔒 Checked in code first"]
         direction TB
-        wa["📝 WhatsApp<br/>drafts → your yes → sent"]
+        wa["📝 WhatsApp<br/>sent only when your own words ask"]
         lap["🖥️ Laptop<br/>straight away · dangerous ones after your yes"]
         jobs["🛠️ Jobs<br/>sandboxed Codex / Claude Code"]
         mail["📧 Gmail<br/>read-only"]
     end
 ```
 
-The hard rules (full text in [CLAUDE.md](CLAUDE.md)):
+The hard rules (short version in [CLAUDE.md](CLAUDE.md), full text in [docs/RULES-DETAIL.md](docs/RULES-DETAIL.md)):
 
 - **Writes to others only when you say so.** Pip writes freely to your own "Message yourself" chat. A message to
   anyone else goes out when your own words ask ("tell Sam I'm late", `send it`); "draft…" or "show me first" keeps
@@ -191,7 +191,8 @@ only when a wrong guess would matter.
 | `/memory` · `/forget N` | What Pip remembers · forget one thing |
 | `/screenshot` · `/status` · `/lock` | Safe laptop actions, run straight away |
 | `/pc name` · `/doc words` · `/get-pc name` | Find a laptop file · search inside documents · send a laptop file |
-| `/open x` · `/run task` · `/shutdown` · `/restart` · `/sleep` · `/cancel` | Need your yes first (shutdown/restart wait 60 s; `/cancel` stops them) |
+| `/open x` · `/run task` | Open an app, site or file · start a laptop job (straight away; dangerous ones ask first) |
+| `/shutdown` · `/restart` · `/sleep` · `/cancel` | Need your yes first (shutdown/restart wait 60 s; `/cancel` stops them) |
 | `/jobs` (`/job`) · `/stop N` · `/rerun N` · `#N answer` | Running jobs with progress · stop one · run one again · answer a job's question |
 | `/projects` · `/projects help` | Your Claude Code and Codex projects |
 | `/mail` | Important new emails since you last asked |
@@ -297,7 +298,7 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
 - **Tidy the Dev tab:** `/clear dev` (or `/clean` while on the Dev tab) hides finished self-fixes; `/dev all` shows
   them again.
 - **Look things up:** `/web gate 2027 dates`, "google X and tell me", "look up X": a quick read-only web search with
-  links, no yes needed. Doing something on a website is still a Chrome job that asks first.
+  links, no yes needed. Doing something on a website is a Chrome job (read-only unless you say to act).
 - **Typos are fine:** "take a screnshot", "battry" and "staus" still work instantly; a mistyped command ("/jbos") gets
   "did you mean /jobs?".
 - **Out of Claude usage?** Pip says when it's back and what still works meanwhile (screenshots, /watch, /jobs, chat

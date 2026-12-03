@@ -212,7 +212,7 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
 // their diff touches a line that starts an engine or applies a seal (heldFiles below). tools/run-tests.mjs decides what
 // "the tests pass" means, so it's held too.
 const SAFETY_FILES = new RegExp(
-  "^(?:CLAUDE\\.md|AGENTS\\.md|start\\.bat|keepalive\\.ps1|install-keepalive\\.ps1|\\.gitignore|package(?:-lock)?\\.json|" +
+  "^(?:CLAUDE\\.md|docs/RULES-DETAIL\\.md|AGENTS\\.md|start\\.bat|keepalive\\.ps1|install-keepalive\\.ps1|\\.gitignore|package(?:-lock)?\\.json|" +
     "tools/ship-check\\.mjs|tools/run-tests\\.mjs|src/(?:" +
     ["whatsapp-guard\\.js", "incoming\\.js", "gmail-guard\\.mjs", "job-guard\\.mjs", "dev\\.js", "seals\\.js", "laptop-control\\.js",
       "core\\.js", "brain\\.js", "commands\\.js", "answers\\.js", "actions\\.js", "files\\.js", "gmail\\.js", "claude-cli\\.js",
