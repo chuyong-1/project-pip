@@ -1,5 +1,7 @@
-// Runs Pip's tests (npm test): every test/*.test.js, each in its own node process, one after another (some share temp
-// folders or run git). It keeps going after a failure, prints one line per file and the end of each failure's
+// Runs Pip's tests (npm test): every test/*.test.js, each in its own node process, JOBS at a time (2026-12-03: one after
+// another took ~3 minutes; every test makes its own temp folder, and the ones that run git make their own repo there).
+// Tests that measure time on a real screen or clock run on their own at the end (SERIAL), so a busy CPU can't squeeze
+// them. PIP_TEST_JOBS=1 runs everything one after another as before. It keeps going after a failure, prints one line per file and the end of each failure's
 // output, and exits 1 if anything failed. Before (review 2026-11-13) the files were chained with && in package.json:
 // the first failure hid the rest, and ten files weren't run at all.
 // Every test file runs unless it's on LIVE below with the reason: those talk to Claude, Codex, Gmail or WhatsApp, cost
@@ -32,6 +34,15 @@ export const HELPERS = {
   "gmail-probe.mjs": "a tool to try the Gmail connector by hand",
   "replay-feedback.js": "npm run feedback: replays your saved mistakes against Haiku",
 };
+
+// Run alone, after the others: they wait on a real screen, process or clock.
+export const SERIAL = {
+  "frontend.test.js": "types into the real terminal screen and waits for it to redraw",
+  "engines-process.test.js": "time limits of a few hundred milliseconds on real programs",
+  "parallel.test.js": "measures that things happen at the same time",
+  "watchdog.test.js": "restarts and timers",
+};
+const JOBS = Math.max(1, Number(process.env.PIP_TEST_JOBS) || 4);
 
 const TAIL = 25;
 const TIMEOUT_MS = 10 * 60_000;
@@ -70,11 +81,18 @@ async function main() {
   const only = args.filter((a) => !a.startsWith("--"));
   const { run, skipped, problems } = plan(fs.readdirSync(testDir), { live, only });
   const results = [];
-  for (const file of run) {
+  const t0 = Date.now();
+  const one = async (file) => {
     const r = await runOne(file);
     results.push(r);
     console.log(`${r.ok ? "✅" : "❌"} ${file.padEnd(28)} ${String(r.ms).padStart(6)} ms`);
-  }
+  };
+  // JOBS at a time from the shared list, then the SERIAL ones alone.
+  const queue = run.filter((f) => !SERIAL[f]);
+  await Promise.all(Array.from({ length: Math.min(JOBS, queue.length) }, async () => {
+    while (queue.length) await one(queue.shift());
+  }));
+  for (const file of run.filter((f) => SERIAL[f])) await one(file);
   for (const f of skipped) console.log(`⏭️  ${f.padEnd(28)} live: ${LIVE[f]} (--live runs it)`);
   const failed = results.filter((r) => !r.ok);
   for (const r of failed) {
@@ -82,8 +100,8 @@ async function main() {
     console.log(`\n──── ${r.file} failed. The end of its output:\n${lines.slice(-TAIL).join("\n")}`);
   }
   for (const p of problems) console.log(`\n⚠️ ${p}`);
-  const total = results.reduce((s, r) => s + r.ms, 0);
-  console.log(`\n${results.length - failed.length} of ${results.length} test files passed${skipped.length ? `, ${skipped.length} live ones skipped` : ""} (${Math.round(total / 1000)} s).`);
+  const total = Date.now() - t0;
+  console.log(`\n${results.length - failed.length} of ${results.length} test files passed${skipped.length ? `, ${skipped.length} live ones skipped` : ""} (${Math.round(total / 1000)} s, ${JOBS} at a time).`);
   if (failed.length || problems.length || !results.length) process.exit(1);
 }
 

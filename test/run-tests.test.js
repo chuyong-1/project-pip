@@ -2,7 +2,7 @@
 // missing file is reported. Run: node test/run-tests.test.js
 import assert from "assert";
 import fs from "fs";
-import { plan, LIVE, HELPERS } from "../tools/run-tests.mjs";
+import { plan, LIVE, HELPERS, SERIAL } from "../tools/run-tests.mjs";
 
 const files = fs.readdirSync(new URL(".", import.meta.url));
 const p = plan(files);
@@ -10,7 +10,8 @@ assert.deepEqual(p.problems, [], "test/ matches the runner's lists");
 assert.ok(p.run.includes("run-tests.test.js") && p.run.includes("dev.test.js") && p.run.includes("gmail-filter.test.js"));
 assert.ok(!p.run.some((f) => LIVE[f]), "live tests only run with --live");
 assert.equal(p.run.length + p.skipped.length, files.filter((f) => f.endsWith(".test.js")).length, "every test file runs or is skipped with a reason");
-for (const [f, why] of Object.entries({ ...LIVE, ...HELPERS })) assert.ok(why.length > 10, `${f} has a reason`);
+for (const [f, why] of Object.entries({ ...LIVE, ...HELPERS, ...SERIAL })) assert.ok(why.length > 10, `${f} has a reason`);
+for (const f of Object.keys(SERIAL)) assert.ok(files.includes(f), `SERIAL lists test/${f}, which exists`);
 
 assert.ok(plan(files, { live: true }).run.includes("evals.test.js"));
 assert.deepEqual(plan(files, { only: ["lanes"] }).run, ["lanes.test.js"]);
