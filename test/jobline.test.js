@@ -132,7 +132,10 @@ assert.ok(COMMANDS.some((c) => c.cmd === "/line"));
 assert.deepEqual(safetyFiles(["src/job-line.js"]), ["src/job-line.js"], "a self-fix that changes this waits for ship N");
 const coreSrc = fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8");
 assert.match(coreSrc, /const aliveAt = lastSeenAlive\(\);[\s\S]{0,200}resumeLine\(aliveAt\)/, "Pip brings the line back when it starts");
-assert.ok(coreSrc.indexOf("const aliveAt = lastSeenAlive()") < coreSrc.indexOf("startHeartbeat(); //"), "read before this run's first heartbeat");
+// start() calls resumeJobLine() (which reads lastSeenAlive) before startHeartbeat(), so it reads the last run's time.
+const startBody = coreSrc.slice(coreSrc.indexOf("export function start() {"), coreSrc.indexOf("\n}\n", coreSrc.indexOf("export function start() {")));
+assert.ok(startBody.indexOf("resumeJobLine();") > 0 && startBody.indexOf("resumeJobLine();") < startBody.indexOf("startHeartbeat();"), "read before this run's first heartbeat");
+assert.match(coreSrc, /function resumeJobLine\(\) \{[\s\S]{0,400}const aliveAt = lastSeenAlive\(\);/);
 lc.__setRunJob(null);
 
 console.log("jobline.test.js passed");

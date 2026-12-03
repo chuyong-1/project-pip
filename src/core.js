@@ -246,8 +246,27 @@ async function tellDowntime(down, startedAt) {
   await tellMe(describeDowntime(down, missed));
 }
 
+// Starting Pip: each step is its own function below (2026-12-03: this was one 354-line function).
 export function start() {
   const startedAt = Date.now();
+  watchActivity();
+  const down = previousDowntime(startedAt);
+  resumeJobLine();
+  startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
+  checkSetup();
+  createWhatsApp();
+  startWatchdog(); // restarts Pip by itself if WhatsApp gets stuck (see src/watchdog.js)
+  watchDelivery();
+  warnWhenDown(startedAt);
+  ctx.wa.on("ready", () => whenReady({ down, startedAt }));
+  ctx.wa.on("message_create", onMessage);
+  startTimers();
+  watchRestartFlag(startedAt);
+  cleanOldAttachments();
+  launchWhenReachable();
+}
+
+function watchActivity() {
   // data/activity.csv: what's going on, rewritten (at most every 2 s) whenever something changes (src/activity.js).
   let activityTimer = null;
   core.on("update", () => {
@@ -256,7 +275,9 @@ export function start() {
       writeActivity();
     }, 2000);
   });
-  const down = previousDowntime(startedAt);
+}
+
+function resumeJobLine() {
   // Jobs that were waiting in line when the last run ended (src/job-line.js): they carry on after a quick restart,
   // else they wait on hold for your "/line go". Read before the first heartbeat, like the line above.
   const aliveAt = lastSeenAlive();
@@ -267,7 +288,9 @@ export function start() {
       log("Couldn't bring back the job line:", e?.message || e);
     }
   }, 3000).unref?.();
-  startHeartbeat(); // keepalive.ps1 restarts Pip if this stops (see src/uptime.js)
+}
+
+function checkSetup() {
   // .env was an empty folder from 2026-11-09 to 11-13 (made by Codex's seal for a path that didn't exist), so every
   // setting in it was silently ignored. Say so if it ever happens again.
   try {
@@ -276,7 +299,9 @@ export function start() {
   if (!useApi && !findClaude()) {
     log("Claude Code isn't installed. Run: npm install -g @anthropic-ai/claude-code  then: claude auth login");
   }
+}
 
+function createWhatsApp() {
   ctx.wa = new Client({
     authStrategy: new LocalAuth({ dataPath: path.join(here, "..", ".wwebjs_auth") }),
     // --disable-quic: from 2026-11-24 to 11-27 WhatsApp failed to start 141 times with net::ERR_QUIC_PROTOCOL_ERROR
@@ -297,8 +322,20 @@ export function start() {
     changed();
   });
   ctx.wa.on("auth_failure", (m) => log("WhatsApp login failed:", m));
-  startWatchdog(); // restarts Pip by itself if WhatsApp gets stuck (see src/watchdog.js)
 
+  // Where WhatsApp Web gets to while it starts (for "logged in but never became ready", 2026-11-11).
+  ctx.wa.on("loading_screen", (percent, message) => log(`WhatsApp loading: ${percent}% ${message || ""}`));
+  ctx.wa.on("change_state", (state) => log(`WhatsApp state: ${state}`));
+
+  ctx.wa.on("disconnected", (reason) => {
+    status.whatsapp = "disconnected";
+    log("WhatsApp disconnected:", reason);
+    changed();
+    core.emit("fatal", `WhatsApp disconnected (${reason})`);
+  });
+}
+
+function watchDelivery() {
   // Proof a sent draft arrived (src/delivery.js): WhatsApp's own ticks, only read.
   initDelivery({
     tell: (text) => {
@@ -308,7 +345,9 @@ export function start() {
     },
   });
   ctx.wa.on("message_ack", (msg, ack) => onAck(msg?.id?._serialized, ack));
+}
 
+function warnWhenDown(startedAt) {
   // WhatsApp down 15+ minutes (or never connected since Pip started): a pop-up on the laptop (src/popup.js),
   // because Pip can't tell you on WhatsApp. Once per outage, at most once an hour.
   const waDown = { downSince: startedAt, warnedThisOutage: false, lastWarnAt: 0 };
@@ -326,182 +365,178 @@ export function start() {
     log(`WhatsApp has been ${status.whatsapp} for ${minutes} min: showing a laptop notification.`);
     showPopup("Pip: WhatsApp is down", downText(status.whatsapp, minutes));
   }, 60_000);
+}
 
-  // Where WhatsApp Web gets to while it starts (for "logged in but never became ready", 2026-11-11).
-  ctx.wa.on("loading_screen", (percent, message) => log(`WhatsApp loading: ${percent}% ${message || ""}`));
-  ctx.wa.on("change_state", (state) => log(`WhatsApp state: ${state}`));
+async function whenReady({ down, startedAt }) {
+  ctx.myId = normId(ctx.wa.info.wid._serialized);
+  await learnMyIds();
+  status.whatsapp = "ready";
+  status.name = ctx.wa.info.pushname || ctx.myId;
+  status.qr = null;
+  log(`Connected to WhatsApp as ${status.name}. My ids: ${[...myIds].join(", ")}; self-chat: ${ctx.selfChatId}`);
+  changed();
+  // A /watch that was on before a restart carries on until its end time (src/watch.js).
+  if (resumeWatch(store.loadState().watch)) log("Carrying on with /watch after the restart.");
+  // Reminders, the morning summary or job results kept while WhatsApp was away go out now (every connect).
+  setTimeout(() => deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e)), 2000);
+  if (readyOnce) return; // reconnects: don't redo the welcome or indexing
+  readyOnce = true;
+  const state = store.loadState();
+  if (!state.welcomed) {
+    state.welcomed = true;
+    store.saveState(state);
+    await tellMe(`I'm connected!\n${HELP}`);
+  }
+  runTestFlags();
+  // Jobs a restart cut off: tell you, so nothing is lost silently (/rerun N starts one again, after your yes).
+  if (interruptedJobs.length) {
+    const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
+    setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`, { keep: "job" }), 4000);
+  }
+  // First start after "ship N" (a self-fix, src/dev.js): WhatsApp connecting proves the new version works, so say so
+  // (or that tools/ship-check.mjs had to undo it) and tidy up its copy.
+  setTimeout(() => afterShip({ healthy: shipHealth }).then((t) => t && tellMe(t, { keep: "job" })).catch((e) => log("Self-fix check after start failed:", e?.message || e)), 3500);
+  if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
+  setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);
+  setInterval(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 24 * 3600_000);
+  backfill(); // background; never delays your messages
+  docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
+  warmUp(); // a Claude waits ready for your next message (~1.5 s faster replies)
+}
 
-  ctx.wa.on("ready", async () => {
-    ctx.myId = normId(ctx.wa.info.wid._serialized);
-    await learnMyIds();
-    status.whatsapp = "ready";
-    status.name = ctx.wa.info.pushname || ctx.myId;
-    status.qr = null;
-    log(`Connected to WhatsApp as ${status.name}. My ids: ${[...myIds].join(", ")}; self-chat: ${ctx.selfChatId}`);
+// One-time checks after an update, each started by a flag file in data/ (used while developing Pip).
+function runTestFlags() {
+  // One-time self-test after an update: data/selftest.flag → check that Pip can see your self-chat.
+  const flag = path.join(store.DATA_DIR, "selftest.flag");
+  if (fs.existsSync(flag)) {
+    fs.rmSync(flag, { force: true });
+    setTimeout(() => selfTest().catch((e) => log("Self-test failed:", e?.message || e)), 5000);
+  }
+  // One-time media test: data/mediatest.flag → take a screenshot and send it to your self-chat.
+  const mediaFlag = path.join(store.DATA_DIR, "mediatest.flag");
+  if (fs.existsSync(mediaFlag)) {
+    fs.rmSync(mediaFlag, { force: true });
+    setTimeout(async () => log(`Media test: ${(await runLaptop("screenshot")).split("\n")[0]}`), 8000);
+  }
+  // One-time save test: data/savetest.flag containing "query|folder" → download that chat file into that folder.
+  const saveFlag = path.join(store.DATA_DIR, "savetest.flag");
+  if (fs.existsSync(saveFlag)) {
+    const [q, folder] = fs.readFileSync(saveFlag, "utf8").trim().split("|");
+    fs.rmSync(saveFlag, { force: true });
+    setTimeout(async () => log(`Save test: ${(await saveFile(q, folder)).replace(/\n/g, " ⏎ ")}`), 20000);
+  }
+  // One-time live-chat test: data/chattest.flag containing a chat name → read it live and log what came back.
+  const chatFlag = path.join(store.DATA_DIR, "chattest.flag");
+  if (fs.existsSync(chatFlag)) {
+    const name = fs.readFileSync(chatFlag, "utf8").trim();
+    fs.rmSync(chatFlag, { force: true });
+    setTimeout(async () => {
+      const t0 = Date.now();
+      const out = forDisplay(await actions.readChat(name, 5));
+      log(`Chat test (${Date.now() - t0} ms): ${out.replace(/\n/g, " ⏎ ").slice(0, 400)}`);
+      const t1 = Date.now();
+      const found = forDisplay(await actions.search(`${name} xyzzy-not-a-real-word`));
+      log(`Deep-search test (${Date.now() - t1} ms): ${found.split("\n")[0]}`);
+    }, 25000);
+  }
+}
+
+async function onMessage(msg) {
+  if (!ctx.myId) return;
+  const chatId = chatIdOf(msg);
+  health.lastAnyMessage = new Date().toISOString();
+  if (msg.fromMe && selfTests.has((msg.body || "").trim())) {
+    selfTests.delete(msg.body.trim());
+    const ok = msg.fromMe && myIds.has(chatId);
+    health.selfTest = ok ? `passed (${chatId})` : `FAILED: self-chat message arrived in ${chatId}`;
+    log(`Self-test ${ok ? "passed" : "FAILED"}: message seen in chat ${chatId}`);
     changed();
-    // A /watch that was on before a restart carries on until its end time (src/watch.js).
-    if (resumeWatch(store.loadState().watch)) log("Carrying on with /watch after the restart.");
-    // Reminders, the morning summary or job results kept while WhatsApp was away go out now (every connect).
-    setTimeout(() => deliverKept().catch((e) => log("Outbox delivery failed:", e?.message || e)), 2000);
-    if (readyOnce) return; // reconnects: don't redo the welcome or indexing
-    readyOnce = true;
-    const state = store.loadState();
-    if (!state.welcomed) {
-      state.welcomed = true;
-      store.saveState(state);
-      await tellMe(`I'm connected!\n${HELP}`);
-    }
-    // One-time self-test after an update: data/selftest.flag → check that Pip can see your self-chat.
-    const flag = path.join(store.DATA_DIR, "selftest.flag");
-    if (fs.existsSync(flag)) {
-      fs.rmSync(flag, { force: true });
-      setTimeout(() => selfTest().catch((e) => log("Self-test failed:", e?.message || e)), 5000);
-    }
-    // One-time media test: data/mediatest.flag → take a screenshot and send it to your self-chat.
-    const mediaFlag = path.join(store.DATA_DIR, "mediatest.flag");
-    if (fs.existsSync(mediaFlag)) {
-      fs.rmSync(mediaFlag, { force: true });
-      setTimeout(async () => log(`Media test: ${(await runLaptop("screenshot")).split("\n")[0]}`), 8000);
-    }
-    // One-time save test: data/savetest.flag containing "query|folder" → download that chat file into that folder.
-    const saveFlag = path.join(store.DATA_DIR, "savetest.flag");
-    if (fs.existsSync(saveFlag)) {
-      const [q, folder] = fs.readFileSync(saveFlag, "utf8").trim().split("|");
-      fs.rmSync(saveFlag, { force: true });
-      setTimeout(async () => log(`Save test: ${(await saveFile(q, folder)).replace(/\n/g, " ⏎ ")}`), 20000);
-    }
-    // One-time live-chat test: data/chattest.flag containing a chat name → read it live and log what came back.
-    const chatFlag = path.join(store.DATA_DIR, "chattest.flag");
-    if (fs.existsSync(chatFlag)) {
-      const name = fs.readFileSync(chatFlag, "utf8").trim();
-      fs.rmSync(chatFlag, { force: true });
-      setTimeout(async () => {
-        const t0 = Date.now();
-        const out = forDisplay(await actions.readChat(name, 5));
-        log(`Chat test (${Date.now() - t0} ms): ${out.replace(/\n/g, " ⏎ ").slice(0, 400)}`);
-        const t1 = Date.now();
-        const found = forDisplay(await actions.search(`${name} xyzzy-not-a-real-word`));
-        log(`Deep-search test (${Date.now() - t1} ms): ${found.split("\n")[0]}`);
-      }, 25000);
-    }
-    // Jobs a restart cut off: tell you, so nothing is lost silently (/rerun N starts one again, after your yes).
-    if (interruptedJobs.length) {
-      const list = interruptedJobs.map((j) => `• #${j.id}: ${String(j.task).slice(0, 100)}`).join("\n");
-      setTimeout(() => tellMe(`⚠️ Pip restarted while ${interruptedJobs.length === 1 ? "this job was" : "these jobs were"} running, so ${interruptedJobs.length === 1 ? "it" : "they"} stopped:\n${list}\nType */rerun N* to start one again.`, { keep: "job" }), 4000);
-    }
-    // First start after "ship N" (a self-fix, src/dev.js): WhatsApp connecting proves the new version works, so say so
-    // (or that tools/ship-check.mjs had to undo it) and tidy up its copy.
-    setTimeout(() => afterShip({ healthy: shipHealth }).then((t) => t && tellMe(t, { keep: "job" })).catch((e) => log("Self-fix check after start failed:", e?.message || e)), 3500);
-    if (down) setTimeout(() => tellDowntime(down, startedAt).catch((e) => log("Downtime note failed:", e?.message || e)), 3000);
-    setTimeout(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 60_000);
-    setInterval(() => checkParts().catch((e) => log("WhatsApp parts check failed:", e?.message || e)), 24 * 3600_000);
-    backfill(); // background; never delays your messages
-    docsearch.refresh(); // Python document index: updates in the background if it's older than 6 hours
-    warmUp(); // a Claude waits ready for your next message (~1.5 s faster replies)
-  });
-
-  ctx.wa.on("disconnected", (reason) => {
-    status.whatsapp = "disconnected";
-    log("WhatsApp disconnected:", reason);
+    return;
+  }
+  // Only text YOU type in your own "Message yourself" chat is an instruction; every other chat is read-only data
+  // (src/incoming.js, tested on its own).
+  // A group where you are the ONLY member is another chat with yourself (owner's choice, 2026-11-11: "Yes, solo
+  // groups"). Checked live for every message of yours in a group; any doubt means it's an ordinary group.
+  const group = msg.fromMe && chatId.endsWith("@g.us") ? await soloGroup(ctx.wa, chatId) : { solo: false };
+  // A job driving your Chrome or screen could type into WhatsApp Web as you: then a self-chat message from a computer
+  // isn't followed (src/incoming.js, review 2026-11-13). Your phone and Pip's terminal still work.
+  const typer = msg.fromMe ? agentCanType() : null;
+  const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK, soloGroup: group.solo, agentTyping: typer !== null });
+  if (c.kind === "pip") return;
+  if (c.kind === "untrusted") {
+    const said = String(c.body || msg._data?.caption || (msg.hasMedia ? "a file" : "")).replace(/\s+/g, " ").slice(0, 80);
+    log(`Not followed: a self-chat message from WhatsApp Web/desktop while job #${typer} can use Chrome or the screen.`);
+    tellMe(`🛑 I didn't follow “${said}”: it came from WhatsApp Web or the desktop app while job #${typer} can use your Chrome or screen, so it could have been the job typing as you. If it was you, send it from your phone or type it in Pip's window on the laptop (*/stop ${typer}* stops the job).`).catch((e) => log("Couldn't say so:", e?.message || e));
+    return;
+  }
+  if (c.kind === "data") {
+    index.add(
+      {
+        id: msg.id._serialized,
+        body: msg.body || msg._data?.caption || "",
+        t: msg.timestamp,
+        fromMe: msg.fromMe,
+        type: msg.type,
+        filename: msg._data?.filename,
+        mimetype: msg._data?.mimetype,
+        notifyName: msg._data?.notifyName,
+        author: msg.author,
+        hasMedia: msg.hasMedia,
+      },
+      index.chatInfo(chatId),
+    );
+    status.indexed = index.count();
     changed();
-    core.emit("fatal", `WhatsApp disconnected (${reason})`);
-  });
+    return;
+  }
 
-  ctx.wa.on("message_create", async (msg) => {
-    if (!ctx.myId) return;
-    const chatId = chatIdOf(msg);
-    health.lastAnyMessage = new Date().toISOString();
-    if (msg.fromMe && selfTests.has((msg.body || "").trim())) {
-      selfTests.delete(msg.body.trim());
-      const ok = msg.fromMe && myIds.has(chatId);
-      health.selfTest = ok ? `passed (${chatId})` : `FAILED: self-chat message arrived in ${chatId}`;
-      log(`Self-test ${ok ? "passed" : "FAILED"}: message seen in chat ${chatId}`);
-      changed();
-      return;
-    }
-    // Only text YOU type in your own "Message yourself" chat is an instruction; every other chat is read-only data
-    // (src/incoming.js, tested on its own).
-    // A group where you are the ONLY member is another chat with yourself (owner's choice, 2026-11-11: "Yes, solo
-    // groups"). Checked live for every message of yours in a group; any doubt means it's an ordinary group.
-    const group = msg.fromMe && chatId.endsWith("@g.us") ? await soloGroup(ctx.wa, chatId) : { solo: false };
-    // A job driving your Chrome or screen could type into WhatsApp Web as you: then a self-chat message from a computer
-    // isn't followed (src/incoming.js, review 2026-11-13). Your phone and Pip's terminal still work.
-    const typer = msg.fromMe ? agentCanType() : null;
-    const c = classify(msg, { chatId, myIds, sentByBot, botMark: BOT_MARK, soloGroup: group.solo, agentTyping: typer !== null });
-    if (c.kind === "pip") return;
-    if (c.kind === "untrusted") {
-      const said = String(c.body || msg._data?.caption || (msg.hasMedia ? "a file" : "")).replace(/\s+/g, " ").slice(0, 80);
-      log(`Not followed: a self-chat message from WhatsApp Web/desktop while job #${typer} can use Chrome or the screen.`);
-      tellMe(`🛑 I didn't follow “${said}”: it came from WhatsApp Web or the desktop app while job #${typer} can use your Chrome or screen, so it could have been the job typing as you. If it was you, send it from your phone or type it in Pip's window on the laptop (*/stop ${typer}* stops the job).`).catch((e) => log("Couldn't say so:", e?.message || e));
-      return;
-    }
-    if (c.kind === "data") {
-      index.add(
-        {
-          id: msg.id._serialized,
-          body: msg.body || msg._data?.caption || "",
-          t: msg.timestamp,
-          fromMe: msg.fromMe,
-          type: msg.type,
-          filename: msg._data?.filename,
-          mimetype: msg._data?.mimetype,
-          notifyName: msg._data?.notifyName,
-          author: msg.author,
-          hasMedia: msg.hasMedia,
-        },
-        index.chatInfo(chatId),
-      );
-      status.indexed = index.count();
-      changed();
-      return;
-    }
-
-    health.lastSelfMessage = new Date().toISOString();
-    if (c.kind === "voice") {
-      // Your own voice note in your self-chat: text on this PC, then handled like typed words (src/voice.js).
-      if (!group.solo) {
-        ctx.selfChatId = chatId;
-        registerSelfChat(chatId);
-      }
-      receiveVoice(msg).catch((e) => log("Voice note failed:", e?.stack || e));
-      return;
-    }
-    if (c.kind === "file") {
-      // (A file sent in a solo group is taken too; Pip's answer about it comes to your self-chat.)
-      if (!group.solo) {
-        ctx.selfChatId = chatId;
-        registerSelfChat(chatId);
-      }
-      receiveFile(msg, c.forwarded).catch((e) => log("Receiving a file failed:", e?.stack || e));
-      return;
-    }
-    if (c.kind === "ignore") return;
-    const body = c.body;
+  health.lastSelfMessage = new Date().toISOString();
+  if (c.kind === "voice") {
+    // Your own voice note in your self-chat: text on this PC, then handled like typed words (src/voice.js).
     if (!group.solo) {
-      ctx.selfChatId = chatId; // reply where you wrote
+      ctx.selfChatId = chatId;
       registerSelfChat(chatId);
     }
-    core.emit("incoming", body);
-    // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
-    // and the AI treats them as data only.
-    const forwarded = c.kind === "forwarded";
-    if (!forwarded && !group.solo) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
-    // A solo group keeps its own conversation (a topic named after the group), so it always takes its turn in line.
-    const topic = group.solo ? groupTopic(group.name) : null;
-    if (group.solo) log(`From your solo group "${group.name}" (only you are in it)${topic ? `, conversation #${topic}` : ""}.`);
-    const instant = !forwarded && !group.solo && skipsQueue(body); // commands and quick lookups don't wait behind Claude
-    const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
-    const job = async () => {
-      if (forwarded) working(item);
-      const answer = () => (forwarded ? think(body, "whatsapp", { forwarded: true }) : route(body, "whatsapp", { item, quick: instant }));
-      const reply = group.solo ? await inTopic(topic, answer) : await answer();
-      // The answer goes back where you wrote: your self-chat, or the solo group (checked again right before sending).
-      await (group.solo ? replyWhere(chatId, reply) : tellMe(reply));
-    };
-    if (instant) job().catch((e) => log("Error:", e?.stack || e)); // no waiting behind Claude
-    else enqueue(job).finally(() => untrack(item));
-  });
+    receiveVoice(msg).catch((e) => log("Voice note failed:", e?.stack || e));
+    return;
+  }
+  if (c.kind === "file") {
+    // (A file sent in a solo group is taken too; Pip's answer about it comes to your self-chat.)
+    if (!group.solo) {
+      ctx.selfChatId = chatId;
+      registerSelfChat(chatId);
+    }
+    receiveFile(msg, c.forwarded).catch((e) => log("Receiving a file failed:", e?.stack || e));
+    return;
+  }
+  if (c.kind === "ignore") return;
+  const body = c.body;
+  if (!group.solo) {
+    ctx.selfChatId = chatId; // reply where you wrote
+    registerSelfChat(chatId);
+  }
+  core.emit("incoming", body);
+  // Forwarded messages are someone else's words: never run them as commands (e.g. a forwarded "send #3"),
+  // and the AI treats them as data only.
+  const forwarded = c.kind === "forwarded";
+  if (!forwarded && !group.solo) store.addSessionMsg(msg.id._serialized); // your typed text: cleared from WhatsApp on /new
+  // A solo group keeps its own conversation (a topic named after the group), so it always takes its turn in line.
+  const topic = group.solo ? groupTopic(group.name) : null;
+  if (group.solo) log(`From your solo group "${group.name}" (only you are in it)${topic ? `, conversation #${topic}` : ""}.`);
+  const instant = !forwarded && !group.solo && skipsQueue(body); // commands and quick lookups don't wait behind Claude
+  const item = instant ? null : track(forwarded ? `[forwarded] ${body}` : body, "whatsapp");
+  const job = async () => {
+    if (forwarded) working(item);
+    const answer = () => (forwarded ? think(body, "whatsapp", { forwarded: true }) : route(body, "whatsapp", { item, quick: instant }));
+    const reply = group.solo ? await inTopic(topic, answer) : await answer();
+    // The answer goes back where you wrote: your self-chat, or the solo group (checked again right before sending).
+    await (group.solo ? replyWhere(chatId, reply) : tellMe(reply));
+  };
+  if (instant) job().catch((e) => log("Error:", e?.stack || e)); // no waiting behind Claude
+  else enqueue(job).finally(() => untrack(item));
+}
 
+function startTimers() {
   // Reminders, the morning message and /daily: every 30 s, on their own (review 2026-11-13: they used to wait in line
   // behind Claude's answers, and pile up while one was slow). Never two at once; one stuck for 5 minutes is left behind.
   // Gmail is never checked in the background.
@@ -529,7 +564,9 @@ export function start() {
   setInterval(backup, 60 * 60_000);
   // Auto-update the chat search index: every 5 min, catch up on chats with new activity (read-only, no AI, free).
   setInterval(() => syncActiveChats().catch((e) => (log("Auto-update failed:", e?.message || e), noteWhatsAppError(e))), 5 * 60_000);
+}
 
+function watchRestartFlag(startedAt) {
   // Graceful restart for updates: data/restart.flag → restart only once Pip is idle (nothing being answered, no jobs).
   setInterval(() => {
     const flag = path.join(store.DATA_DIR, "restart.flag");
@@ -553,7 +590,9 @@ export function start() {
     status.exitCode = fresh ? 0 : 3; // 3: start.bat restarts it straight away, without "stopped unexpectedly"
     core.emit("fatal", fresh ? "Moving to a new window…" : "Restarting for an update…"); // start.bat (or the keep-alive) brings Pip back
   }, 2000);
+}
 
+function cleanOldAttachments() {
   // Old files you sent but never placed: clean up after a day.
   try {
     const st = store.loadState();
@@ -569,6 +608,9 @@ export function start() {
       store.saveState(st);
     }
   } catch {}
+}
+
+function launchWhenReachable() {
   // Only start WhatsApp's browser once web.whatsapp.com answers. 2026-11-30: 43 starts hung for 3 minutes on
   // "Page.navigate timed out", mostly in streaks while the laptop had no internet (after waking up), each ending in an
   // exit and a fresh start that hung again. Offline, Pip now waits here (status "offline", the watchdog leaves it
@@ -597,6 +639,7 @@ export function start() {
     });
   })();
 }
+
 
 // Does web.whatsapp.com answer at all? Plain HTTPS from Node (no browser, no QUIC), 10 s at most. Any answer counts.
 const OFFLINE_CHECK_MS = 15_000;
