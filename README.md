@@ -1,14 +1,37 @@
 <p align="center">
-  <img src="docs/img/banner.png" alt="Project Pip: an always-on AI sidekick on your own laptop, used from WhatsApp" width="100%">
+  <img src="docs/assets/hero.svg" alt="Project Pip: a grey pixel cat plays with yarn, thinks, works on a tiny laptop and cheers. Your always-on AI sidekick on your own laptop, used from WhatsApp." width="100%">
 </p>
 
 <p align="center">
-  <img alt="Windows 11" src="https://img.shields.io/badge/Windows%2011-laptop-0078D4?logo=windows11&logoColor=white">
-  <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white">
-  <img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-self--chat-25D366?logo=whatsapp&logoColor=white">
-  <img alt="Claude Haiku" src="https://img.shields.io/badge/Claude-Haiku-D97757?logo=anthropic&logoColor=white">
-  <img alt="Codex" src="https://img.shields.io/badge/Codex-laptop%20jobs-111111?logo=openai&logoColor=white">
-  <img alt="Private by design" src="https://img.shields.io/badge/data-stays%20on%20your%20PC-14b8a6">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tagline-dark.svg">
+    <img src="docs/assets/tagline-light.svg" alt="Pip turns your texts into tasks, finds anything in your chats, builds things on your laptop and asks before anything dangerous." width="760">
+  </picture>
+</p>
+
+<p align="center">
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows%2011-laptop-0078D4?style=for-the-badge&logo=windows11&logoColor=white">
+  <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white">
+  <img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-self--chat-25D366?style=for-the-badge&logo=whatsapp&logoColor=white">
+  <br>
+  <img alt="Claude Haiku" src="https://img.shields.io/badge/Claude-Haiku%20%C2%B7%20Sonnet-D97757?style=for-the-badge&logo=anthropic&logoColor=white">
+  <img alt="Codex" src="https://img.shields.io/badge/Codex-laptop%20jobs-111111?style=for-the-badge&logo=openai&logoColor=white">
+  <img alt="Gemini" src="https://img.shields.io/badge/Gemini-stand--in-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white">
+  <br>
+  <img alt="Only you give instructions" src="https://img.shields.io/badge/instructions-only%20from%20you-0f766e?style=flat-square">
+  <img alt="Private by design" src="https://img.shields.io/badge/data-stays%20on%20your%20PC-14b8a6?style=flat-square">
+  <img alt="Risky actions need your yes" src="https://img.shields.io/badge/risky%20actions-need%20your%20yes-f59e0b?style=flat-square">
+  <img alt="Sealed jobs" src="https://img.shields.io/badge/jobs-sandboxed-a78bfa?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#inside"><b>What's inside</b></a> ·
+  <a href="#demo"><b>See it work</b></a> ·
+  <a href="#safety"><b>Safety</b></a> ·
+  <a href="#start"><b>Start it</b></a> ·
+  <a href="#say"><b>Things to say</b></a> ·
+  <a href="#laptop"><b>Laptop</b></a> ·
+  <a href="#self-fix"><b>Self-fixes</b></a>
 </p>
 
 **Pip** is a personal assistant that lives on your Windows laptop. You talk to it from your own WhatsApp
@@ -20,7 +43,57 @@ It does what you ask straight away, and asks first only for **dangerous** things
 settings, making things public, deleting your files). Only **you** give it instructions, and
 other people's messages never reach the AI.
 
-> 🖼️ All pictures here use made-up demo data. `node tools/screenshots.mjs` renders them from Pip's real screen.
+<a id="inside"></a>
+
+## 🌟 What's inside
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>⏰ Plans your day</h3>
+      <code>dentist thu 3pm, gym every morning 7am</code> becomes tasks with reminders and repeats. A morning
+      message and an evening look at tomorrow if you like; snooze with <i>10m</i>.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🔎 Remembers every chat</h3>
+      A private search index of your WhatsApp on this PC. <i>"what did Priya say about the deadline"</i> answers in
+      milliseconds, and the messages never go to the AI.
+    </td>
+    <td width="33%" valign="top">
+      <h3>📤 Texts for you</h3>
+      <i>"tell Sam I'm late"</i> goes out because you said so; <i>"draft…"</i> or <i>"show me first"</i> waits.
+      A reply draft that fits the chat, files sent to you, saved to your folders.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>🛠️ Builds while you're away</h3>
+      Laptop and coding jobs on Codex, Claude Code or Gemini, each standing in when another is out of usage. Live
+      progress, checked results, a screenshot at the end.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🛡️ Safe by construction</h3>
+      Only your own typed words are instructions. Code, not the AI, decides what needs your <b>yes</b>. Jobs run
+      sealed, Gmail is read-only, nothing is forwarded, starred or deleted.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🔧 Fixes itself</h3>
+      <i>"/dev the /week list skips Sundays"</i>: Pip works on its own code in a separate copy, runs its tests, gets a
+      second agent's review, and goes live when it's idle.
+    </td>
+  </tr>
+</table>
+
+<a id="demo"></a>
+
+## 🎬 See it work
+
+<p align="center">
+  <img src="docs/assets/terminal.svg" alt="Pip's terminal app, with made-up demo data: three tasks from one message, a message sent to Sam because you asked, a laptop job building a snake game with a progress bar, and a shutdown that waits for your typed yes." width="88%">
+</p>
+
+> 🖼️ All pictures here use made-up demo data. `node tools/screenshots.mjs` renders the screenshots from Pip's real
+> screen, and `node tools/readme-art.mjs` draws the animated pictures (with Pip's real pixel art from `src/mascot.js`).
 
 ---
 
@@ -96,26 +169,16 @@ couple of minutes. `/pet`, `/dance` and `/nap` play with it.
 
 ---
 
+<a id="safety"></a>
+
 ## 🛡️ Built safety-first
 
-```mermaid
-flowchart LR
-    you(["🙋 You<br/>self-chat or terminal"]) --> route{{"route()<br/>one front door"}}
-    others(["💬 Other chats,<br/>forwarded messages,<br/>emails, web pages"]) -. "data only,<br/>never instructions" .-> route
-    route --> cmds["⚡ Your commands<br/>send #N · yes · /stop<br/><i>code only, no AI</i>"]
-    route --> fast["🏎️ Fast path<br/>did X reply · reminders<br/><i>code only, instant</i>"]
-    route --> brain["🧠 Claude Haiku<br/>makes a plan<br/><i>only the skills it needs</i>"]
-    brain --> gates
-    cmds --> gates
-    fast --> gates
-    subgraph gates ["🔒 Checked in code first"]
-        direction TB
-        wa["📝 WhatsApp<br/>sent only when your own words ask"]
-        lap["🖥️ Laptop<br/>straight away · dangerous ones after your yes"]
-        jobs["🛠️ Jobs<br/>sandboxed Codex / Claude Code"]
-        mail["📧 Gmail<br/>read-only"]
-    end
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-dark.svg">
+    <img src="docs/assets/flow-light.svg" alt="How a message moves through Pip: only your own messages are instructions; other chats, forwards, emails and web pages are data only. One front door decides who is talking, Claude plans, and code checks every action before it reaches your self-chat, other people, the laptop, sealed jobs or read-only Gmail." width="100%">
+  </picture>
+</p>
 
 The hard rules (short version in [CLAUDE.md](CLAUDE.md), full text in [docs/RULES-DETAIL.md](docs/RULES-DETAIL.md)):
 
@@ -138,6 +201,8 @@ The hard rules (short version in [CLAUDE.md](CLAUDE.md), full text in [docs/RULE
 
 ---
 
+<a id="start"></a>
+
 ## 🚀 Start it
 
 1. Double-click **`start.bat`**. The first time, a QR code appears: on your phone open **WhatsApp → Settings →
@@ -149,6 +214,8 @@ The hard rules (short version in [CLAUDE.md](CLAUDE.md), full text in [docs/RULE
 Use Windows Terminal, at least ~90×30, for the best view. Then text your "Message yourself" chat, or type in the app.
 
 ---
+
+<a id="say"></a>
 
 ## 💬 Things to say
 
@@ -212,6 +279,8 @@ In the app:
 </details>
 
 ---
+
+<a id="laptop"></a>
 
 ## 🖥️ Laptop control
 
@@ -303,6 +372,8 @@ Project jobs never change Pip's own code: that goes through self-fixes (below). 
   "did you mean /jobs?".
 - **Out of Claude usage?** Pip says when it's back and what still works meanwhile (screenshots, /watch, /jobs, chat
   checks, reminders, tasks, laptop jobs on Codex), then messages you when it's back with what you asked.
+
+<a id="self-fix"></a>
 
 ## 🔧 Pip fixing itself
 
