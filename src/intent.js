@@ -20,6 +20,16 @@ export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on
 export const WANTS_SCREEN = /\b(?:(?:claude|chatgpt|codex|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|settings|calculator|notepad|paint|photos)\s+(?:desktop\s+)?app|desktop\s+(?:claude|app|version)|claude\s+desktop|the\s+app\s+on\s+my\s+(?:laptop|pc|computer)|(?:on|from)\s+my\s+screen|use\s+(?:my\s+)?(?:mouse|screen|keyboard)|screen\s+control|control\s+(?:my\s+)?(?:screen|laptop|pc))\b/i;
 const SCREEN_NEVER = /\b(?:whats\s?app|wa\s+web|bank(?:ing)?|upi|paytm|phonepe|gpay|google\s+pay|card\s+details|payment|pay\s+(?:for|the|my)|checkout|password\s+manager|bitwarden|1password)\b/i;
 export const wantsScreen = (text) => WANTS_SCREEN.test(String(text || "")) && !SCREEN_NEVER.test(String(text || ""));
+// "on cmd type claude", "open powershell and type npm test": typing into a terminal window. A job can never do that
+// (terminals are in NEVER_APPS, src/seals.js: typing there could run any command), so Pip says so straight away
+// instead of starting a job that is bound to fail (real miss, 2026-12-04: job #30 promised "I'll type claude" and
+// failed 25 s later). Only ever stops a job, never starts or widens one.
+const TERMINAL = String.raw`(?:cmd|command\s*prompt|power\s*shell|(?:windows\s+)?terminal|console|git\s*bash|bash|shell)`;
+const TYPE_WORD = String.raw`(?:type|typing|typed|enter|write|paste|put)`;
+const TYPE_IN_TERMINAL = new RegExp(String.raw`\b${TYPE_WORD}\b[^.!?\n]{0,60}?\b(?:in|into|on|inside)\s+(?:the\s+|my\s+|a\s+|that\s+|this\s+)?(?:open\s+|existing\s+)?${TERMINAL}\b|\b(?:in|into|on|inside)\s+(?:the\s+|my\s+|a\s+|that\s+|this\s+)?(?:open\s+|existing\s+)?${TERMINAL}\b[^.!?\n]{0,40}?\b${TYPE_WORD}\b|\b(?:open|start|launch)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?${TERMINAL}\b[^.!?\n]{0,30}?\band\s+${TYPE_WORD}\b|\b${TERMINAL}\s+(?:window\s+)?and\s+${TYPE_WORD}\b`, "i");
+export const wantsTerminalTyping = (text) => TYPE_IN_TERMINAL.test(String(text || ""));
+export const TERMINAL_TYPING_REPLY = "⌨️ I can't type into a terminal window (cmd, PowerShell, Terminal): that's one of your safety rules, because typing there could run any command. Switch to the window and type it yourself, or tell me the end result you want and I'll do it as a sealed job (or */dev …* / *continue <project>* for Claude Code work).";
+
 // Which apps YOUR words named ("the claude desktop app", "desktop claude", "spotify app"): Pip lets computer use into
 // only these (screenAppDecision in src/laptop.js). Empty = you asked for the screen without naming an app.
 const APP_WORDS = "claude|chatgpt|spotify|discord|slack|notion|teams|zoom|obs|steam|vlc|figma|word|excel|powerpoint|outlook|file explorer|calculator|notepad|paint|photos";

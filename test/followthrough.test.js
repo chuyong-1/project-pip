@@ -34,6 +34,21 @@ function recorder() {
   assert.ok(!r2.laptop[0].screenshot, "no screenshot unless you asked");
 }
 
+// 1b. Typing into a terminal (real miss 2026-12-04, job #30): no job can, so Pip says so now and starts none.
+{
+  const { wantsTerminalTyping } = await import("../src/intent.js");
+  for (const t of ["on cmd type claude", "type claude in cmd", "open cmd and type claude", "open powershell and type npm test", "in the terminal type git status", "write dir into the command prompt", "type claude on the open cmd window"]) assert.ok(wantsTerminalTyping(t), `terminal typing: ${t}`);
+  for (const t of ["open cmd", "mute the volume using a powershell command", "how do i open claude cli?", "type my essay in word", "make a tic tac toe game", "run npm test in my project", "what type of shell is cmd"]) assert.ok(!wantsTerminalTyping(t), `not terminal typing: ${t}`);
+  const r = recorder();
+  const reply = await brain.applyPlan({ ...EMPTY, message: "On it 🚀 I'll type *claude* into the Command Prompt.", laptop: [{ action: "task", target: "In the open cmd window, type claude and press Enter." }] }, r.actions, "on cmd type claude");
+  assert.deepEqual(r.laptop, [], "no job started");
+  assert.match(reply, /can't type into a terminal/);
+  assert.ok(!/I'll type/.test(reply), "no promise to type");
+  const r2 = recorder();
+  await brain.applyPlan({ ...EMPTY, laptop: [{ action: "open", target: "cmd" }, { action: "task", target: "Type claude in the Command Prompt window and press Enter" }] }, r2.actions, "open cmd and put claude there");
+  assert.deepEqual(r2.laptop.map((l) => l.action), ["open"], "opening cmd still works; the typing job is caught from its own text");
+}
+
 // 2. Likely mistakes, noticed from what you say next.
 const now = Date.now();
 const prev = (answer, extra = {}) => ({ ts: now - 30_000, via: "claude", you: "x", answer, ...extra });

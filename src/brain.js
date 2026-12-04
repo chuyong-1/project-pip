@@ -431,7 +431,7 @@ export function limitForwarded(plan) {
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // The intent lists (Chrome, screen, think harder, Sonnet for actions) live in src/intent.js since 2026-12-03.
-import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor } from "./intent.js";
+import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor, wantsTerminalTyping, TERMINAL_TYPING_REPLY } from "./intent.js";
 import { setting } from "./settings.js";
 export { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage };
 
@@ -495,6 +495,7 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
   const updateEvery = updatesEvery(lastUserText);
   // "make X and open it": the job opens what it made. A separate "open" for a folder or file that isn't there yet
   // would ask a second yes and then fail (seen once in ~27 runs of the evals, 2026-11-14), so it's folded into the job.
+  let terminalBlocked = false;
   const firstTask = (plan.laptop || []).find((j) => j.action === "task" && String(j.target ?? "").trim());
   const notMadeYet = (j) => {
     const m = j.action === "open" && String(j.target ?? "").trim().match(/^(?:vs ?code\s+)?"?([a-z]:[\\/][^"]*)"?$/i);
@@ -504,6 +505,12 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
   for (const job of plan.laptop || []) {
     if (shotAfter && job.action === "screenshot") continue;
     if (notMadeYet(job)) continue;
+    // Typing into cmd/PowerShell/Terminal: no job can (NEVER_APPS), so say so now instead of a job that will fail.
+    if (job.action === "task" && (wantsTerminalTyping(lastUserText) || wantsTerminalTyping(job.target))) {
+      terminalBlocked = true;
+      if (!extras.includes(TERMINAL_TYPING_REPLY)) extras.push(TERMINAL_TYPING_REPLY);
+      continue;
+    }
     // An action that needs something to act on but got nothing ("Open null on the laptop?", an empty job): ask instead.
     if (NEEDS_TARGET.has(job.action) && !String(job.target ?? "").trim()) {
       extras.push(`🤔 ${{ open: "What should I open?", task: "What should the laptop job do?", find_file: "Which file should I look for?", send_file: "Which file should I send?", search_text: "What should I search your documents for?" }[job.action]}`);
@@ -538,6 +545,8 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
   // If the app had to ask a question (e.g. "which Sam?"), Claude's "drafted it!" line would be wrong — drop it.
   const asking = extras.some((e) => e.startsWith("🤔") || e.startsWith("⚠️ I couldn't find"));
   let message = asking && /draft/i.test(plan.message || "") ? "" : String(plan.message || "").trim();
+  // Claude's "On it, I'll type claude…" would promise what was just refused.
+  if (terminalBlocked) message = "";
   // For a project list or status check the app's own line says it all: no second "checking…" line from Claude.
   if (["list", "status"].includes(plan.project?.action)) message = "";
   // Nothing is sent until the user's own yes, so Claude may never say it's sending or sent (the yes/no line follows).
