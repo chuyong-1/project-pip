@@ -39,6 +39,26 @@ function recorder() {
   const { wantsTerminalTyping } = await import("../src/intent.js");
   for (const t of ["on cmd type claude", "type claude in cmd", "open cmd and type claude", "open powershell and type npm test", "in the terminal type git status", "write dir into the command prompt", "type claude on the open cmd window"]) assert.ok(wantsTerminalTyping(t), `terminal typing: ${t}`);
   for (const t of ["open cmd", "mute the volume using a powershell command", "how do i open claude cli?", "type my essay in word", "make a tic tac toe game", "run npm test in my project", "what type of shell is cmd"]) assert.ok(!wantsTerminalTyping(t), `not terminal typing: ${t}`);
+  assert.ok(wantsTerminalTyping("open cmd and press claude"), "'press' counts as typing (real miss 2026-12-04, job #31)");
+  // The job text Claude writes: it words its way around the owner's (jobs #31 and #32, 2026-12-04).
+  const { jobTypesInTerminal } = await import("../src/intent.js");
+  for (const t of [
+    "On this Windows 11 laptop, open a new visible Command Prompt window that runs the Claude CLI right away, without needing keyboard typing. For example run: start \"\" cmd.exe /k claude",
+    "Wait for the Command Prompt window that runs the Claude CLI (opened by job #31) to appear and show Claude's startup prompt. Then focus that window and type 'yes' and press Enter, for example with PowerShell: use WScript.Shell AppActivate on the window and SendKeys 'yes{ENTER}'.",
+    "Bring up the Claude window and type yes",
+  ]) assert.ok(jobTypesInTerminal(t), `job types into a terminal: ${t.slice(0, 60)}`);
+  for (const t of [
+    "On this Windows 11 laptop, mute the system speaker volume so no sound plays. Use a PowerShell command or the Windows audio API (for example, send the volume-mute key press to the system).",
+    "Make a tic tac toe game on the Desktop and open it",
+    "Use PowerShell to list the 10 biggest files in Downloads",
+  ]) assert.ok(!jobTypesInTerminal(t), `ordinary job: ${t.slice(0, 60)}`);
+  assert.ok(!jobTypesInTerminal("Focus the Claude desktop app window and type hello", { screen: ["claude"] }), "screen control for a named app may type");
+  const r4 = recorder();
+  await brain.applyPlan({ ...EMPTY, laptop: [{ action: "task", target: "Focus the Claude desktop app window and type hello in the chat box" }] }, r4.actions, "open the claude desktop app and type hello");
+  assert.deepEqual(r4.laptop.map((l) => l.action), ["task"], "a screen job in a named app still runs");
+  const r3 = recorder();
+  await brain.applyPlan({ ...EMPTY, laptop: [{ action: "task", target: "Focus the Claude CLI window and type 'yes' and press Enter with SendKeys." }] }, r3.actions, "and type yes after it shows up");
+  assert.deepEqual(r3.laptop, [], "a follow-up without a terminal word is caught from the job text");
   const r = recorder();
   const reply = await brain.applyPlan({ ...EMPTY, message: "On it 🚀 I'll type *claude* into the Command Prompt.", laptop: [{ action: "task", target: "In the open cmd window, type claude and press Enter." }] }, r.actions, "on cmd type claude");
   assert.deepEqual(r.laptop, [], "no job started");

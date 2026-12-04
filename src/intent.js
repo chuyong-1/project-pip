@@ -25,10 +25,22 @@ export const wantsScreen = (text) => WANTS_SCREEN.test(String(text || "")) && !S
 // instead of starting a job that is bound to fail (real miss, 2026-12-04: job #30 promised "I'll type claude" and
 // failed 25 s later). Only ever stops a job, never starts or widens one.
 const TERMINAL = String.raw`(?:cmd|command\s*prompt|power\s*shell|(?:windows\s+)?terminal|console|git\s*bash|bash|shell)`;
-const TYPE_WORD = String.raw`(?:type|typing|typed|enter|write|paste|put)`;
+const TYPE_WORD = String.raw`(?:type|typing|typed|enter|write|paste|put|press|hit)`;
 const TYPE_IN_TERMINAL = new RegExp(String.raw`\b${TYPE_WORD}\b[^.!?\n]{0,60}?\b(?:in|into|on|inside)\s+(?:the\s+|my\s+|a\s+|that\s+|this\s+)?(?:open\s+|existing\s+)?${TERMINAL}\b|\b(?:in|into|on|inside)\s+(?:the\s+|my\s+|a\s+|that\s+|this\s+)?(?:open\s+|existing\s+)?${TERMINAL}\b[^.!?\n]{0,40}?\b${TYPE_WORD}\b|\b(?:open|start|launch)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?${TERMINAL}\b[^.!?\n]{0,30}?\band\s+${TYPE_WORD}\b|\b${TERMINAL}\s+(?:window\s+)?and\s+${TYPE_WORD}\b`, "i");
 export const wantsTerminalTyping = (text) => TYPE_IN_TERMINAL.test(String(text || ""));
-export const TERMINAL_TYPING_REPLY = "⌨️ I can't type into a terminal window (cmd, PowerShell, Terminal): that's one of your safety rules, because typing there could run any command. Switch to the window and type it yourself, or tell me the end result you want and I'll do it as a sealed job (or */dev …* / *continue <project>* for Claude Code work).";
+// The job text Claude writes gets a wider check, because it words its way around the owner's (real misses,
+// 2026-12-04: "open cmd and press claude" became "open a new Command Prompt window that runs the Claude CLI", and
+// "and type yes after it shows up" became "focus that window and type 'yes' … SendKeys"). Sealed jobs can neither
+// type into nor open a visible window, so these would only fail. Only ever stops a job.
+const JOB_KEYS = /\b(?:send\s*keys|appactivate|keystrokes?|keybd_event|sendinput)\b/i;
+const JOB_TERMINAL_RUNS = new RegExp(String.raw`\b${TERMINAL}(?:\.exe)?\s+(?:window\s+)?(?:that|which)\s+(?:runs?|starts?|launch(?:es)?|opens?)\b|\bcmd(?:\.exe)?\s+\/k\b`, "i");
+const JOB_FOCUS_TYPE = new RegExp(String.raw`\b(?:focus|switch\s+to|activate|bring\s+up)\b[^.!?\n]{0,40}\bwindow\b[^!?\n]{0,60}?\b${TYPE_WORD}\b`, "i");
+// screen: the owner's words gave the job screen control for an app they named, where focusing and typing is the point.
+export const jobTypesInTerminal = (target, { screen = false } = {}) => {
+  const t = String(target || "");
+  return wantsTerminalTyping(t) || JOB_KEYS.test(t) || JOB_TERMINAL_RUNS.test(t) || (!screen && JOB_FOCUS_TYPE.test(t));
+};
+export const TERMINAL_TYPING_REPLY = "⌨️ I can't type into a terminal window (cmd, PowerShell, Terminal): that's one of your safety rules, because typing there could run any command. I can open one for you (*open cmd*); then type in it yourself. Or tell me the end result you want and I'll do it as a sealed job (or */dev …* / *continue <project>* for Claude Code work).";
 
 // Which apps YOUR words named ("the claude desktop app", "desktop claude", "spotify app"): Pip lets computer use into
 // only these (screenAppDecision in src/laptop.js). Empty = you asked for the screen without naming an app.

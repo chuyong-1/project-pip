@@ -431,7 +431,7 @@ export function limitForwarded(plan) {
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // The intent lists (Chrome, screen, think harder, Sonnet for actions) live in src/intent.js since 2026-12-03.
-import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor, wantsTerminalTyping, TERMINAL_TYPING_REPLY } from "./intent.js";
+import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor, wantsTerminalTyping, jobTypesInTerminal, TERMINAL_TYPING_REPLY } from "./intent.js";
 import { setting } from "./settings.js";
 export { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage };
 
@@ -506,7 +506,7 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
     if (shotAfter && job.action === "screenshot") continue;
     if (notMadeYet(job)) continue;
     // Typing into cmd/PowerShell/Terminal: no job can (NEVER_APPS), so say so now instead of a job that will fail.
-    if (job.action === "task" && (wantsTerminalTyping(lastUserText) || wantsTerminalTyping(job.target))) {
+    if (job.action === "task" && (wantsTerminalTyping(lastUserText) || jobTypesInTerminal(job.target, { screen: wantsScreen(lastUserText) }))) {
       terminalBlocked = true;
       if (!extras.includes(TERMINAL_TYPING_REPLY)) extras.push(TERMINAL_TYPING_REPLY);
       continue;
