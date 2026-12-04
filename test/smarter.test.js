@@ -86,10 +86,11 @@ assert.doesNotMatch(morningText({ mistakes: 0 }), /mistake/);
 
 // 5. Every command in the "/" menu works from Pip's terminal (the terminal used to turn /dev, /ship and /drop away
 // as "Unknown command": they only worked on WhatsApp).
-const tui = fs.readFileSync(new URL("../src/tui.js", import.meta.url), "utf8");
-// In a command list ("|dev|"), compared as text (lower === "/pet"), or a pattern of its own (/^\/files?\s+/).
-const handled = (name) => new RegExp(`[|(]${name.replace(/-/g, "\\-")}[|)?]`).test(tui) || tui.includes(`"/${name}"`) || tui.includes(`^\\/${name}`);
-for (const c of COMMANDS) assert.ok(handled(c.cmd.slice(1)), `${c.cmd} reaches the engine or a view from the terminal`);
+const { routeCommand } = await import("../src/tui-input.js");
+for (const c of COMMANDS) {
+  const r = routeCommand(c.cmd + (c.arg ? " 1" : ""), "chat");
+  assert.notEqual(r.kind, "unknown", `${c.cmd} reaches the engine or a view from the terminal`);
+}
 
 // 6. The screen: five tabs in the row; the others open by command and Esc goes back.
 {
