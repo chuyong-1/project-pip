@@ -318,7 +318,7 @@ ${replyTo.text.replace(/^Me:/gm, "ME:")}`)
 // see compactInBackground below.
 
 // Owner's choice, 2026-11-12: "Remember more": 12,000 tokens (was 6,000), so more of the conversation and notes fit.
-const BUDGET = Number(process.env.CONTEXT_BUDGET_TOKENS) || 12000;
+export const BUDGET = Number(process.env.CONTEXT_BUDGET_TOKENS) || 12000;
 const SUMMARY_CHARS = Math.floor(BUDGET * 4 * 0.25); // at most ~25% of the budget for learned notes
 const KEEP_RECENT = 6;
 export const estimateTokens = (s) => Math.ceil(String(s).length / 4);

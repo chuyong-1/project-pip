@@ -47,7 +47,7 @@ for (let i = 1; i <= 20; i++) store.rememberExchange(`question-${String(i).padSt
 const ctx = brain.contextFor("hi");
 assert.ok(ctx.includes("question-05") && ctx.includes("question-20"), "16 most recent");
 assert.ok(!ctx.includes("question-04"), "not older ones");
-assert.match(fs.readFileSync(new URL("../src/brain.js", import.meta.url), "utf8"), /CONTEXT_BUDGET_TOKENS\) \|\| 12000;/);
+assert.equal(brain.BUDGET, Number(process.env.CONTEXT_BUDGET_TOKENS) || 12000, "the context budget is 12,000 tokens unless set");
 
 // 3. Learn from mistakes: 👎 offers the fix; /mistakes lists them; /dev mistake N starts a self-fix (straight away
 // since 2026-11-30: it only changes a copy of Pip) whose request carries the mistake as fenced notes; a live fix

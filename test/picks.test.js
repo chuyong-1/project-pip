@@ -96,6 +96,6 @@ try {
 // 8. Only your own answers are kept: picks are saved only from your typed reply (command), never from chat text.
 const src = fs.readFileSync(new URL("../src/picks.js", import.meta.url), "utf8");
 assert.doesNotMatch(src, /messages\.js|wa\.js/);
-assert.match(fs.readFileSync(new URL("../src/backup.js", import.meta.url), "utf8"), /"picks\.json"/, "backed up nightly");
+assert.ok((await import("../src/backup.js")).FILES.includes("picks.json"), "backed up nightly");
 
 console.log("picks tests passed");

@@ -56,10 +56,18 @@ for (const [a, t] of [
 
 // 3. The job itself carries the same list, so a step that turns dangerous halfway stops and asks.
 for (const w of [/delete, move or rename/, /install/, /settings/, /pay, buy/, /sign in/, /push code/, /Shut down/]) assert.match(DANGER_RULES, w);
-const run = fs.readFileSync(new URL("../src/jobs/run.js", import.meta.url), "utf8");
-const proj = fs.readFileSync(new URL("../src/jobs/project.js", import.meta.url), "utf8");
-assert.equal((run.match(/\$\{DANGER_RULES\}/g) || []).length, 2, "planner and builder");
-assert.equal((proj.match(/\$\{DANGER_RULES\}/g) || []).length, 2);
+{
+  const { plannerPrompt, builderPrompt } = await import("../src/jobs/run.js");
+  const { projectPrompt } = await import("../src/jobs/project.js");
+  const job = { id: 1, title: "make a snake game", instruction: "make a snake game", cwd: "C:/x" };
+  const pj = { name: "snake", cwd: "C:/x", mode: "continue", instruction: "add a score" };
+  for (const [what, p] of [
+    ["planner", plannerPrompt(job)],
+    ["builder", builderPrompt(job, "claude-sonnet", "1. do it")],
+    ["project status", projectPrompt(pj, { status: true })],
+    ["project work", projectPrompt(pj, { model: "claude-sonnet" })],
+  ]) assert.ok(p.includes(DANGER_RULES), `the ${what} prompt carries DANGER_RULES`);
+}
 
 // 4. Through laptopAction: safe → runs now (no question); dangerous → the yes question names why.
 const store = await import("../src/store.js");

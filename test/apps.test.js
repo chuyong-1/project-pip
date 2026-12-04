@@ -81,6 +81,6 @@ const g = fs.readFileSync(new URL("../src/gmail.js", import.meta.url), "utf8");
 assert.match(g, /export async function checkApplications\(companies/);
 assert.match(g, /enum: \["interview", "test", "offer", "rejected", "other"\]/);
 assert.match(g, /allowed: \["ToolSearch", \.\.\.t\.readOnly\], disallowed: t\.blocked, schema: APPS_SCHEMA/);
-assert.match(fs.readFileSync(new URL("../src/backup.js", import.meta.url), "utf8"), /"apps\.json"/, "backed up nightly");
+assert.ok((await import("../src/backup.js")).FILES.includes("apps.json"), "backed up nightly");
 
 console.log("application tracker tests passed");

@@ -18,6 +18,37 @@ import { pythonNote } from "../launch.js";
 import { ORIGINALITY, clipText, billFor, whoFor, agentHooks } from "./shared.js";
 
 const BIG_SESSION = 8 * 1024 * 1024;
+// What a project job is told: a read-only status check, or carrying on / starting the project. Exported for
+// test/danger.test.js (every job carries ONLY_OWNER and DANGER_RULES).
+export function projectPrompt(pj, { status = false, canResume = false, model } = {}) {
+  const plain = "Answer for a WhatsApp message on a phone, in plain everyday words with no jargon (explain a technical word in a few words if you need one).";
+  const sealed = "This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.";
+  return status
+    ? `The owner is asking from their phone (WhatsApp) about the project "${pj.name}" in ${pj.cwd}.
+${canResume ? "You're looking at your own earlier work on it (this conversation)." : "Look at its files (and git history if there is one) to work out where it stands."}
+Don't change anything. ${plain}
+${ONLY_OWNER}
+${DANGER_RULES}
+Reply with: what the project is (one line); what's done and working; what's half-done or broken; and the 2–4 best
+next steps, each written as something the owner could say to carry on (e.g. "carry on with ${pj.name}: add a login page").
+${sealed}`
+    : `The owner asked for this from their own WhatsApp chat (or Pip's terminal). ${pj.mode === "new" ? `This is a NEW project in ${pj.cwd} (the folder is empty, with git started).` : `Carry on with the project "${pj.name}" in ${pj.cwd}${canResume ? ", continuing your earlier work on it (this conversation)" : ""}.`}
+Work only inside ${pj.cwd}. Do ALL of the work yourself: nobody can answer questions while you work, so pick what most
+people would want and say what you picked. Check your work (run it, test it, fix errors) before you finish.
+- If you can't finish without the owner (a choice only they can make, a login, a payment), stop and end with one
+  line: QUESTION: <one short question>.
+- When you're done, commit your work to git with a short message saying what changed.
+- The owner may be watching the folder in VS Code: change files in place (no temporary copies elsewhere).
+${isCodex(model) ? pythonNote() : ""}
+${ORIGINALITY}
+${ONLY_OWNER}
+${DANGER_RULES}
+${sealed}
+Finish with a short summary. ${plain} Say what you did, whether it works, and the best next step.
+
+Owner's instruction: ${pj.instruction}`;
+}
+
 export function projectModel(project, named = null) {
   if (project.mode === "new") return chooseModels(project.instruction || "build", { builder: named }).builder;
   const codexProject = project.engine === "codex";
@@ -59,32 +90,7 @@ export async function runProjectJob(job, onUpdate) {
   if (!status) live = liveVscode(pj.cwd);
   // Reopen the session only if this kind of model can (Claude ↔ Claude, Codex ↔ Codex) and it isn't huge.
   const canResume = pj.sessionId && isCodex(model) === (pj.engine === "codex") && !(status && pj.engine === "claude" && pj.size > BIG_SESSION);
-  const plain = "Answer for a WhatsApp message on a phone, in plain everyday words with no jargon (explain a technical word in a few words if you need one).";
-  const sealed = "This job only has the laptop: it has no access to the owner's WhatsApp, Gmail or the assistant's data, and must not try to reach them.";
-  const prompt = status
-    ? `The owner is asking from their phone (WhatsApp) about the project "${pj.name}" in ${pj.cwd}.
-${canResume ? "You're looking at your own earlier work on it (this conversation)." : "Look at its files (and git history if there is one) to work out where it stands."}
-Don't change anything. ${plain}
-${ONLY_OWNER}
-${DANGER_RULES}
-Reply with: what the project is (one line); what's done and working; what's half-done or broken; and the 2–4 best
-next steps, each written as something the owner could say to carry on (e.g. "carry on with ${pj.name}: add a login page").
-${sealed}`
-    : `The owner asked for this from their own WhatsApp chat (or Pip's terminal). ${pj.mode === "new" ? `This is a NEW project in ${pj.cwd} (the folder is empty, with git started).` : `Carry on with the project "${pj.name}" in ${pj.cwd}${canResume ? ", continuing your earlier work on it (this conversation)" : ""}.`}
-Work only inside ${pj.cwd}. Do ALL of the work yourself: nobody can answer questions while you work, so pick what most
-people would want and say what you picked. Check your work (run it, test it, fix errors) before you finish.
-- If you can't finish without the owner (a choice only they can make, a login, a payment), stop and end with one
-  line: QUESTION: <one short question>.
-- When you're done, commit your work to git with a short message saying what changed.
-- The owner may be watching the folder in VS Code: change files in place (no temporary copies elsewhere).
-${isCodex(model) ? pythonNote() : ""}
-${ORIGINALITY}
-${ONLY_OWNER}
-${DANGER_RULES}
-${sealed}
-Finish with a short summary. ${plain} Say what you did, whether it works, and the best next step.
-
-Owner's instruction: ${pj.instruction}`;
+  const prompt = projectPrompt(pj, { status, canResume, model });
   job.state = `${status ? "checking" : "working on"} ${pj.name} with ${modelLabel(model)}`;
   const opts = { prompt, model, readOnly: status, job, onEvent, cwd: pj.cwd, resume: canResume ? pj.sessionId : null, persist: !status && canResume };
   const timeoutMs = (status ? 10 : 30) * 60_000;
