@@ -16,6 +16,7 @@ import { chooseModels, runAgents, orderFor } from "../agents.js";
 import { liveVscode } from "../vscode.js";
 import { pythonNote } from "../launch.js";
 import { ORIGINALITY, clipText, billFor, whoFor, agentHooks } from "./shared.js";
+import { setting } from "../settings.js";
 
 const BIG_SESSION = 8 * 1024 * 1024;
 // What a project job is told: a read-only status check, or carrying on / starting the project. Exported for
@@ -94,7 +95,7 @@ export async function runProjectJob(job, onUpdate) {
   job.state = `${status ? "checking" : "working on"} ${pj.name} with ${modelLabel(model)}`;
   const opts = { prompt, model, readOnly: status, job, onEvent, cwd: pj.cwd, resume: canResume ? pj.sessionId : null, persist: !status && canResume };
   const timeoutMs = (status ? 10 : 30) * 60_000;
-  const b = await runAgents({ ...opts, timeoutMs, budgetUsd: status ? 0.5 : Number(process.env.LAPTOP_BUILD_BUDGET_USD) || 3 }, { order: orderFor(model), ...agentHooks(job, onUpdate) });
+  const b = await runAgents({ ...opts, timeoutMs, budgetUsd: status ? 0.5 : setting("LAPTOP_BUILD_BUDGET_USD") || 3 }, { order: orderFor(model), ...agentHooks(job, onUpdate) });
   job.session = b.session || null; // the kept copy of the session, so an answer carries on in it
   let summary = b.text || "(no summary)";
   const q = summary.match(/^\s*QUESTION:\s*(.+)$/im);

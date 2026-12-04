@@ -12,6 +12,7 @@ import { pythonNote, openForOwner, runForOwner } from "../launch.js";
 import { ORIGINALITY, money, clipText, whoFor, agentHooks } from "./shared.js";
 import { runDevJob } from "./selffix.js";
 import { runProjectJob } from "./project.js";
+import { setting } from "../settings.js";
 
 // ---- The rules a job's prompt is built from (2026-12-03: these were all inside runJob) ----
 
@@ -157,8 +158,8 @@ export async function runJob(job, onUpdate = () => {}) {
   // your screen only work through Codex anyway. Project jobs and self-fixes still switch.
   const order = homeOrder;
   const runModel = (model, opts) => runAgents({ ...opts, model, onEvent }, { order: order(model), ...hooks, onSwitch: (f, t) => ((toldSwitch = true), hooks.onSwitch(f, t)) });
-  const buildBudget = Number(process.env.LAPTOP_BUILD_BUDGET_USD) || (big ? 3 : 0.25);
-  const planBudget = Number(process.env.LAPTOP_PLAN_BUDGET_USD) || 1;
+  const buildBudget = setting("LAPTOP_BUILD_BUDGET_USD") || (big ? 3 : 0.25);
+  const planBudget = setting("LAPTOP_PLAN_BUDGET_USD");
   let cost = 0;
   let plan = null;
 

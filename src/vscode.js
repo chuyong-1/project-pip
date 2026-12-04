@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { HOME } from "./seals.js";
 import { topFolder } from "./projects.js";
+import { setting } from "./settings.js";
 
 // "vscode <folder or file>" as an open target: only inside your home folder, and it must exist.
 const VSCODE = /^(?:vs ?code|code|visual studio code)\s*[:,-]?\s+(.+)$/i;
@@ -55,7 +56,7 @@ export const openVscode = (args) => launchVscode(args);
 // opens there as it's written (VS Code shows edits to open files straight away). At most one jump every 4 seconds
 // and 12 files per job, only files inside that folder. PIP_VSCODE_LIVE=0 turns it off. Your yes to the job covers it.
 export function liveVscode(dir) {
-  if (process.env.PIP_VSCODE_LIVE === "0") return null;
+  if (!setting("PIP_VSCODE_LIVE")) return null;
   const top = topFolder(dir);
   Promise.resolve(launchVscode([top])).then((r) => r && r.ok === false && console.log(`Couldn't open ${top} in VS Code: ${r.why}`));
   const shown = new Set();

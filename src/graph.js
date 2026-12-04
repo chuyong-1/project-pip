@@ -13,6 +13,7 @@
 import * as store from "./store.js";
 import { listProjects } from "./projects.js";
 import { peopleStats } from "./messages.js";
+import { setting } from "./settings.js";
 
 export const KINDS = ["person", "group", "company", "course", "project", "place", "task", "date", "note", "thing", "event"];
 export const ICON = { person: "🧑", group: "👥", company: "🏢", course: "📚", project: "💻", place: "📍", task: "✅", date: "📅", note: "📝", thing: "✨", event: "🎉", you: "🙂" };
@@ -185,7 +186,7 @@ export function buildGraph({ projects = true } = {}) {
   }
   // Projects (names and dates only). Not in the README pictures (tools/screenshots.mjs sets PIP_DEMO=1): those must
   // only ever show made-up data, never your real project names.
-  if (projects && process.env.PIP_DEMO !== "1") {
+  if (projects && !setting("PIP_DEMO")) {
     for (const p of projectsQuick()) {
       const n = node(p.name, "project", "projects");
       edge(n, "last worked on", node(day(store.formatLocal(new Date(p.updated), false)), "date", "projects"), "projects");

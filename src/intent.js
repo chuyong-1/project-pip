@@ -7,6 +7,7 @@
 import { pickLanes, LANES } from "./skills.js";
 import { wantsSendNow, needsYes } from "./danger.js";
 import { chromeMode } from "./chrome-ext.js";
+import { setting } from "./settings.js";
 
 // A laptop job gets your Chrome only when your own message is about something online (owner's request, 2026-11-09).
 export const WANTS_CHROME = /\b(?:chrome|browser|gmail|e-?mails?|inbox|online|on the (?:web|internet)|internet|google (?:docs?|sheets?|drive|calendar|forms?)|drive|calendar|log ?in|sign ?in|my account|linkedin|youtube|instagram|twitter|reddit|amazon|flipkart|swiggy|zomato|google|googl(?:e|ing)|search (?:the )?(?:web|online)|look (?:it |this |that |him |her |them )?up|website (?:called|named)|book(?:ing)?|urls?|(?:go|went) (?:on|to) (?:the )?(?:web|site)|(?:go to|open|visit|check|on|in) (?:the )?(?:claude(?![\s.-]*code)|chatgpt|github|notion|canva|leetcode|outlook|figma|coursera|udemy|netflix|discord|slack|perplexity)(?:\.(?:ai|com))?|claude(?![\s.-]*code)(?:'s|\s+app)?\s+(?:chats?|conversations?|history|threads?|projects?)|(?:chats?|conversations?|history|threads?)\s+(?:on|in|with|from)\s+(?:the\s+)?claude(?![\s.-]*code))\b|\b[a-z0-9-]+\.(?:com|ai|in|org|io|net|dev|app|co|edu|gov|me)\b/i;
@@ -66,7 +67,7 @@ export function autoThink(text, { retry = null } = {}) {
 export const ACTION_LANES = ["laptop", "projects"];
 const DOING = /\b(?:open|close|run|start|stop|make|build|create|fix|add|remove|play|pause|go|check|find|send|show|read|carry|continue|do|redo|try|use|launch|install|delete|move|turn|set|change|write|update|look|search|take|get|give|copy|save|download|upload|edit|rename|test|debug|deploy|push|mute|unmute|lock|restart|shut|sleep|kholo|chalao|banao|dikhao|bhejo|karo)\b/i;
 export function actionMessage(lanes, text) {
-  if (process.env.PIP_ACTION_SONNET === "0") return false;
+  if (!setting("PIP_ACTION_SONNET")) return false;
   const t = String(text || "").trim();
   if (t.split(/\s+/).length <= 3 && !DOING.test(t)) return false;
   return (lanes || []).some((l) => ACTION_LANES.includes(l)) || ((lanes || []).includes("whatsapp") && wantsSendNow(t));

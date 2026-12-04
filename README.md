@@ -408,7 +408,8 @@ All of this stays in `data/` on your PC.
 <details>
 <summary><b>Settings (<code>.env</code>)</b></summary>
 
-Copy `.env.example` to `.env` (all optional).
+Copy `.env.example` to `.env` (all optional). `.env.example` lists every setting with its default; they're all in
+`src/settings.js`, and `/doctor` shows the ones you changed. The ones you're most likely to want:
 
 | Setting | What it does |
 |---|---|

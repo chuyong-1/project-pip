@@ -7,8 +7,9 @@ import fs from "fs";
 import path from "path";
 import * as store from "./store.js";
 import { ctx, status, log, health } from "./ctx.js";
+import { setting } from "./settings.js";
 
-const FAST = Number(process.env.PIP_WATCHDOG_SPEEDUP) || 1; // tests only: run the clock faster
+const FAST = setting("PIP_WATCHDOG_SPEEDUP"); // tests only: run the clock faster
 // Measured on 2026-11-30 from 153 good starts: "ready" came 1–2.4 s after logging in, every time; the 121 starts
 // that weren't ready after 2 minutes never became ready at all. So 45 s is plenty, and a stuck start is retried sooner.
 export const READY_WITHIN_MS = (45_000) / FAST;

@@ -6,6 +6,7 @@
 // Only READS Chrome's folder (manifest files); it never changes Chrome. PIP_CHROME_EXT_CHECK=0 turns the check off.
 import fs from "fs";
 import path from "path";
+import { setting } from "./settings.js";
 
 export const CHROME_PROFILE = "Default"; // Mc Argon, the only profile Chrome jobs may use
 const OPENAI = /\b(chatgpt|codex|openai)\b/i;
@@ -56,7 +57,7 @@ export function profileExtensions({ userData = defaultUserData(), profile = CHRO
 // true: it's there · false: Chrome's Mc Argon folder was read and it isn't · null: can't tell (the job then goes ahead,
 // as before, rather than being blocked by a guess).
 export function chromeExtensionReady(opts = {}) {
-  if (process.env.PIP_CHROME_EXT_CHECK === "0") return null;
+  if (!setting("PIP_CHROME_EXT_CHECK")) return null;
   const list = profileExtensions(opts);
   if (!list) return null;
   return list.some((e) => OPENAI.test(e.name));

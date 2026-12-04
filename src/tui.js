@@ -21,6 +21,7 @@ import { safeDev } from "./views/devtab.js";
 import * as layout from "./views/layout.js";
 import { routeCommand, editKey, nextTab, scrollTo } from "./tui-input.js";
 import { useCoreEvents } from "./tui-events.js";
+import { setting } from "./settings.js";
 export * from "./views/text.js";
 export * from "./views/render.js";
 export * from "./views/chat.js";
@@ -34,7 +35,7 @@ export * from "./views/search.js";
 
 const h = React.createElement;
 const { VIEWS, PICKABLE } = layout;
-const CONFIRM_MS = Number(process.env.PIP_CONFIRM_MINUTES || 15) * 60_000; // an unanswered y/n gives up after this
+const CONFIRM_MS = setting("PIP_CONFIRM_MINUTES") * 60_000; // an unanswered y/n gives up after this
 const PET_LINES = ["purrrr ♥", "mrow~ ♥", "hehe that tickles!", "best human!", "*happy kneading*"];
 const SCENE_LINE = { off: "Plain background it is.", auto: "Following your clock again 🕰️", morning: "Good morning! ☀️", day: "What a nice day ☁️", evening: "Ooh, a sunset 🌇", night: "Look at the stars ✨" };
 
@@ -401,9 +402,9 @@ export function runTui() {
   // Full screen, like vim or htop: Pip draws on the terminal's alternate screen, which has no scrollback, so old frames
   // no longer pile up above it (owner, 2026-11-10: "why can i scroll infinitely"). The normal screen comes back when
   // Pip closes. PgUp/PgDn scroll the chat inside Pip. PIP_ALT_SCREEN=0 turns this off.
-  if (process.stdout.isTTY && process.env.PIP_ALT_SCREEN !== "0") {
+  if (process.stdout.isTTY && setting("PIP_ALT_SCREEN")) {
     // Mouse wheel events (SGR mode) instead of ↑/↓ keys, so the wheel scrolls the chat. PIP_MOUSE=0 turns this off.
-    const mouse = process.env.PIP_MOUSE !== "0";
+    const mouse = setting("PIP_MOUSE");
     process.stdout.write(`\x1b[?1049h\x1b[2J\x1b[H${mouse ? "\x1b[?1000h\x1b[?1006h" : ""}`);
     process.on("exit", () => {
       try {

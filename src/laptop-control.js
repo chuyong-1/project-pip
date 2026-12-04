@@ -26,6 +26,7 @@ import { wantsScreen, screenApps, WANTS_CHROME } from "./brain.js";
 import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 import { killPid } from "./kill.js";
+import { setting } from "./settings.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -92,7 +93,7 @@ setInterval(closeOldQuestions, 3_600_000).unref();
 let jobSeq = Math.max(0, ...store.recentJobs().map((j) => Number(j.id) || 0)); // job numbers keep counting after a restart
 // How many jobs can work at once (each is its own Codex / Claude Code process). Opening apps and websites, screenshots
 // and everything else keep working while jobs run. LAPTOP_MAX_JOBS in .env changes it (1 to 6).
-export const MAX_JOBS = Math.max(1, Math.min(6, Number(process.env.LAPTOP_MAX_JOBS) || 3));
+export const MAX_JOBS = Math.max(1, Math.min(6, setting("LAPTOP_MAX_JOBS")));
 // Tests stand in for the engines (nothing is started on the laptop); everything else about a job is the real code.
 let runJobImpl = (job, onUpdate) => laptop.runJob(job, onUpdate);
 export const __setRunJob = (fn) => (runJobImpl = fn || ((job, onUpdate) => laptop.runJob(job, onUpdate)));
@@ -117,7 +118,7 @@ export function jobsChanged() {
 
 // Progress updates: the screen follows live (at most once a second); your chat gets one now and then: the first after
 // a minute, then at most every LAPTOP_PROGRESS_MIN minutes (default 2), and only when the job has moved on.
-const PROGRESS_EVERY_MS = (Number(process.env.LAPTOP_PROGRESS_MIN) || 2) * 60_000;
+const PROGRESS_EVERY_MS = setting("LAPTOP_PROGRESS_MIN") * 60_000;
 function watchProgress(job) {
   let screenAt = 0;
   let chatAt = Date.now() - PROGRESS_EVERY_MS + 60_000;
@@ -638,7 +639,7 @@ async function studyFor(asked) {
 // Tests never start a real laptop action on the straight-away path (2026-11-30: without the old yes, a test's
 // "open vscode" really ran Start-Process). A test's data folder is under the system temp folder; PIP_REAL_ACTIONS=1
 // lets a live test run them for real, and __setAutoRun lets a test watch what would run.
-const inTest = () => process.env.PIP_REAL_ACTIONS !== "1" && Boolean(process.env.ASSISTANT_DATA_DIR) && path.resolve(process.env.ASSISTANT_DATA_DIR).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase());
+const inTest = () => !setting("PIP_REAL_ACTIONS") && Boolean(process.env.ASSISTANT_DATA_DIR) && path.resolve(process.env.ASSISTANT_DATA_DIR).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase());
 let autoRun = null;
 export const __setAutoRun = (fn) => (autoRun = fn === "real" ? runLaptop : fn || null);
 

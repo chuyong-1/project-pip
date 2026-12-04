@@ -11,15 +11,16 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { findPython } from "./laptop.js";
+import { setting } from "./settings.js";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "transcribe.py");
 
-const MODEL = () => process.env.PIP_VOICE_MODEL || "base";
+const MODEL = () => setting("PIP_VOICE_MODEL");
 
 let transcriber = null; // tests inject one; real runs use python tools/transcribe.py
 export const __setTranscriber = (fn) => (transcriber = fn);
 
-export const voiceOn = () => process.env.PIP_VOICE !== "0" && Boolean(transcriber || findPython());
+export const voiceOn = () => setting("PIP_VOICE") && Boolean(transcriber || findPython());
 
 // The text in an audio file, or "" when no words could be made out. Throws when speech-to-text isn't set up.
 export function transcribe(file, { timeoutMs = 180_000 } = {}) {

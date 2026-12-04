@@ -13,6 +13,7 @@ import { ENGINE_LABEL, modelLabel } from "../engines/models.js";
 import { claudeOutOfUsage } from "../engines/limits.js";
 import { runAgents, orderFor } from "../agents.js";
 import { money, clipText, agentHooks } from "./shared.js";
+import { setting } from "../settings.js";
 
 export function devPrompt({ request, dir, branch, notes, log, answer = null, earlier = null }) {
   const again = answer
@@ -68,7 +69,7 @@ Owner's request: ${request}`;
 //   at most DEV_ROUNDS rounds → once the checks pass, a DIFFERENT agent reviews the change (Gemini when Claude built
 //   it, else Claude or Codex) → a real problem it finds gets one more round, checked again.
 // It stops when the checks and the review pass, or at the round limit; it only goes live when both passed.
-export const DEV_ROUNDS = Math.max(1, Number(process.env.PIP_DEV_ROUNDS) || 3);
+export const DEV_ROUNDS = Math.max(1, setting("PIP_DEV_ROUNDS"));
 
 export function retryPrompt(output) {
   return `The checks Pip ran on your change FAILED. Fix the cause (fix a test only if the test itself is wrong), then run
@@ -137,7 +138,7 @@ export function mergeReviews(reviews) {
 // The other agents read the change (read-only), all at once, and say whether it's right. null when none is available.
 async function reviewFix({ d, dir, builder, job, onEvent }) {
   const others = ["gemini", "claude", "codex"].filter((e) => e !== builder);
-  const engines = process.env.PIP_DEV_PARALLEL === "0" ? others.slice(0, 1) : others;
+  const engines = !setting("PIP_DEV_PARALLEL") ? others.slice(0, 1) : others;
   const diff = await dev.diffText(dir);
   const prompt = reviewPrompt({ request: d.request, dir, diff });
   const one = async (first) => {
@@ -198,7 +199,7 @@ export async function runDevJob(job, onUpdate) {
   const build = async (followUp = null) => {
     const prompt = followUp && engine === "claude" && session ? followUp : followUp ? `${first}\n\n${followUp}` : first;
     const b = await runAgents(
-      { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000, budgetUsd: Number(process.env.PIP_DEV_BUDGET_USD) || 5, settings: DEV_SETTINGS, persist: true, resume: session },
+      { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000, budgetUsd: setting("PIP_DEV_BUDGET_USD"), settings: DEV_SETTINGS, persist: true, resume: session },
       { order: engine ? [engine, ...order.filter((e) => e !== engine)] : order, ...hooks },
     );
     if (b.engine !== engine) session = null;
@@ -251,7 +252,7 @@ export async function runDevJob(job, onUpdate) {
   }
   // 2. Checks pass: a second opinion from a different agent; a real problem gets one more round.
   let review = null;
-  if (checks.ok && process.env.PIP_DEV_REVIEW !== "0") {
+  if (checks.ok && setting("PIP_DEV_REVIEW")) {
     job.state = "having it reviewed";
     review = await reviewFix({ d, dir, builder: engine, job, onEvent });
     cost += review?.cost || 0;

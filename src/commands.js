@@ -42,6 +42,7 @@ import { choose, picksCommand } from "./picks.js";
 import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js";
 import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.js";
 import { forDisplay, forAi } from "./private.js";
+import { changedSettings } from "./settings.js";
 
 // Kept here too, for the code and tests that import them from this file.
 export { privateBlock, forDisplay, forAi } from "./private.js";
@@ -641,5 +642,6 @@ export function doctor() {
     `Gmail: only when you ask · ${status.mail || "not checked yet"}`,
     `Laptop jobs running: ${status.jobsRunning || 0}`,
     `Mistakes kept to learn from: ${(() => { const f = listFeedback(); const auto = f.filter((e) => e.auto).length; return `${f.length}${auto ? ` (${auto} I noticed myself)` : ""}`; })()}`,
+    `Settings changed from the defaults: ${changedSettings().map((c) => `${c.name}=${c.value}`).join(", ") || "none"}`,
   ].join("\n");
 }

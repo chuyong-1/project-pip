@@ -15,6 +15,7 @@ import path from "path";
 import { record } from "../usage.js";
 import { HOME, agySettingsProblem, geminiAllowed, geminiArgs } from "../seals.js";
 import { outOfUsage } from "./limits.js";
+import { setting } from "../settings.js";
 
 export function findGemini() {
   if (process.env.AGY_EXE && fs.existsSync(process.env.AGY_EXE)) return process.env.AGY_EXE;
@@ -34,7 +35,7 @@ function readAgySettings() {
 let geminiSignInFailedAt = 0;
 export const __setGeminiSignIn = (at) => (geminiSignInFailedAt = at); // tests
 export const geminiSignedIn = () => Date.now() - geminiSignInFailedAt > 30 * 60_000;
-export const geminiReady = () => process.env.PIP_GEMINI !== "0" && Boolean(findGemini()) && geminiSignedIn() && !agySettingsProblem(readAgySettings());
+export const geminiReady = () => setting("PIP_GEMINI") && Boolean(findGemini()) && geminiSignedIn() && !agySettingsProblem(readAgySettings());
 // From `agy models` ("gemini-4-argon-high   Gemini 4 Argon (High)"): the best Gemini model there. Newest version
 // first, then Carbon > Argon > Pro, then high effort (xhigh is slower, then medium). Never Flash, Lite, Nano, Gemma,
 // or another company's model. A main-line name Pip hasn't seen yet (Google renames them: "gemini-4-hydrogen-high" on
@@ -51,7 +52,7 @@ export function bestGeminiModel(listing) {
 }
 let geminiModelCache = null;
 export async function geminiModel() {
-  if (process.env.PIP_GEMINI_MODEL) return process.env.PIP_GEMINI_MODEL;
+  if (setting("PIP_GEMINI_MODEL")) return setting("PIP_GEMINI_MODEL");
   if (geminiModelCache && Date.now() - geminiModelCache.at < (geminiModelCache.id ? 6 * 3_600_000 : 5 * 60_000)) return geminiModelCache.id;
   const exe = findGemini();
   const listing = await new Promise((resolve) => {

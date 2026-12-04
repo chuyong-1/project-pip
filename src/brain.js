@@ -318,7 +318,7 @@ ${replyTo.text.replace(/^Me:/gm, "ME:")}`)
 // see compactInBackground below.
 
 // Owner's choice, 2026-11-12: "Remember more": 12,000 tokens (was 6,000), so more of the conversation and notes fit.
-export const BUDGET = Number(process.env.CONTEXT_BUDGET_TOKENS) || 12000;
+export const BUDGET = setting("CONTEXT_BUDGET_TOKENS");
 const SUMMARY_CHARS = Math.floor(BUDGET * 4 * 0.25); // at most ~25% of the budget for learned notes
 const KEEP_RECENT = 6;
 export const estimateTokens = (s) => Math.ceil(String(s).length / 4);
@@ -432,6 +432,7 @@ export function limitForwarded(plan) {
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
 // The intent lists (Chrome, screen, think harder, Sonnet for actions) live in src/intent.js since 2026-12-03.
 import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor } from "./intent.js";
+import { setting } from "./settings.js";
 export { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage };
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
@@ -615,7 +616,7 @@ export async function checkReplyDraft(ask, { replyTo, situation, request, text }
 
 // Which area sets you use most (your last 40 messages that went to Claude): those two stay warm, plus core.
 // Each waiting Claude takes ~250 MB of memory: PIP_WARM_SETS=1 keeps just one besides core, 0 none.
-const WARM_SETS = Math.max(0, Math.min(2, Number(process.env.PIP_WARM_SETS ?? 2)));
+const WARM_SETS = Math.max(0, Math.min(2, setting("PIP_WARM_SETS")));
 export function favouriteLaneSets(history = store.loadState().laneUse || [], n = WARM_SETS) {
   const count = new Map();
   history.forEach((key, i) => count.set(key, (count.get(key) || 0) + 1 + i / 1000)); // ties: the more recent wins
@@ -635,7 +636,7 @@ export function warmUp() {
   const last = (store.loadState().lastLanes || []).filter((l) => LANES.includes(l));
   if (!sets.length && last.length && WARM_SETS) sets.push(last); // nothing learned yet: the areas you used last
   // A set with the laptop or projects skill is answered by Sonnet (Sonnet for actions), so its waiting Claude is Sonnet.
-  const acting = (l) => process.env.PIP_ACTION_SONNET !== "0" && l.some((x) => ACTION_LANES.includes(x));
+  const acting = (l) => setting("PIP_ACTION_SONNET") && l.some((x) => ACTION_LANES.includes(x));
   keepWarm([[], ...sets].map((l) => ({ system: systemFor(l), schema: schemaFor(l), ...(acting(l) ? { model: SMART_MODEL } : {}) })));
 }
 

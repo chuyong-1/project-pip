@@ -14,13 +14,14 @@ import { outOfUsage, limitedUntil, outUntil, resetTime } from "./engines/limits.
 import { claudeRun } from "./engines/claude.js";
 import { findCodex, codexRun } from "./engines/codex.js";
 import { geminiRun, geminiReady } from "./engines/gemini.js";
+import { setting } from "./settings.js";
 
 // Which models a job uses (owner's choices, 2026-11-09):
 // - "Codex for all laptop jobs": every job runs on Codex Sol unless the owner names a model in their own message
 //   ("use astra", "use terra", "use sonnet", "use opus to plan and sonnet to build").
 // - With Claude: a job that makes something new with code (an app, game, website, script…) is planned first.
 // - If Codex isn't installed, jobs fall back to Claude Sonnet.
-const DEFAULT_MODEL = MODELS.includes(process.env.LAPTOP_DEFAULT_MODEL) ? process.env.LAPTOP_DEFAULT_MODEL : "sol";
+const DEFAULT_MODEL = MODELS.includes(setting("LAPTOP_DEFAULT_MODEL")) ? setting("LAPTOP_DEFAULT_MODEL") : "sol";
 const MAKES_SOMETHING = /\b(?:build|develop|code|coding|program|app|apps|game|games|website|site|web ?page|script|scripts|bot|tool|project|python|javascript|html|css|react|api|debug|bug|refactor|extension)\b/i;
 export function chooseModels(task, { planner = null, builder = null } = {}) {
   planner = MODELS.includes(planner) ? planner : null;

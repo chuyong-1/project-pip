@@ -4,11 +4,12 @@
 import fs from "fs";
 import path from "path";
 import { DATA_DIR, loadState, saveState } from "./store.js";
+import { setting } from "./settings.js";
 
 const FILE = path.join(DATA_DIR, "usage.jsonl");
 // What Pip may spend (at API list prices) per 5-hour session and per week before it counts as "100%". Rough guesses.
-const BUDGET_5H = Number(process.env.PLAN_5H_BUDGET_USD) || 4;
-const BUDGET_WEEK = Number(process.env.PLAN_WEEK_BUDGET_USD) || 40;
+const BUDGET_5H = setting("PLAN_5H_BUDGET_USD");
+const BUDGET_WEEK = setting("PLAN_WEEK_BUDGET_USD");
 const ALERT_AT = 0.5;
 const H5 = 5 * 3600 * 1000;
 const WEEK = 7 * 24 * 3600 * 1000;

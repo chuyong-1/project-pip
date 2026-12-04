@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import * as store from "./store.js";
 import * as index from "./messages.js";
 import { enforceRules } from "./whatsapp-guard.js";
+import { setting } from "./settings.js";
 
 // HARD RULE: switch off every WhatsApp write method before anything else runs (see CLAUDE.md / whatsapp-guard.js).
 // Every engine module imports ctx.js first, so the guard is always on.
@@ -14,10 +15,10 @@ export const ctx = { wa: null, myId: null, selfChatId: null, mailBusy: false };
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const FILES_DIR = path.join(store.DATA_DIR, "files");
 export const BOT_MARK = "🤖";
-export const DIGEST_TIME = (process.env.DIGEST_TIME ?? "08:00").trim();
-export const TOMORROW_TIME = (process.env.TOMORROW_TIME ?? "21:00").trim(); // the 9 pm "tomorrow" list (empty = off)
-export const BACKFILL = Number(process.env.BACKFILL_PER_CHAT ?? 100);
-export const BACKFILL_CHATS = Number(process.env.BACKFILL_CHATS ?? 300);
+export const DIGEST_TIME = setting("DIGEST_TIME");
+export const TOMORROW_TIME = setting("TOMORROW_TIME"); // the 9 pm "tomorrow" list (empty = off)
+export const BACKFILL = setting("BACKFILL_PER_CHAT");
+export const BACKFILL_CHATS = setting("BACKFILL_CHATS");
 
 export const core = new EventEmitter();
 export const useApi = Boolean(process.env.ANTHROPIC_API_KEY);
@@ -56,7 +57,7 @@ export const FRESH_CHAT = /^(?:\/new|(?:please\s+)?clear(?:\s+(?:the|my|this))?\
 // One job at a time, in order. A job that hangs (a WhatsApp call that never returns: they have no time limit) used to
 // hold up every later message for good, while the heartbeat kept saying Pip was fine (review 2026-11-13). After
 // QUEUE_STUCK_MS the line moves on without it; it can still finish later.
-export const QUEUE_STUCK_MS = Number(process.env.PIP_QUEUE_STUCK_MS) || 10 * 60_000;
+export const QUEUE_STUCK_MS = setting("PIP_QUEUE_STUCK_MS");
 let queue = Promise.resolve();
 export function enqueue(job, { stuckMs = QUEUE_STUCK_MS } = {}) {
   const run = queue.then(job);

@@ -5,7 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-process.env.PIP_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pip-tui-input-"));
+process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pip-tui-input-"));
 const { routeCommand, editKey, nextTab, scrollTo } = await import("../src/tui-input.js");
 const layout = await import("../src/views/layout.js");
 

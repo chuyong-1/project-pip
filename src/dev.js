@@ -14,14 +14,14 @@
 // This file only does git and bookkeeping; the job itself runs in src/jobs/selffix.js (runDevJob).
 import { spawn } from "child_process";
 import fs from "fs";
-import os from "os";
 import path from "path";
 import { killTree } from "./kill.js";
 import { DATA_DIR, readJson, writeJson } from "./store/json.js";
 import { FAILED_STARTS } from "../tools/ship-check.mjs";
+import { setting } from "./settings.js";
 
-export const OWN_FOLDER = process.env.PIP_OWN_FOLDER || path.join(os.homedir(), "Desktop", "my personal"); // tests use a throwaway repo
-export const DEV_ROOT = process.env.PIP_DEV_ROOT || path.join(os.homedir(), ".pip-dev");
+export const OWN_FOLDER = setting("PIP_OWN_FOLDER"); // tests use a throwaway repo
+export const DEV_ROOT = setting("PIP_DEV_ROOT");
 export const NOTES = path.join("docs", "SELF-FIX.md");
 export const SHIP_FILE = "dev-ship.json"; // in data/, read by tools/ship-check.mjs
 const DEV_FILE = "dev.json";
@@ -220,7 +220,7 @@ const SAFETY_FILES = new RegExp(
       "web\\.js", "see\\.js", "private\\.js", "recall\\.js", "bots\\.js", "job-line\\.js", "tripwire\\.js", "danger\\.js", "intent\\.js", "skills\\.js", "kill\\.js", "store/drafts\\.js", "store/questions\\.js"].join("|") +
     "))$",
 );
-export const autoShipOn = () => process.env.PIP_DEV_AUTOSHIP !== "0";
+export const autoShipOn = () => setting("PIP_DEV_AUTOSHIP");
 export const safetyFiles = (files = []) => files.map((f) => String(f).replace(/\\/g, "/")).filter((f) => SAFETY_FILES.test(f));
 
 // A changed line in a job file (JOB_FILES below) that starts an engine, passes its flags or applies a seal (or one of the job's

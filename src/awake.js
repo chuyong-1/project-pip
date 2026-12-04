@@ -5,6 +5,7 @@
 // Windows' own power settings. Nothing here changes a setting. PIP_KEEP_AWAKE=0 turns it off.
 import { spawn } from "child_process";
 import { killTree } from "./kill.js";
+import { setting } from "./settings.js";
 
 let child = null;
 let spawner = spawn; // tests
@@ -19,7 +20,7 @@ while (Get-Process -Id ${Number(parentPid)} -ErrorAction SilentlyContinue) {
 }`;
 
 export function keepAwake(on) {
-  if (process.platform !== "win32" || process.env.PIP_KEEP_AWAKE === "0") return false;
+  if (process.platform !== "win32" || !setting("PIP_KEEP_AWAKE")) return false;
   if (on && !child) {
     try {
       child = spawner("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", holdScript(process.pid)], { windowsHide: true, stdio: "ignore" });

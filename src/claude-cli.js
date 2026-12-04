@@ -6,11 +6,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { record } from "./usage.js";
+import { setting } from "./settings.js";
 
 const MODEL = "haiku";
 // How hard Haiku thinks before it answers (its thinking is most of an answer's output, so most of the wait).
 // PIP_EFFORT=low|medium|high; anything else is medium. Measured with the evals before changing the default.
-const EFFORT = ["low", "medium", "high"].includes(process.env.PIP_EFFORT) ? process.env.PIP_EFFORT : "medium";
+const EFFORT = setting("PIP_EFFORT");
 
 export function findClaude() {
   const candidates = [
@@ -33,7 +34,7 @@ export function findClaude() {
 function cliEnv() {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; // make sure the CLI uses your subscription login
-  const cache = process.env.PIP_PROMPT_CACHE;
+  const cache = setting("PIP_PROMPT_CACHE");
   if (cache === "0") env.DISABLE_PROMPT_CACHING = "1";
   else if (cache !== "1") env.CLAUDE_CODE_PROMPT_CACHE_TTL = "5m";
   return env;
@@ -101,7 +102,7 @@ function runCli(system, prompt, extraArgs, model = MODEL) {
 
 // One automatic retry for hiccups (timeouts, crashes, a garbled or missing answer). Never for sign-in or usage-limit
 // problems: retrying those can't help and would only burn your plan.
-const TIMEOUT_MS = Number(process.env.CLAUDE_TIMEOUT_MS) || 90_000;
+const TIMEOUT_MS = setting("CLAUDE_TIMEOUT_MS");
 const NO_RETRY = /not logged in|log ?in|auth|limit|rate|quota|credit|billing/i;
 export async function withRetry(fn, { tries = 2, waitMs = 1500, label = "Claude" } = {}) {
   for (let attempt = 1; ; attempt++) {
