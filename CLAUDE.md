@@ -140,6 +140,15 @@ section for the area you change there before changing it. Section numbers match.
   answers are data, kept out of later prompts. `/team <job>`: 2–3 ordinary sealed jobs, never Chrome or screen.
   `src/bots.js` is a safety file.
 
+## 2i. The Matrix (Pip's practice world)
+
+- Pip practises in a fake WhatsApp with made-up people (`docs/MATRIX.md`, binding): a fake client, a temporary data
+  folder (`enterMatrix` in `src/core.js` refuses anything else), no laptop actions, Gmail, Chrome, screen or web. The
+  real guard and rules are what's tested. The simulation runs in its own process; only its findings come back, as data.
+- Findings become mistakes (`/mistakes`) and eval candidates. At most `PIP_MATRIX_FIXES` (2) new ones a night start a
+  self-fix by themselves (owner's request, 2026-12-07: "make sure pip improves itself with that"); those follow 2e in
+  full. The judge and the fake world (`src/matrix/judge.js`, `src/matrix/world.js`) are safety files.
+
 ## 2g. Working while the owner is away
 
 - Learned answers to job questions are reused only for alike questions in the same place, never for money, logins,

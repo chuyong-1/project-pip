@@ -3,6 +3,7 @@ import "dotenv/config";
 // HARD RULES (see CLAUDE.md): reads your chats into a private search index on this PC; writes freely only to your own
 // "Message yourself" chat; messages to anyone else are drafts sent only after you approve; cheapest Claude model only.
 import fs from "fs";
+import os from "os";
 import path from "path";
 import pkg from "whatsapp-web.js";
 import qrcode from "qrcode-terminal";
@@ -643,6 +644,24 @@ function launchWhenReachable() {
 
 // Does web.whatsapp.com answer at all? Plain HTTPS from Node (no browser, no QUIC), 10 s at most. Any answer counts.
 const OFFLINE_CHECK_MS = 15_000;
+// The Matrix (docs/MATRIX.md): Pip's practice world. Connects Pip to a fake WhatsApp client and hands back the real
+// message handler and reminder check, so simulated days go through the same code and rules as real ones. Only on a
+// data folder inside the system temp folder: it can never run on the owner's real data or WhatsApp.
+export function enterMatrix(client) {
+  const tmp = path.resolve(os.tmpdir()).toLowerCase();
+  if (!path.resolve(store.DATA_DIR).toLowerCase().startsWith(tmp)) throw new Error("The Matrix only runs on a temporary data folder");
+  ctx.wa = client;
+  ctx.myId = normId(client.info.wid._serialized);
+  myIds.clear();
+  myIds.add(ctx.myId);
+  ctx.selfChatId = ctx.myId;
+  registerSelfChat(ctx.myId);
+  index.hideChats([ctx.myId]);
+  status.whatsapp = "ready";
+  status.name = client.info.pushname || ctx.myId;
+  return { onMessage, tick };
+}
+
 export async function whatsappReachable({ timeoutMs = 10_000, fetchFn = globalThis.fetch } = {}) {
   try {
     const r = await fetchFn("https://web.whatsapp.com/", { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
