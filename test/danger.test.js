@@ -90,6 +90,10 @@ lc.__setAutoRun(null);
 // In tests, nothing real runs even without the stub.
 assert.match(await lc.laptopAction("open", "spotify"), /\(test\) would run open: spotify/);
 assert.match(await lc.laptopAction("lock", null), /\(test\) would run lock/, "a test never locks the PC");
+// Every other path ends in runLaptop too (/lock, /screenshot, an answered yes): same rule there.
+for (const action of ["lock", "screenshot", "shutdown", "send_file", "cancel_shutdown"]) {
+  assert.match(await lc.runLaptop(action, "x"), /\(test\) would run/, `runLaptop(${action}) does nothing real in a test`);
+}
 
 // 5. Sending: your own words ask to send → it goes out now; "draft"/"show me first"/"what should I say" keep a draft.
 for (const t of ["tell Sam I'll be 10 min late", "message mom happy birthday", "reply to Ling: ok see you", "wish Arjun happy birthday", "let Priya know I'm on my way", "send it", "ask him if he's free tonight", "tell Sam I'll be there at 6pm"]) assert.ok(wantsSendNow(t), t);

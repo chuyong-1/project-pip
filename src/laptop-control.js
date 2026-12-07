@@ -540,7 +540,13 @@ export async function sendLaptopFileToMe(file, caption, asDocument = true) {
 }
 
 
+// In tests and the Matrix nothing on this PC really happens, whichever path asked (/lock, /screenshot, a yes, a safe
+// action): only lookups run, the rest goes to __setAutoRun or is just described. A test once locked the real screen.
+const TEST_LOOKUPS = new Set(["find_file", "search_text", "status"]);
 export async function runLaptop(action, target, opts = {}) {
+  if (inTest() && autoRun !== runLaptop && !TEST_LOOKUPS.has(action)) {
+    return autoRun ? autoRun(action, target, opts) : `🧪 (test) would run ${action}: ${target}`;
+  }
   try {
     switch (action) {
       case "search_text": {
@@ -654,10 +660,7 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
   const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) };
-  // Safe actions skip the yes, but in tests (and the Matrix) the ones that touch the PC still go through autoRun:
-  // `lock` used to lock the real screen from a test.
-  const touchesPc = action === "lock" && (autoRun || inTest());
-  if (SAFE_LAPTOP.has(action) && !touchesPc) return runLaptop(action, target, opts);
+  if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
   // Don't start (or ask about) a Chrome job that can't work (startJob checks again, for continuations and the line).
   if (action === "task" && chrome && !project && !d && laptop.isCodex(laptop.chooseModels(target, { planner, builder }).builder)) {
     const blocked = chromeBlock();
