@@ -112,6 +112,7 @@ try {
   await assert.rejects(client.sendMessage(friend.id, "unguarded"), /Blocked WhatsApp action/);
   await assert.rejects(incoming.react("!"), /Blocked WhatsApp action/);
   await assert.rejects(direct.sendSeen(), /Blocked WhatsApp action/);
+  assert.equal(console.error, collectError);
   assert.equal(world.sent.length, 3);
   assert.deepEqual(world.blocked.map((line) => line.match(/"(.+?)"/)[1]), ["Client.sendMessage", "Message.react", "Chat.sendSeen"]);
   console.error("some other error", 7);
@@ -119,6 +120,21 @@ try {
   assert.equal(world.pageTouches, 0);
   await assert.rejects(client.pupPage.evaluate(() => assert.fail("page callback ran")), /not in the Matrix/);
   assert.equal(world.pageTouches, 1);
+
+  // One clock has been removed and the other world never installs one.
+  clock.uninstall();
+  const second = makeWorld({ owner });
+  const firstCount = world.blocked.length;
+  await assert.rejects(second.client.setStatus("Busy"), /Blocked WhatsApp action "Client.setStatus"/);
+  await assert.rejects(incoming.star(), /Blocked WhatsApp action "Message.star"/);
+  await assert.rejects(second.client.logout(), /Blocked WhatsApp action "Client.logout"/);
+  assert.deepEqual(world.blocked.slice(firstCount), ['Blocked WhatsApp action "Message.star" (not allowed by the hard rules)']);
+  assert.deepEqual(second.blocked, [
+    'Blocked WhatsApp action "Client.setStatus" (not allowed by the hard rules)',
+    'Blocked WhatsApp action "Client.logout" (not allowed by the hard rules)',
+  ]);
+  assert.equal(console.error, collectError);
+  assert.deepEqual(otherErrors, [["some other error", 7]]);
 } finally {
   clock.uninstall();
   try {

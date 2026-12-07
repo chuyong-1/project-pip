@@ -31,43 +31,53 @@ export function installSendRecorder() {
   installed = true;
 }
 
+// The guard logs synchronously before returning its rejected Promise. Capture that
+// line for the object's own world and restore the console before control returns.
+function callBlocked(blocked, method, receiver, args) {
+  const previous = console.error;
+  console.error = (...line) => {
+    if (typeof line[0] === "string" && line[0].startsWith("Blocked WhatsApp action ")) blocked.push(line[0]);
+    else previous.apply(console, line);
+  };
+  try {
+    return method.apply(receiver, args);
+  } finally {
+    console.error = previous;
+  }
+}
+
 // Let attempted writes hit the real guard, even on objects made before enforceRules().
 // Never expose a library method that can reach WhatsApp or start a browser.
-function guarded(fake, prototype) {
+function guarded(fake, prototype, blocked) {
   return new Proxy(fake, {
     get(target, key, receiver) {
       if (key in target) return Reflect.get(target, key, receiver);
       const method = prototype[key];
-      if (method === recordSend || method?.name === "blocked") return method;
+      if (method === recordSend) return method;
+      if (method?.name === "blocked") return (...args) => callBlocked(blocked, method, receiver, args);
     },
   });
 }
 
-function makeClock(start, blocked) {
+function makeClock(start) {
   let time = new Date(start).getTime();
   const now = () => time;
-  let originalDate, originalError;
+  let originalDate;
   return {
     now,
     advance(ms) { time += ms; },
     install() {
       if (originalDate) return;
       originalDate = globalThis.Date;
-      originalError = console.error;
       globalThis.Date = new Proxy(originalDate, {
         apply: () => new originalDate(time).toString(),
         construct: (target, args, ctor) => Reflect.construct(target, args.length ? args : [time], ctor),
         get: (target, key) => key === "now" ? now : Reflect.get(target, key),
       });
-      console.error = (...args) => {
-        if (typeof args[0] === "string" && args[0].startsWith("Blocked WhatsApp action ")) blocked.push(args[0]);
-        else originalError.apply(console, args);
-      };
     },
     uninstall() {
       if (!originalDate) return;
       globalThis.Date = originalDate;
-      console.error = originalError;
       originalDate = undefined;
     },
   };
@@ -75,7 +85,7 @@ function makeClock(start, blocked) {
 
 export function makeWorld({ owner, contacts = [], groups = [], now = Date.now() }) {
   const blocked = [];
-  const clock = makeClock(now, blocked);
+  const clock = makeClock(now);
   const chats = new Map();
   const people = new Map();
   const histories = new Map();
@@ -90,11 +100,11 @@ export function makeWorld({ owner, contacts = [], groups = [], now = Date.now() 
         const matching = fromMe === undefined ? history : history.filter((msg) => msg.fromMe === fromMe);
         return limit > 0 ? matching.slice(-limit) : [];
       },
-    }, participants ? pkg.GroupChat.prototype : pkg.PrivateChat.prototype);
+    }, participants ? pkg.GroupChat.prototype : pkg.PrivateChat.prototype, blocked);
     chats.set(id, chat);
   }
   for (const { id, name } of [owner, ...contacts]) {
-    people.set(id, guarded({ id: { _serialized: id }, name, pushname: name }, pkg.Contact.prototype));
+    people.set(id, guarded({ id: { _serialized: id }, name, pushname: name }, pkg.Contact.prototype, blocked));
     addChat(id, name);
   }
   for (const { id, name, members } of groups) {
@@ -109,7 +119,7 @@ export function makeWorld({ owner, contacts = [], groups = [], now = Date.now() 
     async getChats() { return [...chats.values()]; },
     async getContactById(id) { return people.get(id); },
     pupPage: { async evaluate() { pageTouches++; throw new Error("not in the Matrix"); } },
-  }), pkg.Client.prototype);
+  }), pkg.Client.prototype, blocked);
 
   function makeMessage({ chat, from, body = "", fromMe = (from ?? chat) === owner.id, forwarded = false, type = "chat", author, caption, quoted }, id) {
     const group = chats.get(chat)?.isGroup;
@@ -122,7 +132,7 @@ export function makeWorld({ owner, contacts = [], groups = [], now = Date.now() 
       author: participant, _data: { notifyName: nameOf(participant || sender), caption },
       hasQuotedMsg: Boolean(quoted), async getQuotedMessage() { return quoted; },
       getChat: () => client.getChatById(chat), getContact: () => client.getContactById(participant || sender),
-    }, pkg.Message.prototype);
+    }, pkg.Message.prototype, blocked);
     histories.get(chat)?.push(message);
     return message;
   }
