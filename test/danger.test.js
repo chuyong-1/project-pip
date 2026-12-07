@@ -83,11 +83,13 @@ assert.match(q, /needs your yes: deleting, moving or overwriting your files[\s\S
 assert.equal(store.getPending().type, "confirm_laptop");
 assert.equal(ran.length, 2, "the dangerous one didn't run");
 store.setPending(null);
+assert.equal(await lc.laptopAction("lock", null), "ran lock", "lock goes through the test hook, never the real screen");
 assert.match(await lc.laptopAction("shutdown", null), /needs your yes: a shutdown/);
 store.setPending(null);
 lc.__setAutoRun(null);
 // In tests, nothing real runs even without the stub.
 assert.match(await lc.laptopAction("open", "spotify"), /\(test\) would run open: spotify/);
+assert.match(await lc.laptopAction("lock", null), /\(test\) would run lock/, "a test never locks the PC");
 
 // 5. Sending: your own words ask to send → it goes out now; "draft"/"show me first"/"what should I say" keep a draft.
 for (const t of ["tell Sam I'll be 10 min late", "message mom happy birthday", "reply to Ling: ok see you", "wish Arjun happy birthday", "let Priya know I'm on my way", "send it", "ask him if he's free tonight", "tell Sam I'll be there at 6pm"]) assert.ok(wantsSendNow(t), t);

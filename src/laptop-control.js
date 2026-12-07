@@ -654,7 +654,10 @@ export async function laptopAction(action, target, { confirmSend, planner = null
     studyLabel = `${r.label} (${laptop.modelLabel(laptop.chooseModels(target, { planner, builder }).builder)})`;
   }
   const opts = { planner, builder, chrome, screen, project, screenshot, study, updateEvery, ...(d ? { dev: d } : {}), ...(team ? { team } : {}) };
-  if (SAFE_LAPTOP.has(action)) return runLaptop(action, target, opts);
+  // Safe actions skip the yes, but in tests (and the Matrix) the ones that touch the PC still go through autoRun:
+  // `lock` used to lock the real screen from a test.
+  const touchesPc = action === "lock" && (autoRun || inTest());
+  if (SAFE_LAPTOP.has(action) && !touchesPc) return runLaptop(action, target, opts);
   // Don't start (or ask about) a Chrome job that can't work (startJob checks again, for continuations and the line).
   if (action === "task" && chrome && !project && !d && laptop.isCodex(laptop.chooseModels(target, { planner, builder }).builder)) {
     const blocked = chromeBlock();
