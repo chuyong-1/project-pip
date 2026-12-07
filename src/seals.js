@@ -249,15 +249,17 @@ export function answerServerRequest(msg, allowed, note = () => {}) {
 // lines like "OPEN: C:\...\game.html" and Pip opens it for you, only when the task asked to open/run it, only inside
 // your home folder, never Pip's own folder, and only files/folders that exist (Windows opens them with their usual app).
 const WANTS_OPEN = /\b(?:open|run|launch|play|start|show|kholo|chalao|dikhao)\b/i;
+const checkoutRoot = path.resolve(import.meta.dirname, "..");
+const inside = (p, dir) => !path.relative(dir, p).startsWith("..") && !path.isAbsolute(path.relative(dir, p));
+const canOpenPath = (p) => inside(p, HOME) && !inside(p, OWN_FOLDER) && !inside(p, checkoutRoot);
 export function openRequested(task, text) {
   if (!WANTS_OPEN.test(task)) return [];
   const paths = [...String(text).matchAll(/^\s*OPEN:\s*"?(.+?)"?\s*$/gim)].map((m) => path.resolve(m[1].trim()));
-  const inside = (p, dir) => !path.relative(dir, p).startsWith("..") && !path.isAbsolute(path.relative(dir, p));
   // Folders, pages and documents open in their usual app; .py runs with Python (that's what "run my game" means, and
   // you approved the job). Programs and scripts that would run with your full rights (.exe, .bat, .ps1, .vbs, .lnk…)
   // are never opened.
   const okType = (p) => fs.statSync(p).isDirectory() || /\.(?:html?|py|pdf|txt|md|csv|json|png|jpe?g|gif|svg|mp3|mp4|docx?|xlsx?|pptx?)$/i.test(p);
-  return paths.filter((p) => inside(p, HOME) && !inside(p, OWN_FOLDER) && fs.existsSync(p) && okType(p)).slice(0, 2);
+  return paths.filter((p) => canOpenPath(p) && fs.existsSync(p) && okType(p)).slice(0, 2);
 }
 
 // Running programs and scripts for you (owner's request on 2026-11-13: "i should be able to open files and then debug
@@ -271,10 +273,9 @@ export const RUN_TYPES = /\.(?:bat|cmd|ps1|exe)$/i;
 const WANTS_RUN = /\b(?:open|run|launch|play|start|show|test|try|kholo|chalao|dikhao)\b/i;
 export function runRequested(task, text, since) {
   if (!WANTS_RUN.test(task)) return { run: [], ask: [] };
-  const inside = (p, dir) => !path.relative(dir, p).startsWith("..") && !path.isAbsolute(path.relative(dir, p));
   const appData = path.join(HOME, "AppData");
   const paths = [...new Set([...String(text).matchAll(/^\s*OPEN:\s*"?(.+?)"?\s*$/gim)].map((m) => path.resolve(m[1].trim())))];
-  const ok = paths.filter((p) => RUN_TYPES.test(p) && inside(p, HOME) && !inside(p, OWN_FOLDER) && !inside(p, appData)
+  const ok = paths.filter((p) => RUN_TYPES.test(p) && canOpenPath(p) && !inside(p, appData)
     && !path.relative(HOME, p).split(/[\\/]/).some((seg) => seg.startsWith(".")) && !/setup|install|uninst|updater/i.test(path.basename(p))
     && fs.existsSync(p) && fs.statSync(p).isFile()).slice(0, 2);
   const untouched = (p) => Number.isFinite(since) && fs.statSync(p).mtimeMs < since && fs.statSync(p).birthtimeMs < since;
