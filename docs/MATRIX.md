@@ -44,6 +44,7 @@ src/matrix/scenarios.js  owner scenarios with expectations (the oracle), traps, 
 src/matrix/judge.js      hard-rule checks (code) + expectation checks (code) + quality (Haiku, sampled)
 src/matrix/run.js        runs N simulated days, collects the transcript, writes the report and findings
 src/matrix/improve.js    findings → feedback mistakes + eval candidates + (capped) self-fixes
+src/matrix/launch.js     starts the child from Pip, the lock, /matrix, /matrix last, the morning line, the nightly run
 tools/matrix.mjs         npm run matrix [-- --days 3 --scenarios 40 --seed 7 --no-fix]
 ```
 
@@ -136,3 +137,7 @@ report.
 
 Nightly at 03:30 when Pip is idle, the plan estimate is under 50%, and no job is running (keeps the laptop awake only
 while it runs). `PIP_MATRIX=0` turns the nightly run off; `/matrix` still works.
+
+`npm run matrix` from the terminal records new findings as mistakes but never starts a self-fix (jobs live inside
+Pip's own process): `/dev mistakes` fixes them, or run `/matrix` from Pip. `--no-fix` only writes the report. One run
+at a time, across Pip and the terminal (`data/matrix/running.json`).

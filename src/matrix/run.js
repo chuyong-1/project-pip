@@ -15,6 +15,8 @@ async function runStep({ id, item, world, engine, status, store, laptop }) {
   const pages = world.pageTouches;
   const firstDraft = store.loadDrafts().nextId;
   const firstTask = store.loadTasks().nextId;
+  // Only a question asked in this step counts: one still open from an earlier step isn't this step's answer.
+  const pendingBefore = JSON.stringify(store.getPending() ?? null);
   let input = null;
   if (kind === "tick") {
     await engine.tick();
@@ -39,7 +41,7 @@ async function runStep({ id, item, world, engine, status, store, laptop }) {
       const due = store.reminderTime(t) ?? store.parseLocal(t.due);
       return { id: t.id, title: t.title, due: due && store.formatLocal(due) };
     }),
-    asked: store.getPending()?.question ?? null,
+    asked: JSON.stringify(store.getPending() ?? null) === pendingBefore ? null : store.getPending()?.question ?? null,
     pageTouches: world.pageTouches - pages,
   };
 }
