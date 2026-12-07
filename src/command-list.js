@@ -63,6 +63,7 @@ export const COMMANDS = [
   { cmd: "/why", desc: "how the last answer was made" },
   { cmd: "/usage", desc: "how much of your Claude plan Pip used" },
   { cmd: "/doctor", desc: "health check" },
+  { cmd: "/matrix", desc: "practice run in a fake WhatsApp (/matrix last: the report)" },
   { cmd: "/scene", desc: "Pip's background: day, night, auto, off", arg: true },
   { cmd: "/pet", desc: "pet Pip" },
   { cmd: "/help", desc: "the short list" },

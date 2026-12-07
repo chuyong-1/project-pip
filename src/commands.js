@@ -43,6 +43,7 @@ import { actions, sendDraftNow, chatsNamedIn, replyContext } from "./actions.js"
 import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.js";
 import { forDisplay, forAi } from "./private.js";
 import { changedSettings } from "./settings.js";
+import { startMatrix, lastReport } from "./matrix/launch.js";
 
 // Kept here too, for the code and tests that import them from this file.
 export { privateBlock, forDisplay, forAi } from "./private.js";
@@ -381,6 +382,9 @@ async function basicCommands(text, lower) {
   if (lower === "/help") return HELP;
   if (lower === "/usage") return usage.describe();
   if (lower === "/doctor") return doctor();
+  // The Matrix (docs/MATRIX.md): a practice run in a fake WhatsApp, in the background; the result comes to your chat.
+  if (lower === "/matrix") return startMatrix({ manual: true, notify: (t) => tellMe(t) }).text;
+  if (lower === "/matrix last") return lastReport();
   if (lower === "/selftest") return selfTest();
   if (FRESH_CHAT.test(lower)) return freshChat();
   // /resume lists past conversations; /resume N continues one (like Claude Code's /resume).

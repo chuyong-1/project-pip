@@ -76,7 +76,9 @@ export const SETTINGS = {
 };
 
 // Windows and Node's own; read but not Pip's settings.
-export const SYSTEM = new Set(["LOCALAPPDATA", "APPDATA", "NODE_ENV", "USERPROFILE", "PATH"]);
+export const SYSTEM = new Set(["LOCALAPPDATA", "APPDATA", "NODE_ENV", "USERPROFILE", "PATH",
+  "ASSISTANT_MATRIX_CHILD", // set by the Matrix in its own simulation process (src/matrix/launch.js), never by you
+]);
 
 const defaultOf = (s) => (typeof s.default === "function" ? s.default() : s.default);
 

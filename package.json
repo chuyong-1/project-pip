@@ -11,7 +11,8 @@
     "lint": "eslint src test tools",
     "evals": "node test/evals.test.js",
     "test:all": "npm run lint && npm test",
-    "feedback": "node test/replay-feedback.js"
+    "feedback": "node test/replay-feedback.js",
+    "matrix": "node tools/matrix.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
