@@ -13,6 +13,7 @@ import { ENGINE_LABEL, modelLabel } from "../engines/models.js";
 import { claudeOutOfUsage } from "../engines/limits.js";
 import { runAgents, orderFor } from "../agents.js";
 import { kindOfRequest } from "../router.js";
+import { queueForCrew } from "./crew.js";
 import { money, clipText, agentHooks } from "./shared.js";
 import { setting } from "../settings.js";
 
@@ -282,6 +283,8 @@ export async function runDevJob(job, onUpdate) {
       : held.length
         ? `🔒 It changes my safety rules (${held.join(", ")}), so it waits for you: *ship ${d.id}* to make it live, or *drop ${d.id}* to throw it away.`
         : `${shipped ? `It couldn't go live by itself: ${shipped.text.replace(/^⚠️\s*/, "")}\n` : ""}Reply *ship ${d.id}* to make it live (I restart when I'm idle), or *drop ${d.id}* to throw it away.`;
+  // Too big for a quick fix: nightcrew takes it on at night (src/jobs/crew.js), unless it's nightcrew's own work.
+  const toCrew = !good && !job.cancelled && !d.crew ? queueForCrew({ ...dev.devItem(d.id), id: d.id }) : "";
   const heading = !checks.ok ? "failed its checks" : !reviewOk ? "needs a look" : shipped?.ok ? "is fixed and going live" : "is ready";
   return `🔧 *Self-fix #${d.id} ${heading}* (${who()}) · ${progress.minutes()} min${round > 1 ? ` · ${round} rounds` : ""}
 *What was wrong:* ${report.issue || "(it didn't say)"}
@@ -289,6 +292,7 @@ export async function runDevJob(job, onUpdate) {
 *Changed:* ${stat || `${files.length} files`}
 ${shown}
 *Checks:* ${checks.line}${failed}${reviewed}
-${next}
+${next}${toCrew ? `
+${toCrew}` : ""}
 _${bill()}_`;
 }

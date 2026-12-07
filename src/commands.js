@@ -44,6 +44,7 @@ import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.j
 import { forDisplay, forAi } from "./private.js";
 import { changedSettings } from "./settings.js";
 import { startMatrix, lastReport } from "./matrix/launch.js";
+import { crewCommand } from "./crew.js";
 import { codexPlanText } from "./engines/codex-usage.js";
 import { learnedLines } from "./router.js";
 
@@ -394,6 +395,8 @@ async function basicCommands(text, lower) {
   // The Matrix (docs/MATRIX.md): a practice run in a fake WhatsApp, in the background; the result comes to your chat.
   if (lower === "/matrix") return startMatrix({ manual: true, notify: (t) => tellMe(t) }).text;
   if (lower === "/matrix last") return lastReport();
+  // nightcrew on self-fixes too big for a quick fix (src/crew.js).
+  if (/^\/crew\b/.test(lower)) return crewCommand(lower) ?? "🌙 */crew*, */crew #N*, */crew now* or */crew drop N*.";
   if (lower === "/selftest") return selfTest();
   if (FRESH_CHAT.test(lower)) return freshChat();
   // /resume lists past conversations; /resume N continues one (like Claude Code's /resume).

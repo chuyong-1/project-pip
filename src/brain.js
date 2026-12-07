@@ -542,9 +542,11 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
   if (plan.read_chat?.name && actions.readChat) extras.push(await actions.readChat(plan.read_chat.name, plan.read_chat.count));
   if (plan.search) extras.push(await actions.search(plan.search));
   if (plan.find_file) extras.push(await actions.findFile(plan.find_file));
-  // If the app had to ask a question (e.g. "which Sam?"), Claude's "drafted it!" line would be wrong — drop it.
+  // If the app had to ask a question (e.g. "which Sam?"), Claude's "drafted it!" line would be wrong — drop it. Not
+  // only "draft": the Matrix's first run (2026-12-07) got "Telling Sam you'll be late…" and then "Which Sam?".
   const asking = extras.some((e) => e.startsWith("🤔") || e.startsWith("⚠️ I couldn't find"));
-  let message = asking && /draft/i.test(plan.message || "") ? "" : String(plan.message || "").trim();
+  const aboutTheMessage = /\b(?:draft\w*|tell\w*|told|send\w*|sent|messag\w*|text\w*|ping\w*|writ\w*|let(?:ting)? \S+ know)\b/i;
+  let message = asking && plan.drafts?.length && aboutTheMessage.test(plan.message || "") ? "" : asking && /draft/i.test(plan.message || "") ? "" : String(plan.message || "").trim();
   // Claude's "On it, I'll type claude…" would promise what was just refused.
   if (terminalBlocked) message = "";
   // For a project list or status check the app's own line says it all: no second "checking…" line from Claude.

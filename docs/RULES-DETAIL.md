@@ -407,6 +407,24 @@ below as in `src/brain.js`, live in `src/intent.js` (brain.js re-exports them); 
   `src/clear.js`). Fixes still working, waiting, ready to ship or with failed tests stay.
 - Self-fixes never loosen the rules in this file unless the owner's own request asks for exactly that; when a fix
   seems to need it, the job stops and asks (`QUESTION:`).
+- **nightcrew takes on what a quick fix couldn't (owner's choice on 2026-12-07: "4 is good"):**
+  - **What goes in line:** a self-fix whose checks still fail after every round, or whose reviewer's problem wasn't
+    fixed (`queueForCrew` in `src/jobs/crew.js`). `/crew #N` adds one by hand. `PIP_CREW=0` stops adding them by
+    themselves.
+  - **When it runs:** 00:30–05:00, once a night, only when Pip is idle (`src/crew.js`). Never when Codex's week is past
+    80% or its 5-hour window is past `PIP_CODEX_WAIT_PCT`. `/crew now` starts it at once.
+  - **How it works:** up to 3 queued self-fixes become one goal: the rules files, the lessons, `ONLY_OWNER`, and the
+    owner's requests fenced. nightcrew (github.com/chuyong-1/nightcrew, in `PIP_CREW_DIR`) works on it in a new
+    self-fix copy (`~/.pip-dev/dev-N`). Claude plans and reviews, GPT Astra builds the tasks in parallel, and failed
+    tasks retry escalated.
+  - **The seals:** every Codex step goes through Pip's own `codexRun` (`codexSealArgs`). Every Claude step keeps
+    nightcrew's read-only flags and also gets `DEV_SETTINGS` (deny rules and the guard hook; Claude Code applies
+    `--settings` even with `--setting-sources ""`, checked 2026-12-07).
+  - **Usage limits:** a limit pauses the run (`noWait`). It carries on in the same copy, from the same place, the next
+    night it can.
+  - **Afterwards:** Pip removes nightcrew's task worktrees, branches and `REPORT.md` from the copy. It commits, then
+    runs its own checks. The result never ships by itself, even when everything passes: the owner says "ship N".
+    Its runs share the learning router's ledger (`NIGHTCREW_HOME`).
 - Engine: Claude Code, Sonnet (or the model the owner names: "use opus"), $5 cap (`PIP_DEV_BUDGET_USD`), 40 minutes;
   a fresh session in the copy (Pip's own Claude Code sessions are 16–27 MB, too big to reopen for each fix), which is
   resumed when the job continues after a question.

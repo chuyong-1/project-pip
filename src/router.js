@@ -71,8 +71,10 @@ function key(role, kind, { engine, model, effort }) {
 
 const empty = { n: 0, ok: 0, firstTry: 0, tokens: 0, usd: 0, ms: 0 };
 
-// Add an observation without changing snapshots a caller may still be using.
+// Add an observation without changing snapshots a caller may still be using. A usage limit (nightcrew marks those
+// rows limited) says nothing about how well the choice works: it stays in the ledger but isn't learned.
 export function learn(stats = {}, entry) {
+  if (entry.limited) return stats;
   const next = { ...stats };
   const { role, kind } = entry;
   const sequence = entry.ok ? 0 : 1 + Object.values(stats).reduce((last, bucket) => Math.max(last, bucket.lastFailure ?? 0), 0);

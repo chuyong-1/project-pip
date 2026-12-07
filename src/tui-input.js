@@ -7,10 +7,10 @@ import { suggestCommand } from "./command-list.js";
 
 export const TAB_VIEWS = ["chat", "tasks", "drafts", "search", "files", "log", "graph", "today", "inbox", "apps", "dev"];
 const LAPTOP_CMD = /^\/(screenshot|status|battery|lock|cancel|pc|doc|get-pc|shutdown|restart|sleep|open|run|jobs?|line|stop|rerun)\b/i;
-const ENGINE_CMD = /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|clean|know|unlearn|recall|bots?|council|team|smart|think|mistakes|answers|forget-answer|dev|ship|drop|matrix)\b/i;
+const ENGINE_CMD = /^\/(send|discard|done|del|delete|remove|rm|watch|unwatch|web|daily|memory|forget|drafts|tasks|ask|haiku|pip|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|unpick|quiet|unquiet|mail|topics|clear|clean|know|unlearn|recall|bots?|council|team|smart|think|mistakes|answers|forget-answer|dev|ship|drop|matrix|crew)\b/i;
 const CHAT_CMD = /^\/(ask|haiku|pip|smart|think)\b/i; // plain Haiku chat, switching modes, thinking harder
 // Commands with longer answers open the chat; quick ones just flash a note.
-const LONG_ANSWER = /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear|clean|know|mistakes|answers|dev|ship|drop|web|jobs|matrix)\b/i;
+const LONG_ANSWER = /^\/(memory|usage|doctor|selftest|chat|resume|why|projects|week|apps|picks|mail|topics|clear|clean|know|mistakes|answers|dev|ship|drop|web|jobs|matrix|crew)\b/i;
 
 // One line from the box → what to do with it: { kind, text, … }. Kinds: empty, quit, fresh, pet, dance, nap, scene,
 // undo, copy, help, view, know, graph-focus, search, files, get, engine (the core: commands and everything for Claude),

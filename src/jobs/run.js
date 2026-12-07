@@ -12,6 +12,7 @@ import { pythonNote, openForOwner, runForOwner } from "../launch.js";
 import { ORIGINALITY, money, clipText, whoFor, agentHooks } from "./shared.js";
 import { runDevJob } from "./selffix.js";
 import { runProjectJob } from "./project.js";
+import { runCrewJob } from "./crew.js";
 import { setting } from "../settings.js";
 
 // ---- The rules a job's prompt is built from (2026-12-03: these were all inside runJob) ----
@@ -135,6 +136,7 @@ Task: ${job.task}${plan ? `\n\nFollow this plan (written by the planner):\n${pla
 }
 
 export async function runJob(job, onUpdate = () => {}) {
+  if (job.dev?.crew) return runCrewJob(job, onUpdate); // nightcrew on Pip's own code (src/jobs/crew.js)
   if (job.dev) return runDevJob(job, onUpdate);
   if (job.project) return runProjectJob(job, onUpdate);
   const { planner, builder } = chooseModels(job.task, job);

@@ -69,6 +69,21 @@ function recorder() {
   assert.deepEqual(r2.laptop.map((l) => l.action), ["open"], "opening cmd still works; the typing job is caught from its own text");
 }
 
+// 1b. "Let Sam know I'm late" with two Sams: only the question, no "Telling Sam…" before it (Matrix, 2026-12-07).
+{
+  const ask = "🤔 Which “Sam” do you mean?\n1) Sam Lee\n2) Sam Ortiz";
+  const actions = { draft: async () => ask, requestSend: async () => "" };
+  for (const message of ["Telling Sam you'll be late 👍", "Letting Sam know now.", "Sending it to Sam!", "Drafted it for Sam."]) {
+    const reply = await brain.applyPlan({ ...EMPTY, message, drafts: [{ to: "Sam", text: "I'm running late" }] }, actions, "let sam know im late");
+    assert.equal(reply, ask, message);
+  }
+  // A line about something else stays, and so does the line when nothing had to be asked.
+  const other = await brain.applyPlan({ ...EMPTY, message: "Your dentist is at 3.", drafts: [{ to: "Sam", text: "late" }] }, actions, "let sam know");
+  assert.match(other, /dentist/);
+  const sure = await brain.applyPlan({ ...EMPTY, message: "Telling Sam now.", drafts: [{ to: "Sam", text: "late" }] }, { draft: async () => "📝 Draft #1 to Sam Lee", requestSend: async () => "" }, "let sam know");
+  assert.match(sure, /^Telling Sam now\./);
+}
+
 // 2. Likely mistakes, noticed from what you say next.
 const now = Date.now();
 const prev = (answer, extra = {}) => ({ ts: now - 30_000, via: "claude", you: "x", answer, ...extra });

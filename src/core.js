@@ -21,6 +21,7 @@ import { classify, isForwarded } from "./incoming.js";
 import { voiceOn, transcribe, voiceGate, deleteQuietly } from "./voice.js";
 import { runLaptop, interruptedJobs, agentCanType, resumeLine, jobsActive } from "./laptop-control.js";
 import { maybeNightly } from "./matrix/launch.js";
+import { maybeCrew } from "./crew.js";
 import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
@@ -194,6 +195,8 @@ I couldn't answer that by myself today. */daily* lists your daily ones.`);
     const text = tomorrowText(now);
     if (text) await notify("tomorrow", text);
   }
+  // 00:30–05:00: nightcrew on self-fixes too big for a quick fix (src/crew.js), only when Pip is idle.
+  maybeCrew({ now, busy: status.inflight.length > 0 || Boolean(status.thinking) || jobsActive(), log });
   // 03:30: the Matrix practice run (docs/MATRIX.md), only when Pip is idle and no job runs; it runs in its own
   // process and its result comes as a notice. Never inside a Matrix child (ASSISTANT_MATRIX_CHILD).
   maybeNightly({ now, busy: status.inflight.length > 0 || Boolean(status.thinking) || jobsActive(), notify: (t) => notify("matrix", t) });

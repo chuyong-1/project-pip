@@ -60,6 +60,9 @@ export const SETTINGS = {
   PIP_MATRIX_SCENARIOS: { kind: "number", default: 40, about: "most simulated steps per run" },
   PIP_MATRIX_USD: { kind: "number", default: 0.6, about: "estimated spending cap for one run" },
   PIP_MATRIX_FIXES: { kind: "number", zero: true, default: 2, about: "most new findings a night that start a self-fix by themselves" },
+  PIP_CREW: { kind: "on", default: true, about: "self-fixes too big for a quick fix go to nightcrew at night (/crew)" },
+  PIP_CREW_DIR: { kind: "text", default: () => path.join(os.homedir(), "Desktop", "nightcrew"), about: "where nightcrew is" },
+  PIP_CREW_USD: { kind: "number", default: 3, about: "Claude spending cap for one nightcrew run" },
   PIP_MATRIX_AUTOFIX: { kind: "on", default: true, about: "0 leaves findings for /dev mistakes" },
 
   // ---- the terminal ----

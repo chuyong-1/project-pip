@@ -64,6 +64,7 @@ export const COMMANDS = [
   { cmd: "/usage", desc: "how much of your Claude and Codex plans is used (/usage tools: what Pip learned about its models)" },
   { cmd: "/doctor", desc: "health check" },
   { cmd: "/matrix", desc: "practice run in a fake WhatsApp (/matrix last: the report)" },
+  { cmd: "/crew", desc: "nightcrew: self-fixes too big for a quick fix, worked on overnight (/crew #N, /crew now)" },
   { cmd: "/scene", desc: "Pip's background: day, night, auto, off", arg: true },
   { cmd: "/pet", desc: "pet Pip" },
   { cmd: "/help", desc: "the short list" },

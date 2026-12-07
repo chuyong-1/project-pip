@@ -126,6 +126,10 @@ section for the area you change there before changing it. Section numbers match.
   "ship N" typed by the owner. `start.bat` + `tools/ship-check.mjs` undo a ship that breaks start-up or the health
   check. Lessons live in `docs/SELF-FIX.md`.
 - Self-fixes never loosen these rules unless the owner's request asks for exactly that; otherwise the job asks.
+- **nightcrew** (owner's choice, 2026-12-07): a self-fix that didn't finish goes in line (`/crew`); 00:30–05:00, when
+  Pip is idle and Codex has room, nightcrew (`PIP_CREW_DIR`) works on it in its own copy. Its Codex runs through Pip's
+  sealed `codexRun`, and its Claude gets `DEV_SETTINGS`. Pip then runs its own checks. **It never ships by itself:**
+  only the owner's "ship N".
 
 ## 2f. Three agents that stand in for each other
 

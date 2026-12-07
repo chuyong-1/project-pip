@@ -392,7 +392,7 @@ export function continueDev(id, answer, { auto = false, chain = 0 } = {}) {
   const item = dev.devItem(id);
   if (item && !auto && item.state === "waiting for your answer" && item.question) rememberAnswer(item.question, answer, "pip");
   if (!item) return `⚠️ There's no self-fix #${id}. */dev* lists them.`;
-  if (["working", "shipping", "live", "dropped", "rolled back"].includes(item.state)) return `⚠️ Self-fix #${id} is ${item.state}, so it can't carry on. Start a new one with */dev …*.`;
+  if (["working", "paused", "shipping", "live", "dropped", "rolled back"].includes(item.state)) return `⚠️ Self-fix #${id} is ${item.state}, so it can't carry on. Start a new one with */dev …*.`;
   if (!fs.existsSync(dev.devDir(id))) return `⚠️ The copy for self-fix #${id} is gone. Start again with */dev …*.`;
   const earlier = [item.question && `It asked: ${item.question}`, item.issue && `Issue: ${item.issue}`, item.fix && `Fix so far: ${item.fix}`, item.tests && `Checks: ${item.tests}`].filter(Boolean).join("\n");
   return startJob(`Self-fix #${id}: ${item.title || item.request}`.slice(0, 600), { chain, dev: { id: item.id, request: item.request, title: item.title, mistakes: item.mistakes, model: devModel(answer) === "sonnet" ? item.model || "sonnet" : devModel(answer), session: item.session, answer: String(answer).slice(0, 1000), earlier } });

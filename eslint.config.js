@@ -2,7 +2,7 @@
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/**", ".venv/**", "data/**", ".wwebjs_auth/**", ".wwebjs_cache/**", "tools/*.cjs"] },
+  { ignores: ["node_modules/**", ".venv/**", "data/**", ".wwebjs_auth/**", ".wwebjs_cache/**", "tools/*.cjs", ".nightcrew/**"] },
   {
     files: ["src/**/*.js", "src/**/*.mjs", "test/**/*.js", "test/**/*.mjs", "tools/**/*.mjs"],
     languageOptions: {
