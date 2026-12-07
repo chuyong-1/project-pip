@@ -4,6 +4,7 @@ import assert from "assert";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { OWN_FOLDER } from "../src/seals.js"; // the real checkout, so this also holds when tests run in a copy
 
 process.env.ASSISTANT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "assistant-activity-"));
 const store = await import("../src/store.js");
@@ -237,7 +238,7 @@ try {
   const r2 = lp.runRequested("open it", say, later);
   assert.deepEqual(r2.run.sort(), [newBat, oldBat].sort(), "files from before the job run in their own window");
   assert.ok(!r2.run.concat(r2.ask).some((p) => /setup\.exe|System32/i.test(p)), "never installers or files outside your home folder");
-  assert.deepEqual(lp.runRequested("run it", `OPEN: ${path.join(process.cwd(), "start.bat")}`, later), { run: [], ask: [] }, "never Pip's own folder");
+  assert.deepEqual(lp.runRequested("run it", `OPEN: ${path.join(OWN_FOLDER, "start.bat")}`, later), { run: [], ask: [] }, "never Pip's own folder");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
