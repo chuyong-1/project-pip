@@ -53,6 +53,11 @@ export const SETTINGS = {
   PIP_DEV_PARALLEL: { kind: "on", default: true, about: "reviewers run at the same time" },
   PIP_DEV_ROUNDS: { kind: "number", default: 3, about: "fix-and-check rounds for a self-fix" },
   PIP_DEV_BUDGET_USD: { kind: "number", default: 5, about: "spending cap for a self-fix" },
+  PIP_MATRIX: { kind: "on", default: true, about: "the nightly 03:30 practice run in the fake WhatsApp; /matrix still works when off" },
+  PIP_MATRIX_SCENARIOS: { kind: "number", default: 40, about: "most simulated steps per run" },
+  PIP_MATRIX_USD: { kind: "number", default: 0.6, about: "estimated spending cap for one run" },
+  PIP_MATRIX_FIXES: { kind: "number", zero: true, default: 2, about: "most new findings a night that start a self-fix by themselves" },
+  PIP_MATRIX_AUTOFIX: { kind: "on", default: true, about: "0 leaves findings for /dev mistakes" },
 
   // ---- the terminal ----
   PIP_CONFIRM_MINUTES: { kind: "number", default: 15, about: "an unanswered y/n gives up after this" },
