@@ -27,6 +27,7 @@ import { __setWatchDeps } from "./watch.js";
 import { listFeedback, openMistakes, mistakeStatus, mistakeRequest, MAX_MISTAKES_PER_FIX } from "./learning.js";
 import { killPid } from "./kill.js";
 import { setting } from "./settings.js";
+import { codexPlan, WEEK_WARN_AT } from "./engines/codex-usage.js";
 
 // ---- laptop control (owner-approved: "safe actions + yes") ----
 // Safe actions run straight away. Everything that changes the laptop waits for YOUR yes:
@@ -163,7 +164,7 @@ export function announce(text, label) {
 // screenshot: you asked for a screenshot of the result ("make X, open it and take a screenshot"): taken when the job
 // is done (a safe action), so it shows the finished thing instead of an empty screen.
 // chain: how many times in a row this job carried on with an answer from memory (src/decisions.js), so it can't loop.
-export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0, onEnd = null } = {}) {
+export function startJob(task, { planner = null, builder = null, chrome = false, screen = false, project = null, screenshot = false, study = null, updateEvery = null, dev: d = null, chain = 0, onEnd = null, fromLine = false } = {}) {
   // A Chrome job without the ChatGPT extension in Mc Argon can't see a tab (src/chrome-ext.js): say so, start nothing.
   if (chrome && !project && !d && laptop.isCodex(laptop.chooseModels(task, { planner, builder }).builder)) {
     const blocked = chromeBlock();
@@ -178,7 +179,11 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
   }
   // Project jobs and self-fixes bring their model already chosen; other jobs pick theirs here.
   const m = project ? { planner: null, builder } : d ? { planner: null, builder: d.model } : laptop.chooseModels(task, { planner, builder });
-  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: laptop.isCodex(m.builder) ? asChromeMode(chrome) : false, screen: screenList(screen, m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false };
+  const job = { id: ++jobSeq, task, project, study, dev: d, chain, planner: m.planner, builder: m.builder, chrome: laptop.isCodex(m.builder) ? asChromeMode(chrome) : false, screen: screenList(screen, m.builder), screenshot: Boolean(screenshot), updateEvery: Number(updateEvery ?? project?.updateEvery) || null, state: "starting", started: Date.now(), children: new Set(), cancelled: false,
+    // The learning router's pick when you named no model (src/router.js): how hard Codex thinks, and why.
+    effort: m.effort || null, why: m.why || null,
+    // Started from the line, or a self-fix: when Codex's 5-hour window is nearly full it waits for the reset.
+    canWait: Boolean(fromLine || d) };
   // A study pack from the file you just sent: copied where the job can read it (Pip's own data folder is sealed).
   if (study?.copy) {
     try {
@@ -191,7 +196,7 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
   jobs.set(job.id, job);
   watchProgress(job);
   jobsChanged();
-  log(`Job #${job.id} started: ${task} (planner=${planner || "-"}, builder=${job.builder})`);
+  log(`Job #${job.id} started: ${task} (planner=${planner || "-"}, builder=${job.builder}${job.why ? `, router: ${job.why}` : ""})`);
   // A study pack is remembered by your own words, so /rerun makes it again the same way.
   store.recordJob({ id: job.id, task: (study?.asked || task).slice(0, 300), state: "running" });
   (async () => {
@@ -260,15 +265,25 @@ export function startJob(task, { planner = null, builder = null, chrome = false,
       if (queue.length && jobs.size < MAX_JOBS) {
         const next = queue.shift();
         keepLine();
-        announce(`▶️ A job that was waiting in line is starting now:\n${startJob(next.task, next.opts)}`, "queue");
+        announce(`▶️ A job that was waiting in line is starting now:\n${startJob(next.task, { ...next.opts, fromLine: true })}`, "queue");
       }
     }
   })();
   if (d) return `🔧 *Self-fix #${d.id} started* (${laptop.modelLabel(job.builder)}, job #${job.id}). I'm working in a separate copy of my code, so I keep running normally meanwhile. I'll tell you what was wrong and how I fixed it; once my checks pass it goes live by itself.\n*/dev* to check · */stop ${job.id}* to cancel`;
-  const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)} is on it`;
+  const effort = job.effort ? `, ${job.effort} effort` : "";
+  const how = job.planner ? `${laptop.modelLabel(job.planner)} plans, then ${laptop.modelLabel(job.builder)} builds` : `${laptop.modelLabel(job.builder)}${effort} is on it`;
   const others = jobs.size > 1 ? ` ${jobs.size} jobs are working side by side now.` : "";
   const updates = job.updateEvery ? ` I'll send an update every ${job.updateEvery} min.` : "";
-  return `🛠️ *Job #${job.id} started* (${how}).${updates} I'll message you when it's done; you can keep chatting and using the laptop meanwhile.${others}\n*/jobs* to check · */stop ${job.id}* to cancel`;
+  return `🛠️ *Job #${job.id} started* (${how}).${updates} I'll message you when it's done; you can keep chatting and using the laptop meanwhile.${others}${weekWarning(job)}\n*/jobs* to check · */stop ${job.id}* to cancel`;
+}
+
+// A Codex job when this week's ChatGPT plan is mostly used: said in the job's first message (src/engines/codex-usage.js).
+function weekWarning(job) {
+  if (!laptop.isCodex(job.builder)) return "";
+  const plan = codexPlan();
+  if (!(plan?.weekPct >= WEEK_WARN_AT)) return "";
+  const reset = plan.weekResetAt ? ` (it resets ${new Date(plan.weekResetAt).toDateString().slice(0, 3)} ${new Date(plan.weekResetAt).toTimeString().slice(0, 5)})` : "";
+  return `\n⚠️ Codex has used ${Math.round(plan.weekPct)}% of this week's ChatGPT plan${reset}.`;
 }
 
 // The task for a job that continues after asking you something. The earlier job's report and question are its own
@@ -474,7 +489,7 @@ export function resumeLine(aliveAt, now = Date.now()) {
     return text;
   }
   log(`Job line: ${n} saved job(s) carry on after a quick restart`);
-  const started = items.map((q) => startJob(q.task, q.opts).split("\n")[0]);
+  const started = items.map((q) => startJob(q.task, { ...q.opts, fromLine: true }).split("\n")[0]);
   keepLine();
   const text = `▶️ *I restarted, and ${n === 1 ? "the job that was" : `the ${n} jobs that were`} waiting in line ${n === 1 ? "carries" : "carry"} on:*\n${items.map((q, i) => `${i + 1}) ${String(q.task).replace(/\s+/g, " ").slice(0, 100)}\n   ${started[i]}`).join("\n")}`;
   announce(text, "queue");
@@ -495,7 +510,7 @@ export function lineCommand(arg = "") {
   if (!held.length) return "No jobs are on hold.";
   line.takeHeld();
   if (a === "drop" || a === "clear") return `🗑️ Dropped ${held.length === 1 ? "the job" : `the ${held.length} jobs`} on hold. Nothing was started.`;
-  const started = held.map((q) => startJob(q.task, q.opts).split("\n")[0]);
+  const started = held.map((q) => startJob(q.task, { ...q.opts, fromLine: true }).split("\n")[0]);
   keepLine();
   return `▶️ Started from the hold:\n${held.map((q, i) => `${i + 1}) ${String(q.task).replace(/\s+/g, " ").slice(0, 100)}\n   ${started[i]}`).join("\n")}`;
 }

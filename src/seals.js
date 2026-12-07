@@ -184,13 +184,16 @@ const pluginArgs = (chrome, screen = false) => [
   ...codexPlugins().flatMap((p) => ["-c", `plugins.${JSON.stringify(p)}.enabled=${(chrome && p === CHROME_PLUGIN) || (screen && SCREEN_PLUGINS.includes(p))}`]),
 ];
 
-export const codexSealArgs = (readOnly, { chrome = false, screen = false, cwd = HOME } = {}) => [
+// How hard the model thinks is a model setting, not part of the seal: the learning router (src/router.js) picks it.
+// Only these four values ever reach Codex; anything else is medium.
+const EFFORTS = ["low", "medium", "high", "xhigh"];
+export const codexSealArgs = (readOnly, { chrome = false, screen = false, cwd = HOME, effort = "medium" } = {}) => [
   ...pluginArgs(chrome, screen),
   "-c", `permissions.pipjob.extends="${readOnly ? ":read-only" : ":workspace"}"`,
   "-c", `permissions.pipjob.filesystem=${tomlTable(codexFs(cwd))}`,
   "-c", `default_permissions="pipjob"`,
   "-c", `approval_policy="never"`,
-  "-c", `model_reasoning_effort="medium"`,
+  "-c", `model_reasoning_effort="${EFFORTS.includes(effort) ? effort : "medium"}"`,
   "-c", `mcp_servers={}`,
   // Screen control (cua_repl) never; the JavaScript tool (node_repl, sandboxed like the shell) only for Chrome jobs,
   // which drive Chrome through it. Overriding them by name, AFTER mcp_servers={}, is what actually removes them (tested 2026-11-09).
@@ -200,9 +203,9 @@ export const codexSealArgs = (readOnly, { chrome = false, screen = false, cwd = 
 
 // How `codex exec` is started for a job ("fork" continues from a copy of a Codex session; the folder (-C) goes before
 // it, on "exec"). modelId is the Codex model's own name (gpt-…). The seal is codexSealArgs, the same for every job.
-export const codexExecArgs = ({ cwd, resume = null, persist = false, modelId, readOnly, chrome = false, screen = false }) => [
+export const codexExecArgs = ({ cwd, resume = null, persist = false, modelId, readOnly, chrome = false, screen = false, effort = "medium" }) => [
   "exec", "-C", cwd, ...(resume ? ["fork"] : []), "--json", "--skip-git-repo-check", ...(persist ? [] : ["--ephemeral"]),
-  "-m", modelId, ...codexSealArgs(readOnly, { chrome, screen, cwd }), ...(resume ? [resume] : []), "-"];
+  "-m", modelId, ...codexSealArgs(readOnly, { chrome, screen, cwd, effort }), ...(resume ? [resume] : []), "-"];
 
 // Screen jobs run through `codex app-server` with the same seal; only MCP questions (computer use's "Allow Codex to use
 // <app>?") reach Pip, everything else is refused as with "never".

@@ -12,6 +12,7 @@ import { OWN_FOLDER, ONLY_OWNER, DEV_SETTINGS } from "../seals.js";
 import { ENGINE_LABEL, modelLabel } from "../engines/models.js";
 import { claudeOutOfUsage } from "../engines/limits.js";
 import { runAgents, orderFor } from "../agents.js";
+import { kindOfRequest } from "../router.js";
 import { money, clipText, agentHooks } from "./shared.js";
 import { setting } from "../settings.js";
 
@@ -147,7 +148,7 @@ async function reviewFix({ d, dir, builder, job, onEvent }) {
     const order = engines.length === 1 ? others : [first];
     try {
       const r = await runAgents(
-        { prompt, model: first === "codex" ? "sol" : first === "gemini" ? "gemini" : "sonnet", readOnly: true, job, onEvent, cwd: dir, timeoutMs: 10 * 60_000, budgetUsd: 1, settings: DEV_SETTINGS },
+        { prompt, model: first === "codex" ? "sol" : first === "gemini" ? "gemini" : "sonnet", readOnly: true, job, onEvent, cwd: dir, timeoutMs: 10 * 60_000, budgetUsd: 1, settings: DEV_SETTINGS, step: { role: "reviewer", kind: kindOfRequest(d.request) } },
         { order, wait: false },
       );
       return { r };
@@ -196,10 +197,11 @@ export async function runDevJob(job, onUpdate) {
   let session = d.answer && d.session ? d.session : null;
   let cost = 0;
   let switched = false;
+  let go = 0; // which go this is, for the learning router
   const build = async (followUp = null) => {
     const prompt = followUp && engine === "claude" && session ? followUp : followUp ? `${first}\n\n${followUp}` : first;
     const b = await runAgents(
-      { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000, budgetUsd: setting("PIP_DEV_BUDGET_USD"), settings: DEV_SETTINGS, persist: true, resume: session },
+      { prompt, model: d.model, readOnly: false, job, onEvent, cwd: dir, timeoutMs: 40 * 60_000, budgetUsd: setting("PIP_DEV_BUDGET_USD"), settings: DEV_SETTINGS, persist: true, resume: session, step: { role: "fixer", kind: kindOfRequest(d.request), attempt: ++go } },
       { order: engine ? [engine, ...order.filter((e) => e !== engine)] : order, ...hooks },
     );
     if (b.engine !== engine) session = null;

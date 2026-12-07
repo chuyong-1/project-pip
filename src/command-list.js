@@ -61,7 +61,7 @@ export const COMMANDS = [
   { cmd: "/haiku", desc: "stay in plain Haiku chat (/pip to come back)" },
   { cmd: "/pip", desc: "back to Pip from Haiku chat" },
   { cmd: "/why", desc: "how the last answer was made" },
-  { cmd: "/usage", desc: "how much of your Claude plan Pip used" },
+  { cmd: "/usage", desc: "how much of your Claude and Codex plans is used (/usage tools: what Pip learned about its models)" },
   { cmd: "/doctor", desc: "health check" },
   { cmd: "/matrix", desc: "practice run in a fake WhatsApp (/matrix last: the report)" },
   { cmd: "/scene", desc: "Pip's background: day, night, auto, off", arg: true },

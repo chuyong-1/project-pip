@@ -44,6 +44,9 @@ export const SETTINGS = {
   AGY_EXE: { kind: "text", default: "", about: "where the Antigravity CLI is, for Gemini (empty: found by itself)" },
   PIP_GEMINI: { kind: "on", default: true, about: "Gemini can stand in for Claude and Codex" },
   PIP_GEMINI_MODEL: { kind: "text", default: "", about: "a Gemini model to use (empty: the best main-line one)" },
+  PIP_ROUTER: { kind: "on", default: true, about: "Pip picks the Codex model and effort for a job you name no model for, learning from earlier jobs" },
+  NIGHTCREW_HOME: { kind: "text", default: "", about: "where Pip and nightcrew share what they learned about models (empty: ~/.nightcrew)" },
+  PIP_CODEX_WAIT_PCT: { kind: "number", default: 85, about: "jobs from the line and self-fixes wait for Codex's 5-hour reset above this % used" },
 
   // ---- Pip improving itself ----
   PIP_OWN_FOLDER: { kind: "text", default: () => path.join(os.homedir(), "Desktop", "my personal"), about: "Pip's own folder" },

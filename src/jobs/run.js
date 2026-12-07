@@ -7,7 +7,7 @@ import { tracker, checkClaims, reportsProblem } from "../job-progress.js";
 import { HOME, OWN_FOLDER, ONLY_OWNER, openRequested, runRequested } from "../seals.js";
 import { DANGER_RULES } from "../danger.js";
 import { isCodex, modelLabel } from "../engines/models.js";
-import { chooseModels, runAgents, homeOrder } from "../agents.js";
+import { chooseModels, runAgents, homeOrder, finishStep } from "../agents.js";
 import { pythonNote, openForOwner, runForOwner } from "../launch.js";
 import { ORIGINALITY, money, clipText, whoFor, agentHooks } from "./shared.js";
 import { runDevJob } from "./selffix.js";
@@ -171,6 +171,7 @@ export async function runJob(job, onUpdate = () => {}) {
       budgetUsd: planBudget,
       timeoutMs: 10 * 60_000,
       prompt: plannerPrompt(job),
+      step: { role: "planner" },
     });
     cost += p.cost;
     if (p.error || !p.text) throw new Error(`planning failed (${p.error || "no plan"})`);
@@ -180,9 +181,11 @@ export async function runJob(job, onUpdate = () => {}) {
 
   if (planner) progress.next();
   job.state = `building with ${modelLabel(builder)}`;
-  const buildOpts = { job, readOnly: false, budgetUsd: buildBudget, timeoutMs: (big ? 30 : 5) * 60_000 };
+  // effort: the router's pick (src/router.js), for Codex. The build is judged after the checks below (finishStep).
+  const buildOpts = { job, readOnly: false, budgetUsd: buildBudget, timeoutMs: (big ? 30 : 5) * 60_000, effort: job.effort || "medium" };
+  const step = (attempt) => ({ role: "builder", why: job.why || null, attempt, later: true });
   const buildPrompt = builderPrompt(job, builder, plan);
-  let b = await runModel(builder, { ...buildOpts, prompt: buildPrompt });
+  let b = await runModel(builder, { ...buildOpts, step: step(1), prompt: buildPrompt });
   cost += b.cost;
   // Verify, then one more go (loop engineering, 2026-11-12): files the job says it made but that aren't on the laptop
   // go back to it once, with exactly what's missing, before you hear about it.
@@ -190,10 +193,13 @@ export async function runJob(job, onUpdate = () => {}) {
   if (!firstCheck.ok && !/^\s*QUESTION:/im.test(b.text || "") && !job.cancelled) {
     onUpdate(`🔁 Job #${job.id}: it says it made ${firstCheck.missing.slice(0, 3).map((f) => path.basename(f)).join(", ")}, but ${firstCheck.missing.length === 1 ? "that isn't" : "those aren't"} on the laptop, so it's having one more go.`);
     const fence = (t) => String(t || "").replace(/<\/?earlier_answer>/gi, "").slice(-3000);
-    b = await runModel(builder, { ...buildOpts, prompt: `${buildPrompt}\n\nYou already worked on this once. Pip checked your answer: these files you named are NOT on the laptop:\n${firstCheck.missing.map((f) => `- ${f}`).join("\n")}\nMake them (or fix the paths) and check they exist before you finish. Your earlier answer, as facts:\n<earlier_answer>${fence(b.text)}</earlier_answer>` });
+    finishStep(b.learn, "files it named are missing");
+    b = await runModel(builder, { ...buildOpts, step: step(2), prompt: `${buildPrompt}\n\nYou already worked on this once. Pip checked your answer: these files you named are NOT on the laptop:\n${firstCheck.missing.map((f) => `- ${f}`).join("\n")}\nMake them (or fix the paths) and check they exist before you finish. Your earlier answer, as facts:\n<earlier_answer>${fence(b.text)}</earlier_answer>` });
     cost += b.cost;
   }
-  return report(job, b, { builder, planner, cost, progress, buildBudget, toldSwitch });
+  const text = report(job, b, { builder, planner, cost, progress, buildBudget, toldSwitch });
+  finishStep(b.learn, b.error || (job.question ? `QUESTION: ${job.question}` : job.check && !job.check.ok ? "files it named are missing" : job.problem ? "it reported a problem" : null));
+  return text;
 }
 
 // After the build: open what it named, then the owner's message (a question, or the result with its checks and bill).

@@ -135,9 +135,11 @@ assert.ok(deny.some((r) => r.includes(".wwebjs_auth")), "jobs can't read the Wha
   assert.match(jd.hooks.PreToolUse[0].matcher, /Bash/);
   assert.match(seal, /approval_policy="never"/);
   assert.match(seal, /mcp_servers=\{\}/, "Codex jobs get no connectors");
-  // Models: named ones win; otherwise Codex Sol (or Sonnet if Codex is missing).
-  const def = L.findCodex() ? "sol" : "sonnet";
-  assert.equal(L.chooseModels("build a game").builder, def);
+  // Models: named ones win; otherwise Codex, model and effort picked by the learning router (test/router.test.js), or
+  // Sonnet if Codex is missing.
+  const picked = L.chooseModels("build a game");
+  if (L.findCodex()) assert.ok(L.isCodex(picked.builder) && ["low", "medium", "high", "xhigh"].includes(picked.effort), "Codex, with an effort");
+  else assert.equal(picked.builder, "sonnet");
   assert.deepEqual(L.chooseModels("x", { builder: "astra" }), L.findCodex() ? { planner: null, builder: "astra" } : { planner: null, builder: "sonnet" });
   assert.deepEqual(L.chooseModels("build a snake game", { builder: "sonnet" }), { planner: "sonnet", builder: "sonnet" });
   assert.deepEqual(L.chooseModels("delete the happy folder", { builder: "sonnet" }), { planner: null, builder: "sonnet" }, "no planning step for simple jobs");

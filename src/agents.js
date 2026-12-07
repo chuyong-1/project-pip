@@ -9,7 +9,9 @@
 // never from your home folder, where Pip's data is).
 import { findClaude } from "./claude-cli.js";
 import { geminiAllowed } from "./seals.js";
-import { CLAUDE_MODELS, MODELS, isCodex, ENGINE_LABEL, engineOf } from "./engines/models.js";
+import { CLAUDE_MODELS, MODELS, CODEX_MODELS, isCodex, ENGINE_LABEL, engineOf, codexEfforts } from "./engines/models.js";
+import { codexPlan, SLOW_AT } from "./engines/codex-usage.js";
+import { chooseBuilder, kindOfRequest, recordStep } from "./router.js";
 import { outOfUsage, limitedUntil, outUntil, resetTime } from "./engines/limits.js";
 import { claudeRun } from "./engines/claude.js";
 import { findCodex, codexRun } from "./engines/codex.js";
@@ -21,11 +23,37 @@ import { setting } from "./settings.js";
 //   ("use astra", "use terra", "use sonnet", "use opus to plan and sonnet to build").
 // - With Claude: a job that makes something new with code (an app, game, website, script…) is planned first.
 // - If Codex isn't installed, jobs fall back to Claude Sonnet.
+// - Which Codex model and effort (owner's choice, 2026-12-07): when the owner's own message names no model, the
+//   learning router (src/router.js) picks Codex Sol or Astra and how hard it thinks, from how earlier job steps went
+//   (Pip's and nightcrew's). It starts from Astra high for jobs that make something with code, Sol medium for the rest.
+//   A model the owner names always wins. PIP_ROUTER=0, or another LAPTOP_DEFAULT_MODEL, turns it off.
 const DEFAULT_MODEL = MODELS.includes(setting("LAPTOP_DEFAULT_MODEL")) ? setting("LAPTOP_DEFAULT_MODEL") : "sol";
 const MAKES_SOMETHING = /\b(?:build|develop|code|coding|program|app|apps|game|games|website|site|web ?page|script|scripts|bot|tool|project|python|javascript|html|css|react|api|debug|bug|refactor|extension)\b/i;
-export function chooseModels(task, { planner = null, builder = null } = {}) {
+// The same request asked twice within 10 minutes (the line shown before a job starts, then the job) gets the same pick.
+const picked = new Map();
+// At 60% of Codex's 5-hour window, nothing thinks harder than medium.
+const effortCap = (plan = codexPlan()) => (plan?.fiveHourPct >= SLOW_AT ? "medium" : null);
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh"];
+export const capEffort = (effort, plan = codexPlan()) => {
+  const cap = effortCap(plan);
+  return cap && EFFORT_ORDER.indexOf(effort) > EFFORT_ORDER.indexOf(cap) ? cap : effort;
+};
+function routed(task, { rng, stats } = {}) {
+  const key = String(task);
+  const old = picked.get(key);
+  if (old && Date.now() - old.at < 10 * 60_000 && !rng) return old.pick;
+  const c = chooseBuilder({ kind: kindOfRequest(task), makes: MAKES_SOMETHING.test(key), effortCap: effortCap(), efforts: codexEfforts, rng, ...(stats ? { stats } : {}) });
+  const pick = { planner: null, builder: c.model, effort: c.effort, why: c.why };
+  picked.set(key, { pick, at: Date.now() });
+  if (picked.size > 50) picked.delete(picked.keys().next().value);
+  return pick;
+}
+
+// → { planner, builder } (plus effort and why when the router picked). route: { rng, stats } for tests.
+export function chooseModels(task, { planner = null, builder = null } = {}, route = {}) {
   planner = MODELS.includes(planner) ? planner : null;
   builder = MODELS.includes(builder) ? builder : null;
+  if (!planner && !builder && DEFAULT_MODEL === "sol" && setting("PIP_ROUTER") && findCodex()) return routed(task, route);
   let b = builder || (planner && !isCodex(planner) ? "sonnet" : DEFAULT_MODEL);
   if (isCodex(b) && !findCodex()) b = "sonnet"; // Codex missing: Claude does it
   if (planner) return { planner: isCodex(planner) && !findCodex() ? null : planner, builder: b };
@@ -46,8 +74,32 @@ const pause = (ready, job) =>
     setTimeout(check, 20);
   });
 
-// opts as for claudeRun (prompt, readOnly, cwd, job, onEvent, timeoutMs, budgetUsd, resume, persist, settings).
-// order: engines to try, first choice first. Resolves like claudeRun, plus { engine, switched }.
+// ---- Learning from every job step (src/router.js) ----
+// opts.step = { role, kind, attempt, why, later }: role is "builder" (a job's build), "planner", "reviewer" (a
+// self-fix review) or "fixer" (a self-fix build). The step is written to the shared ledger when it ends; with later,
+// the caller judges it (a build that ended with a QUESTION or a failure didn't go well) and calls finishStep.
+function stepEntry(opts, engine, model, r, started) {
+  const s = opts.step;
+  return {
+    role: s.role, kind: s.kind || kindOfRequest(opts.job?.task || opts.prompt), engine,
+    model: engine === "codex" ? CODEX_MODELS[model] || model : model, effort: engine === "codex" ? opts.effort || "medium" : null,
+    why: s.why || null, attempt: s.attempt || 1, tokensIn: r?.tokensIn || 0, tokensCached: r?.tokensCached || 0, tokensOut: r?.tokensOut || 0,
+    costUsd: r?.cost || 0, ms: Date.now() - started,
+  };
+}
+export const finishStep = (entry, error = null) => (entry ? recordStep(entry, error) : null);
+
+// A job that can wait (the job line, a self-fix) doesn't start Codex while its 5-hour window is this full; it waits
+// for the reset instead of running into the limit halfway. → the reset time, or 0.
+function codexFullUntil(job, now = Date.now()) {
+  if (!job?.canWait) return 0;
+  const plan = codexPlan(now);
+  return plan?.fiveHourPct >= setting("PIP_CODEX_WAIT_PCT") && plan.fiveHourResetAt > now ? plan.fiveHourResetAt : 0;
+}
+
+// opts as for claudeRun (prompt, readOnly, cwd, job, onEvent, timeoutMs, budgetUsd, resume, persist, settings), plus
+// effort (Codex) and step (above). order: engines to try, first choice first. Resolves like claudeRun, plus
+// { engine, switched } (and learn, the step's entry, with step.later).
 // onSwitch(from, to) tells the owner once per switch; onWait(untilMs) when everyone is out and the job waits.
 export async function runAgents(opts, { order = ["claude", "codex", "gemini"], onSwitch = () => {}, onWait = () => {}, wait = true, maxWaitMs = 12 * 3_600_000, runners = {}, has = {}, models = {} } = {}) {
   const RUN = { claude: claudeRun, codex: codexRun, gemini: geminiRun, ...runners };
@@ -58,6 +110,11 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
   let last = first;
   const tried = new Set(); // turned out not to be set up: not tried again in this step
   const ready = (e) => !tried.has(e) && HAS[e]();
+  const full = first === "codex" && wait ? codexFullUntil(opts.job) : 0;
+  if (full && ready("codex")) {
+    onWait(full, ["codex"]);
+    await pause(() => !codexFullUntil(opts.job), opts.job);
+  }
   for (;;) {
     for (const e of order) {
       if (opts.job?.cancelled) throw new Error("stopped by you");
@@ -68,6 +125,13 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
         last = e;
       }
       const run = { ...opts, model: MODEL[e], ...(e === first ? {} : { resume: null, persist: false }) };
+      if (e === "codex") run.effort = capEffort(opts.effort || "medium");
+      const started = Date.now();
+      const learnStep = (r, error) => {
+        if (!opts.step || opts.job?.cancelled) return null;
+        const entry = stepEntry(run, e, MODEL[e], r, started);
+        return opts.step.later && !error ? entry : finishStep(entry, error) && null;
+      };
       let r;
       try {
         r = await RUN[e](run);
@@ -79,7 +143,10 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
           last = before;
           continue;
         }
-        if (opts.job?.cancelled || !outOfUsage(err?.message)) throw err;
+        if (opts.job?.cancelled || !outOfUsage(err?.message)) {
+          learnStep(null, String(err?.message || err)); // a usage limit says nothing about the model, so it isn't learned
+          throw err;
+        }
         limitedUntil[e] = resetTime(err.message);
         continue;
       }
@@ -88,7 +155,8 @@ export async function runAgents(opts, { order = ["claude", "codex", "gemini"], o
         continue;
       }
       if (!r.error) limitedUntil[e] = 0;
-      return { ...r, engine: e, switched: e !== first };
+      const learned = learnStep(r, r.error);
+      return { ...r, engine: e, switched: e !== first, ...(learned ? { learn: learned } : {}) };
     }
     const usable = order.filter(ready);
     if (!usable.length) throw new Error(`none of ${order.map((e) => ENGINE_LABEL[e]).join(", ")} is set up on the laptop`);

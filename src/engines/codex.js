@@ -39,15 +39,16 @@ export function findCodex() {
 // ---- Codex runs (sealed by codexSealArgs / codexExecArgs in src/seals.js) ----
 // cwd / resume / persist: as for claudeRun ("codex exec fork": continues from a copy of that Codex session). The
 // folder it may change is cwd (its workspace); the seal stays the same.
-export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false }) {
+export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd = HOME, resume = null, persist = false, effort = "medium" }) {
   // A screen job goes through the app-server, so Pip can answer computer use's "Allow Codex to use <app>?".
   if (job?.screen && !resume) return codexAppRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd });
   const exe = findCodex();
   if (!exe) throw new Error("Codex isn't installed");
-  const args = codexExecArgs({ cwd, resume, persist, modelId: CODEX_MODELS[model], readOnly, chrome: job?.chrome, screen: job?.screen }); // src/seals.js
+  const args = codexExecArgs({ cwd, resume, persist, modelId: CODEX_MODELS[model], readOnly, chrome: job?.chrome, screen: job?.screen, effort }); // src/seals.js
   let text = "";
   let failure = null;
   let tokens = 0;
+  const used = { tokensIn: 0, tokensCached: 0, tokensOut: 0 }; // for the learning router (src/router.js)
   return runProcess({
     exe, args, cwd, input: prompt, job, timeoutMs,
     onEvent: (ev, ctl) => {
@@ -64,7 +65,12 @@ export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd
         const open = it.items.find((x) => !x.completed);
         onEvent?.({ todo: { done: it.items.filter((x) => x.completed).length, total: it.items.length }, step: open ? firstSentence(open.text) : undefined });
       }
-      if (ev.type === "turn.completed") tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
+      if (ev.type === "turn.completed") {
+        tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
+        used.tokensIn += ev.usage?.input_tokens || 0;
+        used.tokensCached += ev.usage?.cached_input_tokens || 0;
+        used.tokensOut += ev.usage?.output_tokens || 0;
+      }
       if (ev.type === "turn.failed" || ev.type === "error") failure = String(ev.error?.message || ev.message || "error").slice(0, 200);
     },
     onClose: ({ code, stderr }) => {
@@ -75,7 +81,7 @@ export function codexRun({ prompt, model, readOnly, timeoutMs, job, onEvent, cwd
         const why = failure || stderr.trim().split("\n").pop() || `exit code ${code}`;
         throw new Error(/log ?in|auth|unauthori[sz]ed/i.test(why) ? "Codex isn't signed in (open the Codex app and sign in)" : `Codex stopped: ${why}`.slice(0, 300));
       }
-      return { text: text.trim(), cost: 0, denied: 0, error: failure };
+      return { text: text.trim(), cost: 0, denied: 0, error: failure, ...used };
     },
   });
 }

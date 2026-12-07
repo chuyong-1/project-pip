@@ -211,10 +211,24 @@ below as in `src/brain.js`, live in `src/intent.js` (brain.js re-exports them); 
     `DEV_SETTINGS`, tested in `test/job-guard.test.js`): the same places as Codex's seal, in any spelling, wildcard,
     recursive search or script it runs or writes. It can't see through deliberately obfuscated code, so it is not a
     seal like Codex's (see 2f: home-folder jobs that started on Codex wait for Codex).
-- **Models for laptop jobs (owner's choices on 2026-11-09):** by default every job runs on **Codex Sol**. The owner may
-  name another model in their own message: "use codex"/"sol", "terra", "astra" (Codex) or "haiku", "sonnet", "opus"
-  (Claude), and "use opus to plan and sonnet to build". A model is used only if the owner's own message names it
-  (checked in code in `brain.js`). If Codex is missing, jobs use Claude Sonnet ("Haiku chat, Sonnet laptop jobs").
+- **Models for laptop jobs (owner's choices on 2026-11-09 and 2026-12-07):** by default every job runs on **Codex**.
+  Which Codex model and effort is chosen by the **learning router** (`src/router.js`) unless the owner's own message
+  names a model (owner's words, 2026-12-07: "make use of gpt astra for coding and claude separately … i meant for pip
+  to learn to use the tools effectively as well … think about the usage as well"). The router starts from Codex Astra
+  at high effort for jobs that make something with code and Codex Sol at medium for everything else, and learns from
+  every job step which model and effort went well for which kind of job. It shares its ledger and stats with nightcrew
+  (`NIGHTCREW_HOME`, default `~/.nightcrew`; tests and the Matrix keep theirs in their temporary data folder). A costlier
+  choice is only tried on a kind of job once it has a record there. The model names are the newest listed in Codex's
+  own model list (`~/.codex/models_cache.json`), falling back to the names of 2026-12-07. Effort is a model setting,
+  not part of the seal: only low/medium/high/xhigh ever reach Codex (`codexSealArgs`), anything else is medium.
+  Usage (read from Codex's own session files, `src/engines/codex-usage.js`): from 60% of the 5-hour window nothing
+  runs above medium effort; from 85% (`PIP_CODEX_WAIT_PCT`) jobs from the line and self-fixes wait for the reset
+  instead of running into the limit; from 80% of the week a Codex job's first message says so. `/usage` shows both
+  plans, `/usage tools` what the router learned. `PIP_ROUTER=0` (or another `LAPTOP_DEFAULT_MODEL`) goes back to Codex
+  Sol at medium. The owner may name another model in their own message: "use codex"/"sol", "terra", "astra" (Codex) or
+  "haiku", "sonnet", "opus" (Claude), and "use opus to plan and sonnet to build"; a named model always wins. A model is
+  used only if the owner's own message names it (checked in code in `brain.js`). If Codex is missing, jobs use Claude
+  Sonnet ("Haiku chat, Sonnet laptop jobs").
   Claude jobs that make something new with code get a read-only planning step first. Caps for Claude: planning $1 /
   10 min, building $3 / 30 min ($0.25 / 5 min with Haiku); Codex jobs are bounded by the same 30-minute limit.
 - Jobs make original work: something "like" an existing game or app is built with its own name, characters and art.

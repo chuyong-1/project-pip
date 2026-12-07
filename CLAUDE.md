@@ -65,8 +65,12 @@ section for the area you change there before changing it. Section numbers match.
   Manager, terminals, the Codex app), never "always".
 - **Claude Code jobs** run in `auto` mode, never `bypassPermissions` / `--dangerously-skip-permissions`, with the guard
   hook `src/job-guard.mjs` before each step (`JOB_SETTINGS` / `DEV_SETTINGS`).
-- Models: Codex Sol by default; another only when the owner's own message names it. Claude caps: plan $1 / 10 min,
-  build $3 / 30 min. Jobs make original work, never a copy of an existing game or app.
+- Models: Codex by default; which Codex model and effort is chosen by the learning router (`src/router.js`, shared
+  with nightcrew) unless the owner's own message names a model, which always wins (owner's choice 2026-12-07). Effort
+  is a model setting, never part of the seal (only low/medium/high/xhigh reach Codex). Going easy on Codex's plan:
+  medium at most from 60% of the 5-hour window, jobs from the line and self-fixes wait for the reset from 85%, a
+  warning from 80% of the week. Claude caps: plan $1 / 10 min, build $3 / 30 min. Jobs make original work, never a
+  copy of an existing game or app.
 - Don't add actions to the safe list (`SAFE_LAPTOP`) that change files or settings.
 
 ## 2b-1. Web lookups

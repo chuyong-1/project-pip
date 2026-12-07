@@ -44,6 +44,8 @@ import { answerPick, answerWaiting, draftCommand, sameFolder } from "./answers.j
 import { forDisplay, forAi } from "./private.js";
 import { changedSettings } from "./settings.js";
 import { startMatrix, lastReport } from "./matrix/launch.js";
+import { codexPlanText } from "./engines/codex-usage.js";
+import { learnedLines } from "./router.js";
 
 // Kept here too, for the code and tests that import them from this file.
 export { privateBlock, forDisplay, forAi } from "./private.js";
@@ -380,7 +382,14 @@ Commands: */doctor* (health check)  */usage*  */new* (fresh chat)  */resume* (ea
 async function basicCommands(text, lower) {
   let m;
   if (lower === "/help") return HELP;
-  if (lower === "/usage") return usage.describe();
+  if (lower === "/usage") return `${usage.describe()}\n${codexPlanText()}\n_*/usage tools*: which models and efforts went well for which jobs._`;
+  // What the learning router learned (src/router.js), from Pip's jobs and nightcrew's runs together.
+  if (lower === "/usage tools") {
+    const lines = learnedLines();
+    return lines.length
+      ? `🧭 *What I've learned about my models* (went well / tries, per role and kind of job):\n${lines.slice(0, 25).join("\n")}\n${codexPlanText()}`
+      : `🧭 Nothing learned yet: after each job I note which model and effort it used and how it went.\n${codexPlanText()}`;
+  }
   if (lower === "/doctor") return doctor();
   // The Matrix (docs/MATRIX.md): a practice run in a fake WhatsApp, in the background; the result comes to your chat.
   if (lower === "/matrix") return startMatrix({ manual: true, notify: (t) => tellMe(t) }).text;
