@@ -30,6 +30,8 @@ export const SETTINGS = {
   PIP_QUEUE_STUCK_MS: { kind: "number", default: 10 * 60_000, about: "a message waiting longer than this counts as stuck" },
   PIP_VOICE: { kind: "on", default: true, about: "your voice notes are transcribed on this PC" },
   PIP_VOICE_MODEL: { kind: "text", default: "base", about: "the faster-whisper model for voice notes" },
+  PIP_CALENDAR: { kind: "on", default: true, about: "your Google Calendar: questions, /cal, and adding events you say yes to" },
+  PIP_CAL_MORNING: { kind: "on", default: true, about: "today's calendar events in the morning message" },
 
   // ---- laptop jobs ----
   LAPTOP_DEFAULT_MODEL: { kind: "text", default: "sol", about: "the model jobs use when you don't name one" },

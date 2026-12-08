@@ -37,7 +37,7 @@ export const SKILLS = Object.fromEntries(
       return [s.name, s];
     }),
 );
-export const LANES = Object.values(SKILLS).filter((s) => !s.always).map((s) => s.name); // tasks, whatsapp, gmail, laptop
+export const LANES = Object.values(SKILLS).filter((s) => !s.always).map((s) => s.name); // tasks, whatsapp, gmail, calendar, laptop, projects
 
 // Words that point back at the last thing discussed ("make it shorter", "send that", "run it again").
 const REFERS_BACK = /\b(?:it|that|this|those|them|her|him|she|he|again|also|same|instead|actually|yes|yeah|yep|ok|okay|no|nope|sure|first|second|third|last one|wala|wali|usko|isko)\b/i;

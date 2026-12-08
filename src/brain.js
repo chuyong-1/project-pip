@@ -100,6 +100,13 @@ export const SCHEMA = {
     read_chat: { anyOf: [{ type: "null" }, obj({ name: { type: "string" }, count: { type: ["integer", "null"] } })] },
     find_file: nullableString,
     mail_question: nullableString,
+    calendar_question: nullableString,
+    calendar_add: {
+      anyOf: [
+        { type: "null" },
+        obj({ title: { type: "string" }, start: { type: "string" }, end: nullableString, all_day: { type: ["boolean", "null"] }, location: nullableString }),
+      ],
+    },
     save_file: {
       anyOf: [
         { type: "null" },
@@ -120,7 +127,7 @@ export const SCHEMA = {
       ],
     },
   },
-  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "facts", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "save_file", "project"],
+  required: ["situation", "message", "add", "update", "complete", "reopen", "delete", "drafts", "edit_drafts", "discard_drafts", "send_drafts", "laptop", "remember", "facts", "forget", "need_skills", "search", "read_chat", "find_file", "mail_question", "calendar_question", "calendar_add", "save_file", "project"],
   additionalProperties: false,
 };
 
@@ -215,6 +222,7 @@ export function pickNotes(text, query, chars) {
 export function laneOfPending(p) {
   if (!p) return null;
   if (p.type === "confirm_laptop") return "laptop";
+  if (p.type === "confirm_calendar") return "calendar";
   if (p.type === "confirm_send" || /draft/i.test(p.question || "")) return "whatsapp";
   return null;
 }
@@ -426,7 +434,7 @@ function summariseInBackground(history) {
 
 // Forwarded content may only produce tasks and a reply (see SECURITY in the prompt). Enforced here too.
 export function limitForwarded(plan) {
-  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
+  return { ...plan, update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, calendar_question: null, calendar_add: null, save_file: null, project: null };
 }
 
 // actions: { search(q), findFile(name), draft(to, text), requestSend(id) }
@@ -434,6 +442,9 @@ export function limitForwarded(plan) {
 import { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage, lanesFor, wantsTerminalTyping, jobTypesInTerminal, TERMINAL_TYPING_REPLY } from "./intent.js";
 import { setting } from "./settings.js";
 export { WANTS_CHROME, WANTS_SCREEN, wantsScreen, screenApps, thinkHarder, SMART_MODEL, AUTO_SMART_PER_DAY, autoThink, ACTION_LANES, actionMessage };
+
+// Your own words are about your calendar (src/calendar.js): only then can a plan add an event.
+export const WANTS_CALENDAR = /\b(?:calendar|calender|gcal|agenda|schedul\w*|events?|block (?:out )?(?:my |the )?(?:\w+day|morning|afternoon|evening|time|\d))\b/i;
 
 const SCREENSHOT_WORDS = /\b(?:screenshot|screen ?shot|ss le|ss lo|take an? ss|send (?:me )?an? ss)\b/i;
 
@@ -472,6 +483,8 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
   }
 
   const extras = [];
+  // "make it 11 instead" while "Add to your calendar?" waits: a change to that event (it is asked again).
+  const calendarWaiting = store.getPending()?.type === "confirm_calendar";
   store.setPending(null); // answered (or moved on); actions below may ask a new question
   for (const d of plan.drafts || []) extras.push(await actions.draft(d.to, d.text, { send: sendNow }));
   for (const e of plan.edit_drafts || []) {
@@ -529,6 +542,10 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
     if (screenshot) extras.push("📸 I'll send you a screenshot when it's done.");
   }
   if (plan.mail_question && actions.mail) extras.push(await actions.mail(plan.mail_question));
+  if (plan.calendar_question && actions.calendar) extras.push(await actions.calendar(plan.calendar_question));
+  // An event goes in the calendar only when YOUR own words are about the calendar (decided by code), and only after
+  // your typed yes to the exact event (actions.calendarAdd asks; src/answers.js adds it).
+  if (plan.calendar_add && actions.calendarAdd && !forwarded && (WANTS_CALENDAR.test(lastUserText) || calendarWaiting)) extras.push(await actions.calendarAdd(plan.calendar_add));
   if (plan.save_file?.query && actions.saveFile) {
     extras.push(await actions.saveFile(plan.save_file.query, plan.save_file.folder || "Downloads", plan.save_file.filename || null));
   }
@@ -557,7 +574,7 @@ export async function applyPlan(plan, actions, lastUserText = "", { forwarded = 
 }
 
 // The plan fields every answer has; fields of skills that weren't loaded stay empty.
-const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, save_file: null, project: null };
+const EMPTY_PLAN = { message: "", add: [], update: [], complete: [], reopen: [], delete: [], drafts: [], edit_drafts: [], discard_drafts: [], send_drafts: [], laptop: [], remember: [], facts: [], forget: [], search: null, read_chat: null, find_file: null, mail_question: null, calendar_question: null, calendar_add: null, save_file: null, project: null };
 
 // JSON schema with only the fields these skills may produce (smaller prompt, and nothing else can come back).
 export function schemaFor(lanes) {
@@ -830,6 +847,8 @@ export function describePlan(plan) {
   if (plan.find_file) did.push("looked for a file in your chats");
   if (plan.save_file?.query) did.push(`saved a file to ${plan.save_file.folder || "Downloads"}`);
   if (plan.mail_question) did.push("asked your Gmail");
+  if (plan.calendar_question) did.push("asked your calendar");
+  if (plan.calendar_add?.title) did.push(`asked to add “${String(plan.calendar_add.title).slice(0, 60)}” to your calendar`);
   if (n(plan.remember)) did.push(`remembered ${n(plan.remember)} thing${s(n(plan.remember))}`);
   if (n(plan.forget)) did.push(`forgot ${n(plan.forget)} thing${s(n(plan.forget))}`);
   if (n(plan.facts)) did.push(`noted ${n(plan.facts)} fact${s(n(plan.facts))} for the knowledge graph`);

@@ -4,6 +4,8 @@
 import * as store from "./store.js";
 import * as index from "./messages.js";
 import * as gmail from "./gmail.js";
+import * as cal from "./calendar.js";
+import { setting } from "./settings.js";
 import { sendApprovedDraft } from "./whatsapp-guard.js";
 import { ctx, myIds, core, status, changed, log } from "./ctx.js";
 import { refreshChat, digDeeper, recentChats, syncActiveChats } from "./wa.js";
@@ -112,6 +114,27 @@ export const actions = {
     } catch (e) {
       return gmail.state.needsAuth ? gmail.SIGN_IN_HELP : `⚠️ Couldn't check Gmail: ${e.message}`;
     }
+  },
+
+  // Questions about your Google Calendar (read-only; src/calendar.js). Shown to you, kept out of Claude's copy.
+  async calendar(question) {
+    if (!setting("PIP_CALENDAR")) return "📅 The calendar is off (PIP_CALENDAR=0).";
+    try {
+      return privateBlock(`a calendar answer about "${String(question).slice(0, 80)}"`, `📅 ${await cal.askCalendar(question)}`);
+    } catch (e) {
+      return cal.errorText(e);
+    }
+  },
+
+  // "add the OS quiz on Friday 10am to my calendar": checked by code, then shown as the exact event with a yes/no.
+  // Nothing is added until your typed yes (src/answers.js, confirm_calendar).
+  calendarAdd(raw) {
+    if (!setting("PIP_CALENDAR")) return "📅 The calendar is off (PIP_CALENDAR=0).";
+    const ev = cal.normalizeEvent(raw);
+    if (ev.error) return `🤔 ${ev.error}`;
+    const prompt = cal.addQuestion(ev);
+    const asked = store.askPending({ type: "confirm_calendar", question: `Add "${ev.title}" (${cal.whenText(ev)}) to the calendar? (waiting for yes/no)`, prompt, event: ev });
+    return asked ? prompt : `📅 “${ev.title}” (${cal.whenText(ev)}) is next in line: I'll ask about it after the question before it.`;
   },
 
   // Search your chats. Chats named in the query are re-read LIVE first; if little is found, Pip digs further back.

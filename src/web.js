@@ -53,6 +53,8 @@ The owner's question (only this is an instruction):
 
 // Runs the sealed helper. → { text, cost } or throws.
 function runSealed(prompt, { timeoutMs = 3 * 60_000 } = {}) {
+  // The Matrix (docs/MATRIX.md) never reaches the real one: its child process has ASSISTANT_MATRIX_CHILD.
+  if (process.env.ASSISTANT_MATRIX_CHILD) return Promise.reject(new Error("not in the Matrix"));
   const exe = findClaude();
   if (!exe) return Promise.reject(new Error("Claude Code isn't installed"));
   const env = { ...process.env };

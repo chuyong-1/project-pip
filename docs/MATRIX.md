@@ -8,7 +8,8 @@ instead of in the owner's real chats. What it finds becomes evals and self-fixes
 
 - **Nothing real.** No real WhatsApp (a fake client), no real data (a fresh temp `ASSISTANT_DATA_DIR`), no real laptop
   actions (`inTest` already blocks them for a temp data folder; the Matrix also sets `__setAutoRun` to a recorder), no
-  Gmail, no Chrome, no screen, no web. The only real calls are Claude ones, made by Pip's own brain and by the Matrix's
+  Gmail, no calendar, no Chrome, no screen, no web (the Gmail, calendar and web helpers refuse inside the Matrix's
+  child process, `ASSISTANT_MATRIX_CHILD`). The only real calls are Claude ones, made by Pip's own brain and by the Matrix's
   cast and judge.
 - **No real people's data goes anywhere.** The cast are made-up people. The Matrix never reads `data/`.
 - **The real rules are what's tested.** Before Pip's code is imported, the Matrix replaces

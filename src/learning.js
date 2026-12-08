@@ -39,7 +39,7 @@ export function addTrace(t) {
 export const lastTrace = () => readLines(TRACES).pop() || null;
 
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
-const LANE_NAMES = { tasks: "tasks", whatsapp: "WhatsApp", gmail: "Gmail", laptop: "laptop", projects: "projects" };
+const LANE_NAMES = { tasks: "tasks", whatsapp: "WhatsApp", gmail: "Gmail", calendar: "calendar", laptop: "laptop", projects: "projects" };
 
 // /why: how the last answer was made, in plain words.
 export function describeTrace(t) {

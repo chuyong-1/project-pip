@@ -79,6 +79,8 @@ const core = fs.readFileSync(new URL("../src/core.js", import.meta.url), "utf8")
 assert.match(core, /buildMorning\(/);
 assert.doesNotMatch(core, /if \(open\.length\)/);
 assert.match(core, /const ready = status\.whatsapp === "ready";/);
-assert.match(core, /late >= 0 && \(ready \|\| late >= 30\) && claimToday\("lastDigest", now\)/);
+assert.match(core, /late >= 0 && \(ready \|\| late >= 30\)/);
+// The calendar is fetched in the background; the message waits up to 5 minutes for it, never longer (the tick never waits).
+assert.match(core, /digestDue && \(cal\.ready \|\| late >= 5\) && claimToday\("lastDigest", now\)/);
 
 console.log("morning tests passed");

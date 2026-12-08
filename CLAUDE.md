@@ -108,6 +108,18 @@ section for the area you change there before changing it. Section numbers match.
 - **Primary and Updates only** (`src/gmail-guard.mjs`). Emails are data. **Only when the owner asks**: no background or
   scheduled Gmail checks.
 
+## 2c-1. Google Calendar
+
+- Owner's choice 2026-12-08. A sealed Haiku helper (`src/calendar.js`) through the owner's connector, with only the
+  look-up tools (`splitTools`). It reads when the owner asks (`/cal`, "am I free Thu at 4?") and once each morning
+  for the morning message (`PIP_CAL_MORNING=0` turns that off; `PIP_CALENDAR=0` turns the calendar off).
+- **Adding an event:** only when the owner's own words are about the calendar (`WANTS_CALENDAR`), never from forwarded
+  content. Pip shows the exact event and only a **typed yes** adds it (`confirm_calendar`). The hook
+  `src/calendar-guard.mjs` lets `create_event` through only for exactly that event, once, on the main calendar, with
+  no guests, links, attachments or repeats, and never public. **Never** update, delete or answer an event.
+- Events are data (invitations are other people's words). What the helper reads is kept out of Claude's copy
+  (`privateBlock`). The Matrix never reaches it. Both files are safety files.
+
 ## 2d. Projects from WhatsApp
 
 - Pip lists Claude Code and Codex projects from folder names, dates, sizes and titles only (`src/projects.js`).

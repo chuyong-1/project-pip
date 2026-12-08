@@ -215,7 +215,7 @@ export async function runChecks(dir, files, { claudeOk = true } = {}) {
 const SAFETY_FILES = new RegExp(
   "^(?:CLAUDE\\.md|docs/RULES-DETAIL\\.md|AGENTS\\.md|start\\.bat|keepalive\\.ps1|install-keepalive\\.ps1|\\.gitignore|package(?:-lock)?\\.json|" +
     "tools/ship-check\\.mjs|tools/run-tests\\.mjs|src/(?:" +
-    ["whatsapp-guard\\.js", "incoming\\.js", "gmail-guard\\.mjs", "job-guard\\.mjs", "dev\\.js", "seals\\.js", "laptop-control\\.js",
+    ["whatsapp-guard\\.js", "incoming\\.js", "gmail-guard\\.mjs", "calendar-guard\\.mjs", "calendar\\.js", "job-guard\\.mjs", "dev\\.js", "seals\\.js", "laptop-control\\.js",
       "core\\.js", "brain\\.js", "commands\\.js", "answers\\.js", "actions\\.js", "files\\.js", "gmail\\.js", "claude-cli\\.js",
       "web\\.js", "see\\.js", "private\\.js", "recall\\.js", "bots\\.js", "job-line\\.js", "tripwire\\.js", "danger\\.js", "intent\\.js", "skills\\.js", "kill\\.js", "store/drafts\\.js", "store/questions\\.js", "matrix/judge\\.js", "matrix/world\\.js"].join("|") +
     "))$",

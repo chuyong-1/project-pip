@@ -19,6 +19,7 @@ export const COMMANDS = [
   { cmd: "/file", desc: "find a file people sent: /file lease", arg: true },
   { cmd: "/get", desc: "fetch a found file: /get 1", arg: true },
   { cmd: "/mail", desc: "important new emails" },
+  { cmd: "/cal", desc: "your calendar today and tomorrow (/cal week, /cal <question>)" },
   { cmd: "/apps", desc: "your internship applications" },
   { cmd: "/jobs", desc: "laptop jobs running now" },
   { cmd: "/line", desc: "jobs kept from before a restart: /line go, /line drop", arg: true },

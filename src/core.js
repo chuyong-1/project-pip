@@ -26,6 +26,7 @@ import * as docsearch from "./docsearch.js";
 import { startWatchdog, noteWhatsAppError } from "./watchdog.js";
 import { backupIfDue } from "./backup.js";
 import { buildMorning } from "./morning.js";
+import { todayForMorning } from "./calendar.js";
 import { noteReminder, tomorrowText, REMINDER_HINT } from "./reminders.js";
 import { getPick, extOf } from "./picks.js";
 import { initDelivery, onAck } from "./delivery.js";
@@ -164,7 +165,11 @@ async function tick() {
   // being broken. WhatsApp still connecting (e.g. the laptop just woke up)? It waits up to 30 minutes for it, so it
   // isn't built while it would only say "WhatsApp is starting"; after that it's made anyway and kept until it's back.
   const late = minutesPast(DIGEST_TIME, now);
-  if (late !== null && late >= 0 && (ready || late >= 30) && claimToday("lastDigest", now)) {
+  // Today's calendar events (src/calendar.js) are fetched in the background first; the message waits up to 5 minutes
+  // for them (the tick never waits), then goes without them.
+  const digestDue = late !== null && late >= 0 && (ready || late >= 30) && store.loadState().lastDigest !== store.formatLocal(now, false);
+  const cal = digestDue ? todayForMorning(now) : null;
+  if (digestDue && (cal.ready || late >= 5) && claimToday("lastDigest", now)) {
     // "No reply yet" lines: who hasn't answered a message you sent (src/followups.js), unless you said /quiet.
     const waitingOn = isQuiet() ? [] : waitingOnThem(now.getTime());
     // Pip's self-review of its answers since yesterday, and habit tips (src/review.js): by code, no AI.
@@ -176,7 +181,7 @@ async function tick() {
     } catch (e) {
       log("Self-review failed:", e?.message || e);
     }
-    const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn, review, tips });
+    const text = buildMorning({ now, whatsapp: status.whatsapp, waParts: health.waParts || "", waitingOn, review, tips, calendar: cal.ready ? cal.text : null });
     await notify("digest", text, { keep: "digest" });
   }
   // /daily: read-only questions you asked Pip to answer every day at a set time (src/daily.js).

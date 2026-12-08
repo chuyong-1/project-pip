@@ -16,6 +16,7 @@ import { describeProjects, findProject } from "./projects.js";
 import { addTrace, lastTrace, describeTrace, parseFeedback, addFeedback, likelyMistake, listFeedback, describeMistakes } from "./learning.js";
 import { describeAnswers, forgetAnswer } from "./decisions.js";
 import { mailCheck } from "./mail-bridge.js";
+import { calCommand } from "./calendar.js";
 import { parseFast } from "./fastpath.js";
 import { answerReminder, isReminderReply } from "./reminders.js";
 import { deadlinesMessage } from "./deadlines.js";
@@ -530,6 +531,7 @@ function jobCommands(text, lower, { confirmSend }) {
   if ((m = lower.match(/^\/?ship\s+#?(\d+)(\s+anyway)?[\s.!]*$/))) return shipDev(Number(m[1]), { anyway: Boolean(m[2]) });
   if ((m = lower.match(/^\/?drop\s+#?(\d+)[\s.!]*$/))) return dropDev(Number(m[1]));
   if (lower === "/mail" || lower === "/mail now") return mailCheck(); // only when you ask
+  if (/^\/cal(?:endar)?\b/.test(lower)) return calCommand(text); // your Google Calendar, read-only (src/calendar.js)
   if ((m = lower.match(/^(?:\/stop|stop\s+job|cancel\s+job)\s+#?(\d+)[\s.!]*$/))) return stopJob(Number(m[1]));
   return null;
 }

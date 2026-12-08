@@ -1,6 +1,6 @@
 // The morning message (DIGEST_TIME, 08:00 by default): comes every day, even with nothing on your list, so silence
 // never looks the same as Pip being broken. Built by code from Pip's own files only: your tasks, your unsent drafts,
-// laptop jobs and Pip's health. No email (Gmail is read only when you ask) and no guessing from other people's chats.
+// laptop jobs and Pip's health, plus today's Google Calendar events (src/calendar.js, owner's choice 2026-12-08). No email (Gmail is read only when you ask) and no guessing from other people's chats.
 // It goes to your self-chat only (CLAUDE.md rule 1), and is kept and sent late if WhatsApp is away (src/outbox.js).
 import fs from "fs";
 import * as store from "./store.js";
@@ -25,7 +25,7 @@ function lastBackupDay() {
 // waitingOn: messages you sent that have no reply yet, [{ id, name, at }] (src/followups.js; names only).
 // mistakes: how many of Pip's saved mistakes aren't fixed yet (src/learning.js openMistakes).
 // review: the self-review line (src/review.js reviewText); tips: habit suggestions (src/review.js dailyTips).
-export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null, waitingOn = [], mistakes = 0, review = null, tips = [], matrix = null } = {}) {
+export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = [], whatsapp = "ready", waParts = "", backupDay = null, weekPct = null, waitingOn = [], mistakes = 0, review = null, tips = [], matrix = null, calendar = null } = {}) {
   const today = store.formatLocal(now, false);
   const yesterday = store.formatLocal(new Date(now.getTime() - DAY), false);
   const open = tasks.filter((t) => !t.done);
@@ -37,6 +37,8 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
   const day = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
 
   const parts = [`☀️ *Good morning!* ${day}`];
+  // Today's calendar events (fetched by src/calendar.js before this is built; null when there are none or it's off).
+  if (calendar) parts.push(calendar);
   if (todays.length) parts.push(`*Today*\n${store.taskListText(todays)}`);
   if (overdue.length) parts.push(`*Overdue*\n${store.taskListText(overdue)}`);
   if (others.length) {
@@ -89,7 +91,7 @@ export function morningText({ now = new Date(), tasks = [], drafts = [], jobs = 
 }
 
 // Gathers today's numbers from Pip's own files.
-export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "", waitingOn = [], review = null, tips = [] } = {}) {
+export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "", waitingOn = [], review = null, tips = [], calendar = null } = {}) {
   let weekPct = null;
   try {
     weekPct = usage.summary(now.getTime()).week.pct;
@@ -102,5 +104,5 @@ export function buildMorning({ now = new Date(), whatsapp = "ready", waParts = "
   try {
     matrix = matrixLine(now.getTime());
   } catch {}
-  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct, waitingOn, mistakes, review, tips, matrix });
+  return morningText({ now, tasks: store.loadTasks().tasks, drafts: store.loadDrafts().drafts, jobs: store.recentJobs(), whatsapp, waParts, backupDay: lastBackupDay(), weekPct, waitingOn, mistakes, review, tips, matrix, calendar });
 }

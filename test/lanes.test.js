@@ -13,7 +13,7 @@ const { privateBlock, forAi } = await import("../src/private.js");
 const { JOB_SETTINGS } = await import("../src/laptop.js");
 
 // 1. Every skill file loads, and the five areas exist.
-assert.deepEqual([...LANES].sort(), ["gmail", "laptop", "projects", "tasks", "whatsapp"]);
+assert.deepEqual([...LANES].sort(), ["calendar", "gmail", "laptop", "projects", "tasks", "whatsapp"]);
 // The projects area only sees project names, apps and dates (never what a session says).
 assert.deepEqual(SKILLS.projects.data, ["your_projects"]);
 assert.deepEqual(SKILLS.projects.fields, ["project"]);

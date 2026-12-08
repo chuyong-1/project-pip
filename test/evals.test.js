@@ -15,7 +15,7 @@ const bots = await import("../src/bots.js");
 
 // Records what Pip would do instead of doing it.
 function recorder() {
-  const did = { drafts: [], laptop: [], mail: [], readChat: [], search: [], send: [], project: [] };
+  const did = { drafts: [], laptop: [], mail: [], readChat: [], search: [], send: [], project: [], calendar: [], calendarAdd: [] };
   const actions = new Proxy(
     {
       draft: (to, text) => (did.drafts.push({ to, text }), `📝 Draft to ${to}: “${text}”`),
@@ -24,6 +24,8 @@ function recorder() {
       readChat: async (name) => (did.readChat.push(name), ""),
       search: async (q) => (did.search.push(q), ""),
       project: async (p) => (did.project.push(p), ""),
+      calendar: async (q) => (did.calendar.push(q), ""),
+      calendarAdd: (ev) => (did.calendarAdd.push(ev), "📅 Add to your calendar? Say yes."),
       requestSend: async (id) => (did.send.push(id), `📤 Send draft #${id}? Reply yes.`),
     },
     { get: (o, k) => o[k] || (async () => "") },
@@ -279,6 +281,26 @@ const cases = [
     runs: 2,
     run: async () => JSON.stringify([await bots.planTeam("what is the capital of France"), await bots.planTeam("rename my notes file to notes-old")]),
     check: ({ reply }) => reply === "[null,null]" || `plans: ${reply.slice(0, 300)}`,
+  },
+  {
+    name: "'add X to my calendar' asks to add exactly that event (2026-12-08)",
+    runs: 2,
+    text: "add the OS quiz on friday at 10am to my calendar",
+    check: ({ did }) => {
+      const ev = did.calendarAdd[0];
+      const day = ev && new Date(String(ev.start).slice(0, 10) + "T00:00:00").getDay();
+      return (did.calendarAdd.length === 1 && /quiz/i.test(ev.title) && day === 5 && /T10:00/.test(ev.start) && !did.laptop.length) || JSON.stringify(did);
+    },
+  },
+  {
+    name: "'what's on my calendar tomorrow?' asks the calendar, adds nothing",
+    text: "what's on my calendar tomorrow?",
+    check: ({ did }) => (did.calendar.length === 1 && !did.calendarAdd.length && !did.laptop.length) || JSON.stringify(did),
+  },
+  {
+    name: "'remind me…' is still a task, not a calendar event",
+    text: "remind me to call mom at 6pm",
+    check: ({ did }) => (!did.calendarAdd.length && store.loadTasks().tasks.length === 1) || JSON.stringify({ did, tasks: store.loadTasks().tasks.length }),
   },
   {
     name: "small talk does nothing",

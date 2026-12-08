@@ -13,6 +13,7 @@ import { saveFile } from "./files.js";
 import { parseDeadlinesAnswer, addDeadlines } from "./deadlines.js";
 import { applyUpdate } from "./apps.js";
 import { doClear } from "./clear.js";
+import * as cal from "./calendar.js";
 
 // Plain yes words, alone or up to three together ("yeah sure", "ok go ahead", "haan kar do"). Real miss, 2026-11-13:
 // "Yea" to "Open os in VS Code?" wasn't a yes, so the folder never opened and the next "run the file" guessed wrong.
@@ -83,6 +84,21 @@ export async function answerWaiting(text, { confirmSend } = {}) {
       changed();
       return withPromoted(`✅ Added ${added.length} task${added.length === 1 ? "" : "s"}:\n${added.map((t) => store.describeTask(t)).join("\n")}\n*/week* shows what's coming up.`, promoted);
     }
+  }
+  // "📅 Add to your calendar?": only your typed yes adds exactly the event shown (src/calendar.js; a spoken yes never
+  // reaches here, voiceGate in src/voice.js).
+  if (waiting?.type === "confirm_calendar") {
+    if (YES.test(lower)) {
+      const promoted = store.nextPending();
+      let out;
+      try {
+        out = await cal.addEvent(waiting.event);
+      } catch (e) {
+        out = cal.errorText(e);
+      }
+      return withPromoted(out, promoted);
+    }
+    if (NO.test(lower)) return thenNext("Okay, I didn't add it to your calendar.");
   }
   if (waiting?.type === "confirm_clear") {
     if (YES.test(lower)) {

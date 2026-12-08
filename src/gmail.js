@@ -29,10 +29,15 @@ const GUARD_SETTINGS = JSON.stringify({
 
 // Runs headless Claude Code with only the given tools allowed. Returns { init, result }.
 function run(prompt, { allowed, disallowed = [], schema, timeoutMs = 3 * 60_000 }) {
+  // The Matrix (docs/MATRIX.md) never reaches the real one: its child process has ASSISTANT_MATRIX_CHILD.
+  if (process.env.ASSISTANT_MATRIX_CHILD) return Promise.reject(new Error("not in the Matrix"));
   const exe = findClaude();
   if (!exe) return Promise.reject(new Error("Claude Code isn't installed"));
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY;
+  // Headless Claude Code only loads the claude.ai connectors (Gmail, Google Calendar) when it waits for them before
+  // starting (found 2026-12-08: without this, print mode listed no claude.ai servers and the tools were never found).
+  env.MCP_CONNECTION_NONBLOCKING = "0";
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", "haiku", "--effort", "low",
     "--no-session-persistence", "--max-budget-usd", "0.1", "--settings", GUARD_SETTINGS, "--allowedTools", ...allowed];
   if (disallowed.length) args.push("--disallowedTools", ...disallowed);
@@ -56,7 +61,11 @@ function run(prompt, { allowed, disallowed = [], schema, timeoutMs = 3 * 60_000 
         } catch {
           continue;
         }
-        if (j.type === "system" && j.subtype === "init") init = j;
+        if (j.type === "system" && j.subtype === "init") {
+          init = j;
+          // The connector's tools, as Claude Code loaded them (a tool named in --disallowedTools isn't listed).
+          for (const n of j.tools || []) if (String(n).startsWith(`${SERVER}__`)) toolNames.add(n);
+        }
         // tool names discovered via ToolSearch show up in tool_result text
         if (j.type === "user") for (const c of j.message?.content || []) {
           const text = typeof c.content === "string" ? c.content : JSON.stringify(c.content || "");
@@ -89,7 +98,9 @@ export async function tools() {
   } catch {}
   const { toolNames, result } = await run(
     "Use ToolSearch to load the Gmail tools (search for 'gmail', then 'gmail search', 'gmail message', 'gmail thread', 'gmail draft', 'gmail label'). Do not call any Gmail tool. Reply 'done'.",
-    { allowed: ["ToolSearch"], disallowed: [SERVER] },
+    // Nothing disallowed here: that would hide the tools from this list too. Only ToolSearch may run, and the guard
+    // (src/gmail-guard.mjs) blocks anything outside Primary + Updates anyway.
+    { allowed: ["ToolSearch"] },
   );
   if (state.needsAuth) throw new Error("Gmail needs a one-time sign-in in Claude Code");
   const all = [...new Set(toolNames)].sort();
